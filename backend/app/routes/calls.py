@@ -62,6 +62,21 @@ def history(
     ]
 
 
+@router.post("/sync")
+def sync_calls(
+    user: dict = Depends(rbac.require_session),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    can_all = rbac.has_permission(user, "calls:read_all")
+    can_own = rbac.has_permission(user, "calls:read_own")
+    if not can_all and not can_own:
+        raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot sync calls')
+    if can_all:
+        return bolna_client.sync_pending_calls(conn)
+    directory = rbac.build_directory(conn, user)
+    return bolna_client.sync_pending_calls(conn, allowed_employee_ids=directory["allowedBackendIds"])
+
+
 @router.get("/{call_id}")
 def call_detail(
     call_id: int,
@@ -87,4 +102,22 @@ def call_detail(
         directory = rbac.build_directory(conn, user)
         if int(row["employee_id"]) not in directory["allowedBackendIds"]:
             raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view call #{call_id}')
+    # Opportunistically pull completed transcript from Bolna when still queued locally.
+    if row["status"] in bolna_client.PENDING_STATUSES and not row["transcript"] and config_has_bolna():
+        try:
+            bolna_client.sync_call(conn, row)
+            row = conn.execute(
+                """SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status,
+                          c.transcript, c.created_at
+                   FROM calls c JOIN employees e ON e.id = c.employee_id WHERE c.id = ?""",
+                (call_id,),
+            ).fetchone()
+        except (bolna_client.BolnaRequestError, httpx.HTTPError):
+            pass
     return dict(row, has_transcript=bool(row["transcript"]))
+
+
+def config_has_bolna() -> bool:
+    from .. import config
+
+    return bool(config.settings.bolna_api_key)

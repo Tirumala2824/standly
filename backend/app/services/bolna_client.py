@@ -139,3 +139,95 @@ def initiate_call(
     )
     conn.commit()
     return {"call_id": cur.lastrowid, "execution_id": execution_id, "status": status, "context": context}
+
+
+PENDING_STATUSES = ("queued", "ringing", "in_progress")
+
+
+def sync_call(
+    conn: sqlite3.Connection,
+    call_row: sqlite3.Row,
+    client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    """Pull status & transcript for one call directly from Bolna (works on localhost without webhooks)."""
+    exec_id = call_row["execution_id"]
+    if not config.settings.bolna_api_key or not exec_id or str(exec_id).startswith(("seed-", "dry-")):
+        return {"call_id": call_row["id"], "status": call_row["status"], "updated": False}
+
+    from . import webhooks as webhook_svc
+
+    headers = {"Authorization": f"Bearer {config.settings.bolna_api_key}"}
+    url = f"{config.settings.bolna_base_url.rstrip('/')}/executions/{exec_id}"
+    owns_client = client is None
+    http = client or httpx.Client(timeout=15.0)
+    try:
+        resp = http.get(url, headers=headers)
+        if resp.status_code == 404:
+            return {"call_id": call_row["id"], "status": call_row["status"], "updated": False}
+        if resp.status_code >= 400:
+            raise BolnaRequestError(f"Bolna sync failed ({resp.status_code}): {resp.text[:240]}")
+        payload = resp.json()
+    finally:
+        if owns_client:
+            http.close()
+
+    event = webhook_svc.normalize_bolna_event(payload)
+    new_status = event["status"]
+    transcript = event["transcript"]
+    created_at = str(payload.get("created_at") or "")
+    update_date = created_at[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", created_at[:10]) else None
+
+    already_has_update = (
+        conn.execute("SELECT 1 FROM updates WHERE call_id = ?", (call_row["id"],)).fetchone() is not None
+    )
+
+    conn.execute(
+        "UPDATE calls SET status = ?, transcript = COALESCE(?, transcript) WHERE id = ?",
+        (new_status, transcript, call_row["id"]),
+    )
+    processed = False
+    if new_status == "completed" and transcript and not already_has_update:
+        webhook_svc.process_transcript(conn, call_row, transcript, update_date=update_date)
+        processed = True
+    conn.commit()
+    return {
+        "call_id": call_row["id"],
+        "execution_id": exec_id,
+        "status": new_status,
+        "has_transcript": bool(transcript),
+        "processed_update": processed,
+        "updated": new_status != call_row["status"] or processed or bool(transcript and not call_row["transcript"]),
+    }
+
+
+def sync_pending_calls(
+    conn: sqlite3.Connection,
+    allowed_employee_ids: set[int] | None = None,
+    client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    """Sync all queued/pending calls (or any completed call missing transcript/update) from Bolna."""
+    if not config.settings.bolna_api_key:
+        return {"synced": 0, "updated": 0, "results": []}
+
+    rows = conn.execute(
+        """SELECT * FROM calls
+           WHERE execution_id IS NOT NULL
+             AND execution_id NOT LIKE 'seed-%'
+             AND execution_id NOT LIKE 'dry-%'
+             AND (status IN ('queued', 'ringing', 'in_progress') OR transcript IS NULL)
+           ORDER BY id DESC"""
+    ).fetchall()
+    if allowed_employee_ids is not None:
+        rows = [r for r in rows if int(r["employee_id"]) in allowed_employee_ids]
+
+    results = []
+    updated = 0
+    for r in rows:
+        try:
+            res = sync_call(conn, r, client=client)
+            results.append(res)
+            if res.get("updated"):
+                updated += 1
+        except (BolnaRequestError, httpx.HTTPError) as exc:
+            results.append({"call_id": r["id"], "execution_id": r["execution_id"], "error": str(exc), "updated": False})
+    return {"synced": len(results), "updated": updated, "results": results}
