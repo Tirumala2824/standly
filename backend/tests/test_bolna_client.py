@@ -44,7 +44,12 @@ def test_dry_run_creates_call_row_with_context(conn, add_employee, monkeypatch):
 def test_live_call_posts_to_bolna_with_auth(conn, add_employee, monkeypatch):
     monkeypatch.setattr(
         config, "settings",
-        config.Settings(db_path=config.settings.db_path, bolna_api_key="k-test", bolna_agent_id="agent-1"),
+        config.Settings(
+            db_path=config.settings.db_path,
+            bolna_api_key="k-test",
+            bolna_agent_id="agent-1",
+            bolna_from_number=None,
+        ),
     )
     seen = {}
 

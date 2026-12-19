@@ -29,12 +29,16 @@ def load(seed_file: Path = SEED_FILE, db_path: Path | None = None) -> dict[str, 
 
     ids: dict[str, int] = {}
     for emp in data["employees"]:
-        conn.execute(
-            """INSERT OR IGNORE INTO employees (team_id, name, phone, role, consent) VALUES (?, ?, ?, ?, 1)""",
-            (team_id, emp["name"], emp["phone"], emp.get("role")),
-        )
-        row = conn.execute("SELECT id FROM employees WHERE phone = ?", (emp["phone"],)).fetchone()
-        ids[emp["name"]] = int(row["id"])
+        row = conn.execute("SELECT id FROM employees WHERE name = ?", (emp["name"],)).fetchone()
+        if row is None:
+            cur = conn.execute(
+                """INSERT INTO employees (team_id, name, phone, role, consent) VALUES (?, ?, ?, ?, 1)""",
+                (team_id, emp["name"], emp["phone"], emp.get("role")),
+            )
+            ids[emp["name"]] = int(cur.lastrowid)
+        else:
+            conn.execute("UPDATE employees SET phone = ?, role = ? WHERE id = ?", (emp["phone"], emp.get("role"), row["id"]))
+            ids[emp["name"]] = int(row["id"])
     conn.commit()
 
     # Oldest first, so follow-ups apply to earlier commitments exactly as live calls would.

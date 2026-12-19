@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS employees (
     id INTEGER PRIMARY KEY,
     team_id INTEGER NOT NULL REFERENCES teams(id),
     name TEXT NOT NULL,
-    phone TEXT NOT NULL UNIQUE,
+    phone TEXT NOT NULL,
     role TEXT,
     consent INTEGER NOT NULL DEFAULT 0,
     calling_window_start TEXT NOT NULL DEFAULT '10:00',
