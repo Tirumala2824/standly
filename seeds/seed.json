@@ -1,80 +1,1393 @@
 {
-  "team": "Platform Team",
+  "team": "TechNova Solutions · NovaConnect",
   "employees": [
-    {"name": "Rahul Mehta", "phone": "+919900000001", "role": "Backend Developer"},
-    {"name": "Priya Nair", "phone": "+919900000002", "role": "Frontend Developer"},
-    {"name": "Arjun Rao", "phone": "+919900000003", "role": "QA Engineer"},
-    {"name": "Meera Joshi", "phone": "+919900000004", "role": "QA Engineer"},
-    {"name": "Sneha Iyer", "phone": "+919900000005", "role": "Data Engineer"},
-    {"name": "Vikram Singh", "phone": "+919900000006", "role": "DevOps Engineer"},
-    {"name": "Ananya Gupta", "phone": "+919900000007", "role": "Frontend Developer"},
-    {"name": "Karthik Reddy", "phone": "+919900000008", "role": "Backend Developer"}
+    {
+      "name": "Rahul Sharma",
+      "phone": "+91-XXXXX-0001",
+      "role": "Tech Lead · Backend Development"
+    },
+    {
+      "name": "Aditya Verma",
+      "phone": "+91-XXXXX-0002",
+      "role": "Senior Python Developer · Backend Development"
+    },
+    {
+      "name": "Vikram Reddy",
+      "phone": "+91-XXXXX-0003",
+      "role": "Python Developer · Backend Development"
+    },
+    {
+      "name": "Naveen Kumar",
+      "phone": "+91-XXXXX-0004",
+      "role": "Backend Developer · Backend Development"
+    },
+    {
+      "name": "Sandeep Rao",
+      "phone": "+91-XXXXX-0005",
+      "role": "API Developer · Backend Development"
+    },
+    {
+      "name": "Manish Gupta",
+      "phone": "+91-XXXXX-0006",
+      "role": "Python Developer · Backend Development"
+    },
+    {
+      "name": "Arjun Mehta",
+      "phone": "+91-XXXXX-0007",
+      "role": "Database Developer · Backend Development"
+    },
+    {
+      "name": "Kiran Nair",
+      "phone": "+91-XXXXX-0008",
+      "role": "Junior Backend Developer · Backend Development"
+    },
+    {
+      "name": "Priya Reddy",
+      "phone": "+91-XXXXX-0009",
+      "role": "Tech Lead · Frontend Development"
+    },
+    {
+      "name": "Sneha Iyer",
+      "phone": "+91-XXXXX-0010",
+      "role": "Senior React Developer · Frontend Development"
+    },
+    {
+      "name": "Ananya Sharma",
+      "phone": "+91-XXXXX-0011",
+      "role": "React Developer · Frontend Development"
+    },
+    {
+      "name": "Karthik Menon",
+      "phone": "+91-XXXXX-0012",
+      "role": "UI Developer · Frontend Development"
+    },
+    {
+      "name": "Divya Rao",
+      "phone": "+91-XXXXX-0013",
+      "role": "Frontend Developer · Frontend Development"
+    },
+    {
+      "name": "Rohit Verma",
+      "phone": "+91-XXXXX-0014",
+      "role": "Junior React Developer · Frontend Development"
+    },
+    {
+      "name": "Arjun Kumar",
+      "phone": "+91-XXXXX-0015",
+      "role": "Tech Lead · QA & Testing"
+    },
+    {
+      "name": "Pooja Nair",
+      "phone": "+91-XXXXX-0016",
+      "role": "Senior QA Engineer · QA & Testing"
+    },
+    {
+      "name": "Meera Krishnan",
+      "phone": "+91-XXXXX-0017",
+      "role": "Automation Tester · QA & Testing"
+    },
+    {
+      "name": "Sanjay Patel",
+      "phone": "+91-XXXXX-0018",
+      "role": "API Test Engineer · QA & Testing"
+    },
+    {
+      "name": "Harish Reddy",
+      "phone": "+91-XXXXX-0019",
+      "role": "Manual QA Engineer · QA & Testing"
+    },
+    {
+      "name": "Neha Gupta",
+      "phone": "+91-XXXXX-0020",
+      "role": "Junior QA Engineer · QA & Testing"
+    },
+    {
+      "name": "Sneha Rao",
+      "phone": "+91-XXXXX-0021",
+      "role": "Tech Lead · DevOps & Cloud"
+    },
+    {
+      "name": "Akash Verma",
+      "phone": "+91-XXXXX-0022",
+      "role": "Cloud Engineer · DevOps & Cloud"
+    },
+    {
+      "name": "Praveen Kumar",
+      "phone": "+91-XXXXX-0023",
+      "role": "DevOps Engineer · DevOps & Cloud"
+    },
+    {
+      "name": "Rohan Das",
+      "phone": "+91-XXXXX-0024",
+      "role": "CI/CD Engineer · DevOps & Cloud"
+    },
+    {
+      "name": "Anil Menon",
+      "phone": "+91-XXXXX-0025",
+      "role": "Site Reliability Engineer · DevOps & Cloud"
+    },
+    {
+      "name": "Karthik Nair",
+      "phone": "+91-XXXXX-0026",
+      "role": "Tech Lead · Data & AI"
+    },
+    {
+      "name": "Mehul Shah",
+      "phone": "+91-XXXXX-0027",
+      "role": "Data Engineer · Data & AI"
+    },
+    {
+      "name": "Swathi Reddy",
+      "phone": "+91-XXXXX-0028",
+      "role": "ML Engineer · Data & AI"
+    },
+    {
+      "name": "Abhishek Rao",
+      "phone": "+91-XXXXX-0029",
+      "role": "Data Scientist · Data & AI"
+    },
+    {
+      "name": "Nisha Verma",
+      "phone": "+91-XXXXX-0030",
+      "role": "Junior Data Engineer · Data & AI"
+    }
   ],
   "updates": [
-    {"date": "2026-12-14", "employee": "Rahul Mehta", "previous_commitment_status": "unknown",
-     "yesterday_update": "Set up the auth module skeleton.", "today_plan": "Complete authentication API.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-14", "employee": "Priya Nair", "previous_commitment_status": "unknown",
-     "yesterday_update": "Built the login screen layout.", "today_plan": "Finish frontend authentication integration.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-14", "employee": "Arjun Rao", "previous_commitment_status": "completed",
-     "yesterday_update": "Wrote login test cases.", "today_plan": "Run regression on checkout.",
-     "blockers": ["Waiting for test credentials."], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-14", "employee": "Meera Joshi", "previous_commitment_status": "unknown",
-     "yesterday_update": "Reviewed the sprint backlog.", "today_plan": "Set up the integration test suite.",
-     "blockers": ["Waiting for test credentials."], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-14", "employee": "Sneha Iyer", "previous_commitment_status": "unknown",
-     "yesterday_update": "Cleaned the sales dataset.", "today_plan": "Train forecast model v2.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-14", "employee": "Vikram Singh", "previous_commitment_status": "unknown",
-     "yesterday_update": "Reviewed staging alerts.", "today_plan": "Patch the staging cluster.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": []},
-
-    {"date": "2026-12-15", "employee": "Rahul Mehta", "previous_commitment_status": "not_completed",
-     "yesterday_update": "I couldn't complete the authentication API because I need the frontend API requirements.",
-     "today_plan": "Continue the authentication API.",
-     "blockers": ["Waiting for the frontend API requirements from Priya."],
-     "dependencies": ["Priya - frontend API requirements"], "uncertain_dependencies": []},
-    {"date": "2026-12-15", "employee": "Priya Nair", "previous_commitment_status": "not_completed",
-     "yesterday_update": "I couldn't continue integration because I am waiting for the backend API documentation.",
-     "today_plan": "Finish frontend authentication integration once the docs arrive.",
-     "blockers": ["Waiting for the backend API documentation from Rahul."],
-     "dependencies": ["Rahul - backend API documentation"], "uncertain_dependencies": []},
-    {"date": "2026-12-15", "employee": "Arjun Rao", "previous_commitment_status": "not_completed",
-     "yesterday_update": "Regression on checkout did not start.",
-     "today_plan": "Run regression on checkout.",
-     "blockers": ["Still waiting for test credentials."], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-15", "employee": "Meera Joshi", "previous_commitment_status": "not_completed",
-     "yesterday_update": "Integration test suite is half set up.",
-     "today_plan": "Finish the integration test suite.",
-     "blockers": ["Test credentials still pending."], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-15", "employee": "Sneha Iyer", "previous_commitment_status": "completed",
-     "yesterday_update": "Finished forecast model v2.", "today_plan": "Deploy the forecast to staging.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-15", "employee": "Vikram Singh", "previous_commitment_status": "completed",
-     "yesterday_update": "Patched the staging cluster.", "today_plan": "Set up CI for the auth service.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": []},
-
-    {"date": "2026-12-16", "employee": "Rahul Mehta", "previous_commitment_status": "in_progress",
-     "yesterday_update": "Worked on the authentication API.",
-     "today_plan": "Work on the authentication API.",
-     "blockers": ["Waiting for the frontend API requirements from Priya."],
-     "dependencies": ["Priya - frontend API requirements"], "uncertain_dependencies": []},
-    {"date": "2026-12-16", "employee": "Priya Nair", "previous_commitment_status": "in_progress",
-     "yesterday_update": "Frontend integration is still on hold.",
-     "today_plan": "Pick up frontend authentication integration.",
-     "blockers": ["Waiting for the backend API documentation from Rahul."],
-     "dependencies": ["Rahul - backend API documentation"], "uncertain_dependencies": []},
-    {"date": "2026-12-16", "employee": "Arjun Rao", "previous_commitment_status": "not_completed",
-     "yesterday_update": "Regression did not start.",
-     "today_plan": "Start integration testing.",
-     "blockers": ["Unable to start integration testing without test credentials."],
-     "dependencies": [], "uncertain_dependencies": []},
-    {"date": "2026-12-16", "employee": "Ananya Gupta", "previous_commitment_status": "unknown",
-     "yesterday_update": "Styled the dashboard header.", "today_plan": "Build the team summary cards.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": ["Karthik mentioned in passing: design review was fine."]},
-    {"date": "2026-12-16", "employee": "Karthik Reddy", "previous_commitment_status": "unknown",
-     "yesterday_update": "Reviewed the payments API.", "today_plan": "Add rate limiting to the reports endpoint.",
-     "blockers": [], "dependencies": [], "uncertain_dependencies": []}
+    {
+      "date": "2026-12-16",
+      "employee": "Rahul Sharma",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-001 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Rahul Sharma",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-001 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Rahul Sharma",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Reviewed authentication API architecture and approved endpoint structure.",
+      "today_plan": "Review implementation progress and API standards.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-18",
+      "notes": "TEAM-01 | TASK-001 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Aditya Verma",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-002 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Aditya Verma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-002 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Aditya Verma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Implemented JWT token generation; refresh-token logic remains.",
+      "today_plan": "Complete refresh-token implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-21",
+      "notes": "TEAM-01 | TASK-002 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Vikram Reddy",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-003 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Vikram Reddy",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-003 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Vikram Reddy",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed registration validation and tested API responses.",
+      "today_plan": "Add error handling and API documentation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-21",
+      "notes": "TEAM-01 | TASK-003 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Naveen Kumar",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and identified an external dependency.",
+      "today_plan": "Analyze requirements and identify dependencies.",
+      "blockers": [
+        "SMTP credentials unavailable"
+      ],
+      "dependencies": [
+        "Sneha Rao - SMTP credentials unavailable"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-004 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Naveen Kumar",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Progressed the task but remained dependent on: SMTP credentials unavailable.",
+      "today_plan": "Resolve dependency and continue implementation.",
+      "blockers": [
+        "SMTP credentials unavailable"
+      ],
+      "dependencies": [
+        "Sneha Rao - SMTP credentials unavailable"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-004 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Naveen Kumar",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Password reset endpoint is ready, but email integration failed.",
+      "today_plan": "Debug email service integration.",
+      "blockers": [
+        "SMTP credentials unavailable"
+      ],
+      "dependencies": [
+        "Sneha Rao - SMTP credentials unavailable"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-22",
+      "notes": "TEAM-01 | TASK-004 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Sandeep Rao",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-005 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Sandeep Rao",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-005 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Sandeep Rao",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Completed notification endpoints; testing is pending.",
+      "today_plan": "Perform notification API testing.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-22",
+      "notes": "TEAM-01 | TASK-005 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Manish Gupta",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-006 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Manish Gupta",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-006 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Manish Gupta",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Implemented permission middleware for two roles.",
+      "today_plan": "Complete remaining role permissions.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-23",
+      "notes": "TEAM-01 | TASK-006 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Arjun Mehta",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the task and identified performance or data-quality concerns.",
+      "today_plan": "Review baseline and identify risks.",
+      "blockers": [
+        "Database staging access"
+      ],
+      "dependencies": [
+        "Sneha Rao - Database staging access"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-007 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Arjun Mehta",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Progress was slower than planned; further investigation is required.",
+      "today_plan": "Investigate issues and resume implementation.",
+      "blockers": [
+        "Database staging access"
+      ],
+      "dependencies": [
+        "Sneha Rao - Database staging access"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-007 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Arjun Mehta",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Identified slow database queries and started optimization.",
+      "today_plan": "Add indexes and benchmark performance.",
+      "blockers": [
+        "Database staging access"
+      ],
+      "dependencies": [
+        "Sneha Rao - Database staging access"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-21",
+      "notes": "TEAM-01 | TASK-007 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Kiran Nair",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed task requirements; implementation not yet started.",
+      "today_plan": "Review requirements and prepare implementation.",
+      "blockers": [
+        "Waiting for stable API"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Waiting for stable API"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-008 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Kiran Nair",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Task remains pending due to sequencing or upstream readiness.",
+      "today_plan": "Start implementation once prerequisites are available.",
+      "blockers": [
+        "Waiting for stable API"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Waiting for stable API"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-01 | TASK-008 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Kiran Nair",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Could not begin unit testing because API changes were pending.",
+      "today_plan": "Start registration API unit tests.",
+      "blockers": [
+        "Waiting for stable API"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Waiting for stable API"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-23",
+      "notes": "TEAM-01 | TASK-008 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Priya Reddy",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-009 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Priya Reddy",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-009 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Priya Reddy",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Reviewed dashboard wireframes and approved the layout.",
+      "today_plan": "Review dashboard integration.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-18",
+      "notes": "TEAM-02 | TASK-009 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Sneha Iyer",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-010 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Sneha Iyer",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-010 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Sneha Iyer",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed login page and frontend validation.",
+      "today_plan": "Connect login API.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-21",
+      "notes": "TEAM-02 | TASK-010 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Ananya Sharma",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [
+        "Backend API response pending"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend API response pending"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-011 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Ananya Sharma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [
+        "Backend API response pending"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend API response pending"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-011 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Ananya Sharma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Developed dashboard components and added widgets.",
+      "today_plan": "Integrate dashboard APIs.",
+      "blockers": [
+        "Backend API response pending"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend API response pending"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-22",
+      "notes": "TEAM-02 | TASK-011 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Karthik Menon",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-012 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Karthik Menon",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-012 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Karthik Menon",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Completed navigation layout for desktop.",
+      "today_plan": "Implement responsive mobile navigation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-23",
+      "notes": "TEAM-02 | TASK-012 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Divya Rao",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and identified an external dependency.",
+      "today_plan": "Analyze requirements and identify dependencies.",
+      "blockers": [
+        "Backend authentication API unstable"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend authentication API unstable"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-013 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Divya Rao",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Progressed the task but remained dependent on: Backend authentication API unstable.",
+      "today_plan": "Resolve dependency and continue implementation.",
+      "blockers": [
+        "Backend authentication API unstable"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend authentication API unstable"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-013 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Divya Rao",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Attempted login API integration but received authentication errors.",
+      "today_plan": "Debug API integration.",
+      "blockers": [
+        "Backend authentication API unstable"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend authentication API unstable"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-22",
+      "notes": "TEAM-02 | TASK-013 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Rohit Verma",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed task requirements; implementation not yet started.",
+      "today_plan": "Review requirements and prepare implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-014 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Rohit Verma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Task remains pending due to sequencing or upstream readiness.",
+      "today_plan": "Start implementation once prerequisites are available.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-02 | TASK-014 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Rohit Verma",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Reviewed profile requirements and created initial layout.",
+      "today_plan": "Implement profile editing components.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-24",
+      "notes": "TEAM-02 | TASK-014 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Arjun Kumar",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-015 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Arjun Kumar",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-015 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Arjun Kumar",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Finalized sprint test strategy and assigned test coverage.",
+      "today_plan": "Review QA execution progress.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-18",
+      "notes": "TEAM-03 | TASK-015 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Pooja Nair",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [
+        "Backend refresh-token API pending"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend refresh-token API pending"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-016 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Pooja Nair",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [
+        "Backend refresh-token API pending"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend refresh-token API pending"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-016 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Pooja Nair",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Executed login scenarios; refresh-token scenarios failed.",
+      "today_plan": "Test refresh-token functionality.",
+      "blockers": [
+        "Backend refresh-token API pending"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend refresh-token API pending"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-22",
+      "notes": "TEAM-03 | TASK-016 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Meera Krishnan",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-017 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Meera Krishnan",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-017 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Meera Krishnan",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed registration automation scripts.",
+      "today_plan": "Run scripts against staging.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-21",
+      "notes": "TEAM-03 | TASK-017 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Sanjay Patel",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and identified an external dependency.",
+      "today_plan": "Analyze requirements and identify dependencies.",
+      "blockers": [
+        "Backend API instability"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend API instability"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-018 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Sanjay Patel",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Progressed the task but remained dependent on: Backend API instability.",
+      "today_plan": "Resolve dependency and continue implementation.",
+      "blockers": [
+        "Backend API instability"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend API instability"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-018 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Sanjay Patel",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Started integration testing; registration API returned intermittent errors.",
+      "today_plan": "Retest user APIs.",
+      "blockers": [
+        "Backend API instability"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Backend API instability"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-23",
+      "notes": "TEAM-03 | TASK-018 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Harish Reddy",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-019 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Harish Reddy",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-019 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Harish Reddy",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Completed smoke testing and identified regression failures.",
+      "today_plan": "Continue regression execution.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-24",
+      "notes": "TEAM-03 | TASK-019 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Neha Gupta",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed task requirements; implementation not yet started.",
+      "today_plan": "Review requirements and prepare implementation.",
+      "blockers": [
+        "Profile UI not available"
+      ],
+      "dependencies": [
+        "Priya Reddy - Profile UI not available"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-020 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Neha Gupta",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Task remains pending due to sequencing or upstream readiness.",
+      "today_plan": "Start implementation once prerequisites are available.",
+      "blockers": [
+        "Profile UI not available"
+      ],
+      "dependencies": [
+        "Priya Reddy - Profile UI not available"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-03 | TASK-020 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Neha Gupta",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Prepared profile management test scenarios.",
+      "today_plan": "Execute profile test cases.",
+      "blockers": [
+        "Profile UI not available"
+      ],
+      "dependencies": [
+        "Priya Reddy - Profile UI not available"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-24",
+      "notes": "TEAM-03 | TASK-020 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Sneha Rao",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-021 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Sneha Rao",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-021 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Sneha Rao",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Reviewed and finalized deployment architecture.",
+      "today_plan": "Review deployment readiness.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-18",
+      "notes": "TEAM-04 | TASK-021 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Akash Verma",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [
+        "Network access approval"
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [
+        "IT / Infrastructure - Network access approval"
+      ],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-022 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Akash Verma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [
+        "Network access approval"
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [
+        "IT / Infrastructure - Network access approval"
+      ],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-022 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Akash Verma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Created cloud resources for staging.",
+      "today_plan": "Complete staging environment configuration.",
+      "blockers": [
+        "Network access approval"
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [
+        "IT / Infrastructure - Network access approval"
+      ],
+      "expected_date": "2026-12-22",
+      "notes": "TEAM-04 | TASK-022 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Praveen Kumar",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-023 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Praveen Kumar",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-023 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Praveen Kumar",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Built Docker images for backend services.",
+      "today_plan": "Push images to container registry.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-21",
+      "notes": "TEAM-04 | TASK-023 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Rohan Das",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and identified an external dependency.",
+      "today_plan": "Analyze requirements and identify dependencies.",
+      "blockers": [
+        "Cloud deployment credentials"
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [
+        "Cloud Administration - Cloud deployment credentials"
+      ],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-024 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Rohan Das",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Progressed the task but remained dependent on: Cloud deployment credentials.",
+      "today_plan": "Resolve dependency and continue implementation.",
+      "blockers": [
+        "Cloud deployment credentials"
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [
+        "Cloud Administration - Cloud deployment credentials"
+      ],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-024 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Rohan Das",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Created CI/CD workflow; deployment job failed.",
+      "today_plan": "Debug pipeline and deployment permissions.",
+      "blockers": [
+        "Cloud deployment credentials"
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [
+        "Cloud Administration - Cloud deployment credentials"
+      ],
+      "expected_date": "2026-12-23",
+      "notes": "TEAM-04 | TASK-024 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Anil Menon",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-025 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Anil Menon",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-04 | TASK-025 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Anil Menon",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Configured application metrics and basic monitoring.",
+      "today_plan": "Configure alert notifications.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-24",
+      "notes": "TEAM-04 | TASK-025 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Karthik Nair",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the assigned work and reviewed requirements.",
+      "today_plan": "Review requirements and begin implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-026 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Karthik Nair",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Completed the main implementation and began validation.",
+      "today_plan": "Complete implementation and run initial checks.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-026 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Karthik Nair",
+      "previous_commitment_status": "completed",
+      "yesterday_update": "Approved analytics data architecture.",
+      "today_plan": "Review data pipeline progress.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-18",
+      "notes": "TEAM-05 | TASK-026 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Mehul Shah",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [
+        "Source schema clarification"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Source schema clarification"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-027 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Mehul Shah",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [
+        "Source schema clarification"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Source schema clarification"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-027 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Mehul Shah",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Built initial ingestion pipeline for employee data.",
+      "today_plan": "Add validation and error handling.",
+      "blockers": [
+        "Source schema clarification"
+      ],
+      "dependencies": [
+        "Rahul Sharma - Source schema clarification"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-23",
+      "notes": "TEAM-05 | TASK-027 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Swathi Reddy",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed requirements and started implementation.",
+      "today_plan": "Review requirements and start implementation.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-028 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Swathi Reddy",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Continued implementation and completed an initial portion of the task.",
+      "today_plan": "Continue implementation and validate completed work.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-028 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Swathi Reddy",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Completed initial recommendation model training.",
+      "today_plan": "Tune hyperparameters and evaluate results.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-24",
+      "notes": "TEAM-05 | TASK-028 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Abhishek Rao",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Started the task and identified performance or data-quality concerns.",
+      "today_plan": "Review baseline and identify risks.",
+      "blockers": [
+        "Insufficient labelled data"
+      ],
+      "dependencies": [
+        "Karthik Nair - Insufficient labelled data"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-029 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Abhishek Rao",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Progress was slower than planned; further investigation is required.",
+      "today_plan": "Investigate issues and resume implementation.",
+      "blockers": [
+        "Insufficient labelled data"
+      ],
+      "dependencies": [
+        "Karthik Nair - Insufficient labelled data"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-029 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Abhishek Rao",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Started model evaluation; accuracy is below target.",
+      "today_plan": "Analyze model performance and improve evaluation.",
+      "blockers": [
+        "Insufficient labelled data"
+      ],
+      "dependencies": [
+        "Karthik Nair - Insufficient labelled data"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-26",
+      "notes": "TEAM-05 | TASK-029 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Nisha Verma",
+      "previous_commitment_status": "unknown",
+      "yesterday_update": "Reviewed task requirements; implementation not yet started.",
+      "today_plan": "Review requirements and prepare implementation.",
+      "blockers": [
+        "Waiting for ingestion pipeline"
+      ],
+      "dependencies": [
+        "Karthik Nair - Waiting for ingestion pipeline"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-030 | Synthetic historical update (day 1)."
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Nisha Verma",
+      "previous_commitment_status": "in_progress",
+      "yesterday_update": "Task remains pending due to sequencing or upstream readiness.",
+      "today_plan": "Start implementation once prerequisites are available.",
+      "blockers": [
+        "Waiting for ingestion pipeline"
+      ],
+      "dependencies": [
+        "Karthik Nair - Waiting for ingestion pipeline"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": "TEAM-05 | TASK-030 | Synthetic historical update (day 2)."
+    },
+    {
+      "date": "2026-12-18",
+      "employee": "Nisha Verma",
+      "previous_commitment_status": "not_completed",
+      "yesterday_update": "Reviewed source datasets and created transformation mappings.",
+      "today_plan": "Implement initial transformation jobs.",
+      "blockers": [
+        "Waiting for ingestion pipeline"
+      ],
+      "dependencies": [
+        "Karthik Nair - Waiting for ingestion pipeline"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-24",
+      "notes": "TEAM-05 | TASK-030 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    }
   ]
 }

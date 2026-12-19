@@ -1,27 +1,33 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import "./globals.css";
+import SiteHeader from "@/components/SiteHeader";
+
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-mono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
-  title: "Standly — Team Intelligence",
+  title: "Standly — Voice-First Team Brief",
   description: "Your team's daily progress. Without the daily meeting.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${spaceGrotesk.variable} ${jetbrainsMono.variable}`}>
       <body>
-        <header className="top">
-          <div>
-            <div className="brand">Standly</div>
-            <div className="tag">Your team&apos;s daily progress. Without the daily meeting.</div>
-          </div>
-          <nav>
-            <Link href="/">Dashboard</Link>
-            <Link href="/team">Team &amp; calls</Link>
-          </nav>
-        </header>
-        <main>{children}</main>
+        <SiteHeader />
+        <main className="shell">{children}</main>
       </body>
     </html>
   );

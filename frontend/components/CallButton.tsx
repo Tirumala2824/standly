@@ -13,6 +13,9 @@ export default function CallButton({ employeeId, disabled }: { employeeId: numbe
   return (
     <div>
       <button
+        type="button"
+        className="btn-primary"
+        style={{ padding: "6px 12px", fontSize: 11 }}
         disabled={disabled || pending}
         title={disabled ? "Consent required before calling" : "Start a Scrum check-in call"}
         onClick={() =>

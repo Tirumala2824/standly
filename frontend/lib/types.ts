@@ -34,6 +34,7 @@ export type Commitment = {
 export type UpdateRow = {
   id: number;
   employee_id: number;
+  call_id?: number | null;
   employee_name: string;
   update_date: string;
   yesterday_update: string | null;
@@ -42,6 +43,8 @@ export type UpdateRow = {
   blockers: string[];
   dependencies: string[];
   uncertain_dependencies: string[];
+  notes?: string | null;
+  expected_date?: string | null;
   extraction_method: string;
 };
 
@@ -53,6 +56,17 @@ export type Employee = {
   consent: boolean;
   calling_window_start: string;
   calling_window_end: string;
+};
+
+export type CallRecord = {
+  id: number;
+  employee_id: number;
+  employee_name: string;
+  execution_id: string | null;
+  status: string;
+  created_at: string;
+  has_transcript: boolean;
+  transcript?: string | null;
 };
 
 export type DailyReport = {
@@ -75,4 +89,23 @@ export type DailyReport = {
     blockers: string[];
     source_update_id: number;
   }[];
+};
+
+export type AgentState = "idle" | "listening" | "thinking" | "speaking";
+
+export type CitedSource = {
+  update_id: number;
+  call_id?: number | null;
+  employee: string;
+  date: string | null;
+  quote: string;
+};
+
+export type AgentReply = {
+  question: string;
+  spoken: string;
+  lead: string;
+  items: string[];
+  sources: CitedSource[];
+  matchedInsightId?: string;
 };
