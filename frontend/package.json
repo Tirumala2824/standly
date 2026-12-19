@@ -6,7 +6,8 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:rbac": "node scripts/verify-rbac.mjs"
   },
   "dependencies": {
     "next": "14.2.15",

@@ -1,0 +1,290 @@
+{
+  "permissions": [
+    {
+      "key": "dashboard:view",
+      "label": "View dashboard"
+    },
+    {
+      "key": "brief:read",
+      "label": "Read daily brief"
+    },
+    {
+      "key": "voice:use",
+      "label": "Use voice briefing"
+    },
+    {
+      "key": "insights:read",
+      "label": "Read insights & evidence"
+    },
+    {
+      "key": "insights:filter_all",
+      "label": "Filter across all teams"
+    },
+    {
+      "key": "team:read_all",
+      "label": "View all teams & roles"
+    },
+    {
+      "key": "team:read_own",
+      "label": "View own team"
+    },
+    {
+      "key": "team:manage",
+      "label": "Add engineers"
+    },
+    {
+      "key": "calls:read_all",
+      "label": "View all call records"
+    },
+    {
+      "key": "calls:read_own",
+      "label": "View own call records"
+    },
+    {
+      "key": "calls:initiate",
+      "label": "Initiate check-in calls"
+    },
+    {
+      "key": "commitments:verify",
+      "label": "Verify commitments"
+    },
+    {
+      "key": "executive:view",
+      "label": "Executive org overview"
+    },
+    {
+      "key": "roles:manage",
+      "label": "Create & manage roles"
+    },
+    {
+      "key": "audit:read",
+      "label": "View role-coverage audit"
+    }
+  ],
+  "roleRules": [
+    {
+      "roleId": "c_level",
+      "match": [
+        "chief",
+        "ceo",
+        "cto",
+        "coo",
+        "cpo",
+        "c-level",
+        "founder"
+      ]
+    },
+    {
+      "roleId": "vp",
+      "match": [
+        "vp",
+        "vice president",
+        "svp",
+        "evp"
+      ]
+    },
+    {
+      "roleId": "director",
+      "match": [
+        "director",
+        "head of"
+      ]
+    },
+    {
+      "roleId": "manager",
+      "match": [
+        "manager"
+      ]
+    },
+    {
+      "roleId": "team_lead",
+      "match": [
+        "tech lead",
+        "team lead",
+        "lead"
+      ]
+    }
+  ],
+  "defaultRoleId": "team",
+  "roles": [
+    {
+      "id": "c_level",
+      "label": "C-Level",
+      "group": "executive",
+      "tier": 100,
+      "inherits": [
+        "vp"
+      ],
+      "scope": "all",
+      "visibleRoleIds": [
+        "*"
+      ],
+      "tone": "#c8ff3e",
+      "permissions": [
+        "roles:manage",
+        "audit:read"
+      ]
+    },
+    {
+      "id": "vp",
+      "label": "VP",
+      "group": "executive",
+      "tier": 90,
+      "inherits": [
+        "director"
+      ],
+      "scope": "all",
+      "visibleRoleIds": [
+        "*"
+      ],
+      "tone": "#ffd83d",
+      "permissions": [
+        "executive:view",
+        "audit:read"
+      ]
+    },
+    {
+      "id": "director",
+      "label": "Director",
+      "group": "executive",
+      "tier": 80,
+      "inherits": [
+        "manager"
+      ],
+      "scope": "all",
+      "visibleRoleIds": [
+        "*"
+      ],
+      "tone": "#ff9b92",
+      "permissions": [
+        "executive:view",
+        "team:manage"
+      ]
+    },
+    {
+      "id": "manager",
+      "label": "Manager",
+      "group": "leadership",
+      "tier": 60,
+      "inherits": [
+        "team_lead"
+      ],
+      "scope": "all",
+      "visibleRoleIds": [
+        "manager",
+        "team_lead",
+        "team"
+      ],
+      "tone": "#b8beff",
+      "permissions": [
+        "insights:filter_all",
+        "team:read_all",
+        "calls:read_all",
+        "calls:initiate",
+        "commitments:verify"
+      ]
+    },
+    {
+      "id": "team_lead",
+      "label": "Team Lead",
+      "group": "leadership",
+      "tier": 40,
+      "inherits": [
+        "team"
+      ],
+      "scope": "team",
+      "visibleRoleIds": [
+        "team_lead",
+        "team"
+      ],
+      "tone": "#9ce8ff",
+      "permissions": [
+        "team:read_own",
+        "calls:read_own",
+        "calls:initiate",
+        "commitments:verify"
+      ]
+    },
+    {
+      "id": "team",
+      "label": "Team",
+      "group": "contributor",
+      "tier": 20,
+      "inherits": [],
+      "scope": "self",
+      "visibleRoleIds": [
+        "team"
+      ],
+      "tone": "#24d18e",
+      "permissions": [
+        "dashboard:view",
+        "brief:read",
+        "voice:use",
+        "insights:read",
+        "calls:read_own"
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "id": "org-exec-01",
+      "name": "Meenakshi Rao",
+      "email": "cto@technova.example",
+      "title": "Chief Technology Officer",
+      "team": "Executive Leadership",
+      "roleId": "c_level",
+      "passcode": "exec-cto",
+      "source": "policy_directory"
+    },
+    {
+      "id": "org-exec-02",
+      "name": "Siddharth Malhotra",
+      "email": "vp.eng@technova.example",
+      "title": "VP of Engineering",
+      "team": "Executive Leadership",
+      "roleId": "vp",
+      "passcode": "exec-vp",
+      "source": "policy_directory"
+    },
+    {
+      "id": "org-exec-03",
+      "name": "Kavita Desai",
+      "email": "director.platform@technova.example",
+      "title": "Director of Platform Engineering",
+      "team": "Executive Leadership",
+      "roleId": "director",
+      "passcode": "exec-dir",
+      "source": "policy_directory"
+    },
+    {
+      "id": "org-mgr-01",
+      "name": "Vikramaditya Bose",
+      "email": "em.platform@technova.example",
+      "title": "Engineering Manager",
+      "team": "Engineering Management",
+      "roleId": "manager",
+      "passcode": "mgr-eng",
+      "source": "policy_directory"
+    },
+    {
+      "id": "org-lead-01",
+      "name": "Rahul Sharma",
+      "email": "rahul.sharma@technova.example",
+      "title": "Tech Lead · Backend Development",
+      "team": "Backend Development",
+      "roleId": "team_lead",
+      "passcode": "lead-be",
+      "source": "policy_directory"
+    },
+    {
+      "id": "org-team-01",
+      "name": "Divya Rao",
+      "email": "divya.rao@technova.example",
+      "title": "Frontend Developer · Frontend Development",
+      "team": "Frontend Development",
+      "roleId": "team",
+      "passcode": "team-fe",
+      "source": "policy_directory"
+    }
+  ]
+}

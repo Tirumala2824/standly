@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import AccessRestricted from "@/components/AccessRestricted";
 import ItemActionControls from "@/components/ItemActionControls";
 import VerifyButton from "@/components/VerifyButton";
 import { getJSON, todayIST } from "@/lib/api";
+import { requireSession } from "@/lib/auth";
 import { formatEnum, formatShortDate } from "@/lib/brief";
-import type { Commitment, DailyReport, UpdateRow } from "@/lib/types";
+import { buildAuthorizedDirectory, hasPermission, loadPolicy } from "@/lib/rbac";
+import type { Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +17,13 @@ type Props = {
 };
 
 export default async function ItemPage({ params, searchParams }: Props) {
-  const updates = await getJSON<UpdateRow[]>("/api/updates");
+  const session = requireSession(`/items/${params.id}`);
+  const policy = loadPolicy();
+
+  const [updates, employees] = await Promise.all([
+    getJSON<UpdateRow[]>("/api/updates"),
+    getJSON<Employee[]>("/api/employees"),
+  ]);
   const latest = updates.reduce<string | null>((m, u) => (!m || u.update_date > m ? u.update_date : m), null);
   const date = searchParams.date ?? latest ?? todayIST();
 
@@ -26,6 +35,23 @@ export default async function ItemPage({ params, searchParams }: Props) {
   const item = report.insights.find((i) => i.id === params.id);
   if (!item) notFound();
 
+  const dir = buildAuthorizedDirectory(
+    policy,
+    { name: session.name, team: session.team, roleId: session.roleId },
+    employees
+  );
+  const allowedNames = new Set(dir.visibleUsers.map((u) => u.name.toLowerCase()));
+  if (!item.employees.some((e) => allowedNames.has(e.toLowerCase()))) {
+    return (
+      <AccessRestricted
+        roleLabel={session.role.label}
+        missingPermission="team:read_all"
+        resource={item.title}
+      />
+    );
+  }
+
+  const canVerify = hasPermission(session.role, "commitments:verify");
   const updateById = new Map(updates.map((u) => [u.id, u]));
   const empSet = new Set(item.employees);
   const relatedCommitments = commitments.filter((c) => empSet.has(c.employee_name)).slice(0, 6);
@@ -105,7 +131,17 @@ export default async function ItemPage({ params, searchParams }: Props) {
                         {formatEnum(c.effective_status)}
                       </span>
                     </td>
-                    <td>{c.verified ? <span className="sticker mint">verified</span> : <VerifyButton commitmentId={c.id} />}</td>
+                    <td>
+                      {c.verified ? (
+                        <span className="sticker mint">verified</span>
+                      ) : canVerify ? (
+                        <VerifyButton commitmentId={c.id} />
+                      ) : (
+                        <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
+                          not permitted
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

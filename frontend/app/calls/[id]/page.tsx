@@ -1,24 +1,47 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import AccessRestricted from "@/components/AccessRestricted";
 import { getJSON } from "@/lib/api";
+import { requireSession } from "@/lib/auth";
 import { formatEnum, formatShortDate } from "@/lib/brief";
-import type { CallRecord, UpdateRow } from "@/lib/types";
+import { buildAuthorizedDirectory, hasPermission, loadPolicy } from "@/lib/rbac";
+import type { CallRecord, Employee, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 type Props = { params: { id: string } };
 
 export default async function CallViewPage({ params }: Props) {
+  const session = requireSession(`/calls/${params.id}`);
   const callId = Number(params.id);
   if (!Number.isFinite(callId)) notFound();
 
-  const [calls, updates] = await Promise.all([
+  const policy = loadPolicy();
+  const [calls, updates, employees] = await Promise.all([
     getJSON<CallRecord[]>("/api/calls"),
     getJSON<UpdateRow[]>("/api/updates"),
+    getJSON<Employee[]>("/api/employees"),
   ]);
 
   const call = calls.find((c) => c.id === callId);
   if (!call) notFound();
+
+  const dir = buildAuthorizedDirectory(
+    policy,
+    { name: session.name, team: session.team, roleId: session.roleId },
+    employees
+  );
+  const canAll = hasPermission(session.role, "calls:read_all");
+  const allowedNames = new Set(dir.visibleUsers.map((u) => u.name.toLowerCase()));
+  if (!canAll && !allowedNames.has(call.employee_name.toLowerCase())) {
+    return (
+      <AccessRestricted
+        roleLabel={session.role.label}
+        missingPermission="calls:read_all"
+        resource={`Call #${call.id}`}
+      />
+    );
+  }
 
   const extracted = updates.find((u) => u.call_id === call.id) ?? null;
 
@@ -94,9 +117,7 @@ export default async function CallViewPage({ params }: Props) {
               <div>
                 <dt>Blockers</dt>
                 <dd>
-                  {extracted.blockers.length > 0
-                    ? extracted.blockers.join("; ")
-                    : "None"}
+                  {extracted.blockers.length > 0 ? extracted.blockers.join("; ") : "None"}
                 </dd>
               </div>
               {extracted.dependencies.length > 0 && (
