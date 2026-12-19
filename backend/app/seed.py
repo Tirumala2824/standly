@@ -1,4 +1,4 @@
-"""Load seeds/seed.json into SQLite so the multi-day memory demo works offline.
+"""Load seeds/seed.json and baseline RBAC policy into SQLite.
 
 Usage (from backend/):  python -m app.seed [--reset]
 """
@@ -11,6 +11,7 @@ from pathlib import Path
 from . import config
 from .db import connect, init_db
 from .schemas import ExtractedUpdate
+from .services.rbac import seed_rbac_defaults
 from .services.updates import record_update
 
 SEED_FILE = config.REPO_DIR / "seeds" / "seed.json"
@@ -20,6 +21,7 @@ def load(seed_file: Path = SEED_FILE, db_path: Path | None = None) -> dict[str, 
     data = json.loads(seed_file.read_text(encoding="utf-8"))
     conn = connect(db_path or config.settings.db_path)
     init_db(conn)
+    seed_rbac_defaults(conn)
 
     team_id = conn.execute("INSERT OR IGNORE INTO teams (name) VALUES (?)", (data["team"],)).lastrowid
     if not team_id:
@@ -27,7 +29,7 @@ def load(seed_file: Path = SEED_FILE, db_path: Path | None = None) -> dict[str, 
 
     ids: dict[str, int] = {}
     for emp in data["employees"]:
-        cur = conn.execute(
+        conn.execute(
             """INSERT OR IGNORE INTO employees (team_id, name, phone, role, consent) VALUES (?, ?, ?, ?, 1)""",
             (team_id, emp["name"], emp["phone"], emp.get("role")),
         )
@@ -52,7 +54,7 @@ def load(seed_file: Path = SEED_FILE, db_path: Path | None = None) -> dict[str, 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Seed Standly with demo data")
+    parser = argparse.ArgumentParser(description="Seed Standly with demo data and RBAC roles")
     parser.add_argument("--reset", action="store_true", help="delete the existing database first")
     args = parser.parse_args()
     db = config.settings.db_path

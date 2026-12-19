@@ -4,45 +4,35 @@ import AccessRestricted from "@/components/AccessRestricted";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatEnum, formatShortDate } from "@/lib/brief";
-import { buildAuthorizedDirectory, hasPermission, loadPolicy } from "@/lib/rbac";
-import type { CallRecord, Employee, UpdateRow } from "@/lib/types";
+import type { CallRecord, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 type Props = { params: { id: string } };
 
 export default async function CallViewPage({ params }: Props) {
-  const session = requireSession(`/calls/${params.id}`);
+  const { session, cookieHeader } = await requireSession(`/calls/${params.id}`);
   const callId = Number(params.id);
   if (!Number.isFinite(callId)) notFound();
 
-  const policy = loadPolicy();
-  const [calls, updates, employees] = await Promise.all([
-    getJSON<CallRecord[]>("/api/calls"),
-    getJSON<UpdateRow[]>("/api/updates"),
-    getJSON<Employee[]>("/api/employees"),
-  ]);
-
-  const call = calls.find((c) => c.id === callId);
-  if (!call) notFound();
-
-  const dir = buildAuthorizedDirectory(
-    policy,
-    { name: session.name, team: session.team, roleId: session.roleId },
-    employees
-  );
-  const canAll = hasPermission(session.role, "calls:read_all");
-  const allowedNames = new Set(dir.visibleUsers.map((u) => u.name.toLowerCase()));
-  if (!canAll && !allowedNames.has(call.employee_name.toLowerCase())) {
-    return (
-      <AccessRestricted
-        roleLabel={session.role.label}
-        missingPermission="calls:read_all"
-        resource={`Call #${call.id}`}
-      />
-    );
+  let call: CallRecord;
+  try {
+    call = await getJSON<CallRecord>(`/api/calls/${callId}`, cookieHeader);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("403")) {
+      return (
+        <AccessRestricted
+          roleLabel={session.roleLabel}
+          missingPermission="calls:read_all"
+          resource={`Call #${callId}`}
+        />
+      );
+    }
+    notFound();
   }
 
+  const updates = await getJSON<UpdateRow[]>("/api/updates", cookieHeader).catch(() => [] as UpdateRow[]);
   const extracted = updates.find((u) => u.call_id === call.id) ?? null;
 
   return (
@@ -70,11 +60,7 @@ export default async function CallViewPage({ params }: Props) {
             <pre className="transcript-pre">{call.transcript}</pre>
           ) : (
             <div className="callout-dashed">
-              <strong>
-                {call.has_transcript
-                  ? "Transcript stored on server — not returned by GET /api/calls."
-                  : "No raw audio transcript stored for this call."}
-              </strong>
+              <strong>No raw audio transcript stored for this call.</strong>
               {extracted ? (
                 <p style={{ margin: "8px 0 0" }}>
                   Structured extraction from update #{extracted.id} ({formatShortDate(extracted.update_date)}) is shown beside this panel.
@@ -116,9 +102,7 @@ export default async function CallViewPage({ params }: Props) {
               )}
               <div>
                 <dt>Blockers</dt>
-                <dd>
-                  {extracted.blockers.length > 0 ? extracted.blockers.join("; ") : "None"}
-                </dd>
+                <dd>{extracted.blockers.length > 0 ? extracted.blockers.join("; ") : "None"}</dd>
               </div>
               {extracted.dependencies.length > 0 && (
                 <div>

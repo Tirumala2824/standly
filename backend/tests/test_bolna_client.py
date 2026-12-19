@@ -1,17 +1,14 @@
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 
 from app import config
+from app.config import IST_TZ as IST
 from app.services import bolna_client as bc
 from app.services import commitments as svc
 from app.schemas import ExtractedUpdate
 from app.services.updates import record_update
-
-IST = ZoneInfo("Asia/Kolkata")
-
 
 def at(hour: int) -> datetime:
     return datetime(2026, 12, 16, hour, 0, tzinfo=IST)
@@ -61,4 +58,26 @@ def test_live_call_posts_to_bolna_with_auth(conn, add_employee, monkeypatch):
     out = bc.initiate_call(conn, emp, now=at(11), client=client)
     assert seen["auth"] == "Bearer k-test"
     assert b"agent-1" in seen["body"]
+    assert b"from_phone_number" not in seen["body"]
     assert out["execution_id"] == "exec-live-1" and out["status"] == "queued"
+
+
+def test_live_call_blocks_masked_placeholder(conn, add_employee, monkeypatch):
+    monkeypatch.setattr(
+        config, "settings",
+        config.Settings(db_path=config.settings.db_path, bolna_api_key="k-test", bolna_agent_id="agent-1"),
+    )
+    emp = add_employee("Arjun Kumar", "+91-XXXXX-0015")
+    with pytest.raises(bc.CallNotAllowed, match="masked placeholder"):
+        bc.initiate_call(conn, emp, now=at(11))
+
+
+def test_live_call_surfaces_bolna_error_detail(conn, add_employee, monkeypatch):
+    monkeypatch.setattr(
+        config, "settings",
+        config.Settings(db_path=config.settings.db_path, bolna_api_key="bad-key", bolna_agent_id="agent-1"),
+    )
+    emp = add_employee("Test Engineer", "+910029")
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(403, json={"detail": "Unrecognized access token"})))
+    with pytest.raises(bc.BolnaRequestError, match="Unrecognized access token"):
+        bc.initiate_call(conn, emp, now=at(11), client=client)

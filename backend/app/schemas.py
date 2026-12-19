@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 CommitmentStatus = Literal["completed", "in_progress", "not_completed", "unknown"]
+RoleScope = Literal["all", "team", "self"]
 
 
 class EmployeeIn(BaseModel):
@@ -33,6 +34,28 @@ class EmployeePatch(BaseModel):
 
 class CallInitiate(BaseModel):
     employee_id: int
+
+
+class LoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=200)
+    passcode: str = Field(min_length=1, max_length=200)
+
+
+class RoleIn(BaseModel):
+    id: str = Field(min_length=1, max_length=60)
+    label: str = Field(min_length=1, max_length=80)
+    group: str = "custom"
+    tier: int = 50
+    inherits: list[str] = Field(default_factory=list)
+    scope: RoleScope = "team"
+    visibleRoleIds: list[str] = Field(default_factory=list)
+    tone: str = "#c8ff3e"
+    permissions: list[str] = Field(default_factory=list)
+
+
+class VoiceQueryIn(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    date: str | None = None
 
 
 class ExtractedUpdate(BaseModel):

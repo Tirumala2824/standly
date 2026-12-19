@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Space_Mono, Syne } from "next/font/google";
 import "./globals.css";
 import { getJSON } from "@/lib/api";
-import { getSessionFromCookies } from "@/lib/auth";
-import { buildAuthorizedDirectory, hasPermission, loadPolicy } from "@/lib/rbac";
+import { getCookieHeader, getSessionFromBackend } from "@/lib/auth";
+import type { DirectoryResponse } from "@/lib/rbac";
 import SiteHeader from "@/components/SiteHeader";
-import type { CallRecord, Employee, UpdateRow } from "@/lib/types";
+import type { CallRecord, UpdateRow } from "@/lib/types";
 
 const syne = Syne({
   subsets: ["latin"],
@@ -27,33 +27,26 @@ const spaceMono = Space_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Standly — Role-Scoped Voice Brief",
+  title: "Standly — Voice Brief",
   description: "Your team's daily progress. Without the daily meeting.",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const session = getSessionFromCookies();
+  const session = await getSessionFromBackend();
   let visiblePeopleCount = 0;
   let callsCount = 0;
   let latestDate = "";
 
   if (session) {
+    const cookieHeader = getCookieHeader();
     try {
-      const policy = loadPolicy();
-      const [employees, calls, updates] = await Promise.all([
-        getJSON<Employee[]>("/api/employees"),
-        getJSON<CallRecord[]>("/api/calls"),
-        getJSON<UpdateRow[]>("/api/updates"),
+      const [dir, calls, updates] = await Promise.all([
+        getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
+        getJSON<CallRecord[]>("/api/calls", cookieHeader).catch(() => [] as CallRecord[]),
+        getJSON<UpdateRow[]>("/api/updates", cookieHeader),
       ]);
-      const dir = buildAuthorizedDirectory(
-        policy,
-        { name: session.name, team: session.team, roleId: session.roleId },
-        employees
-      );
       visiblePeopleCount = dir.visibleUsers.length;
-      callsCount = hasPermission(session.role, "calls:read_all")
-        ? calls.length
-        : calls.filter((c) => c.employee_name.toLowerCase() === session.name.toLowerCase()).length;
+      callsCount = calls.length;
       latestDate = updates.reduce<string>((m, u) => (!m || u.update_date > m ? u.update_date : m), "");
     } catch {
       // Keep shell resilient if backend is temporarily unreachable.
@@ -68,9 +61,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             session
               ? {
                   name: session.name,
-                  roleLabel: session.role.label,
-                  roleTone: session.role.tone,
-                  permissions: session.role.effectivePermissions,
+                  roleLabel: session.roleLabel,
+                  roleTone: session.roleTone,
+                  permissions: session.permissions,
                 }
               : null
           }

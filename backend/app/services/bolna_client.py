@@ -13,6 +13,7 @@ Bolna's current docs during M1 (see docs/WORKFLOW.md).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from datetime import datetime, time
@@ -21,9 +22,8 @@ from typing import Any
 import httpx
 
 from .. import config
-from ..config import TIMEZONE, now_ist
+from ..config import IST_TZ, now_ist
 from . import commitments as commit_svc
-from zoneinfo import ZoneInfo
 
 SCRUM_QUESTIONS = [
     "What did you complete yesterday?",
@@ -34,11 +34,19 @@ OPEN_STATES = ("open", "in_progress", "delayed")
 
 
 class CallNotAllowed(Exception):
-    """Consent or calling-window rule blocked the call."""
+    """Consent, calling-window, or non-dialable placeholder rule blocked the call."""
+
+
+class BolnaRequestError(Exception):
+    """Bolna API rejected the call request or returned an HTTP error."""
+
+
+def is_dialable_phone(phone: str) -> bool:
+    return bool(re.fullmatch(r"\+\d{6,15}", phone.strip()))
 
 
 def within_window(now: datetime, start: str, end: str) -> bool:
-    local = now.astimezone(ZoneInfo(TIMEZONE)) if now.tzinfo else now.replace(tzinfo=ZoneInfo(TIMEZONE))
+    local = now.astimezone(IST_TZ) if now.tzinfo else now.replace(tzinfo=IST_TZ)
     t = local.time()
     return time.fromisoformat(start) <= t <= time.fromisoformat(end)
 
@@ -93,19 +101,31 @@ def initiate_call(
         execution_id = f"dry-{uuid.uuid4().hex[:12]}"
         status = "dry_run"
     else:
-        payload = {
+        if not is_dialable_phone(emp["phone"]):
+            raise CallNotAllowed(
+                f"phone '{emp['phone']}' is a masked placeholder or invalid E.164 number; add a real consented test number to place a live call"
+            )
+        payload: dict[str, Any] = {
             "agent_id": config.settings.bolna_agent_id,
             "recipient_phone_number": emp["phone"],
-            "from_phone_number": config.settings.bolna_from_number,
             "user_data": context,
         }
+        if config.settings.bolna_from_number:
+            payload["from_phone_number"] = config.settings.bolna_from_number
         headers = {"Authorization": f"Bearer {config.settings.bolna_api_key}"}
         url = f"{config.settings.bolna_base_url.rstrip('/')}/call"
         owns_client = client is None
         http = client or httpx.Client(timeout=15.0)
         try:
             resp = http.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                detail = resp.text[:300]
+                try:
+                    err_json = resp.json()
+                    detail = str(err_json.get("detail") or err_json.get("message") or err_json.get("error") or detail)
+                except ValueError:
+                    pass
+                raise BolnaRequestError(f"Bolna rejected call ({resp.status_code}): {detail}")
             body = resp.json()
         finally:
             if owns_client:

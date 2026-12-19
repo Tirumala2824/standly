@@ -1,13 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import AccessRestricted from "@/components/AccessRestricted";
 import ItemActionControls from "@/components/ItemActionControls";
 import VerifyButton from "@/components/VerifyButton";
 import { getJSON, todayIST } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatEnum, formatShortDate } from "@/lib/brief";
-import { buildAuthorizedDirectory, hasPermission, loadPolicy } from "@/lib/rbac";
-import type { Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
+import { hasPermission } from "@/lib/rbac";
+import type { Commitment, DailyReport, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -17,41 +16,21 @@ type Props = {
 };
 
 export default async function ItemPage({ params, searchParams }: Props) {
-  const session = requireSession(`/items/${params.id}`);
-  const policy = loadPolicy();
+  const { session, cookieHeader } = await requireSession(`/items/${params.id}`);
 
-  const [updates, employees] = await Promise.all([
-    getJSON<UpdateRow[]>("/api/updates"),
-    getJSON<Employee[]>("/api/employees"),
-  ]);
+  const updates = await getJSON<UpdateRow[]>("/api/updates", cookieHeader);
   const latest = updates.reduce<string | null>((m, u) => (!m || u.update_date > m ? u.update_date : m), null);
   const date = searchParams.date ?? latest ?? todayIST();
 
   const [report, commitments] = await Promise.all([
-    getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(date)}`),
-    getJSON<Commitment[]>(`/api/commitments?as_of=${encodeURIComponent(date)}`),
+    getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(date)}`, cookieHeader),
+    getJSON<Commitment[]>(`/api/commitments?as_of=${encodeURIComponent(date)}`, cookieHeader),
   ]);
 
   const item = report.insights.find((i) => i.id === params.id);
   if (!item) notFound();
 
-  const dir = buildAuthorizedDirectory(
-    policy,
-    { name: session.name, team: session.team, roleId: session.roleId },
-    employees
-  );
-  const allowedNames = new Set(dir.visibleUsers.map((u) => u.name.toLowerCase()));
-  if (!item.employees.some((e) => allowedNames.has(e.toLowerCase()))) {
-    return (
-      <AccessRestricted
-        roleLabel={session.role.label}
-        missingPermission="team:read_all"
-        resource={item.title}
-      />
-    );
-  }
-
-  const canVerify = hasPermission(session.role, "commitments:verify");
+  const canVerify = hasPermission(session.permissions, "commitments:verify");
   const updateById = new Map(updates.map((u) => [u.id, u]));
   const empSet = new Set(item.employees);
   const relatedCommitments = commitments.filter((c) => empSet.has(c.employee_name)).slice(0, 6);

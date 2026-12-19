@@ -3,13 +3,23 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BASE_DIR = Path(__file__).resolve().parents[1]  # .../backend
 REPO_DIR = BASE_DIR.parent  # repo root (holds seeds/, frontend/)
 TIMEZONE = "Asia/Kolkata"
+
+
+def _ist_tz():
+    try:
+        return ZoneInfo(TIMEZONE)
+    except ZoneInfoNotFoundError:
+        return timezone(timedelta(hours=5, minutes=30))
+
+
+IST_TZ = _ist_tz()
 
 
 def _load_dotenv(path: Path) -> None:
@@ -52,7 +62,7 @@ settings = Settings()
 
 
 def now_ist() -> datetime:
-    return datetime.now(ZoneInfo(TIMEZONE))
+    return datetime.now(_ist_tz())
 
 
 def today_ist() -> str:

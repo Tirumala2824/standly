@@ -1,36 +1,33 @@
+import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { buildAuthorizedDirectory, hasPermission, loadPolicy } from "@/lib/rbac";
-import type { DailyReport, Employee, UpdateRow } from "@/lib/types";
-import Link from "next/link";
+import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
+import type { DailyReport, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function ExecutivePage() {
-  const session = requireSession("/executive");
-  if (!hasPermission(session.role, "executive:view")) {
+  const { session, cookieHeader } = await requireSession("/executive");
+  if (!hasPermission(session.permissions, "executive:view")) {
     return (
       <AccessRestricted
-        roleLabel={session.role.label}
+        roleLabel={session.roleLabel}
         missingPermission="executive:view"
         resource="Executive Overview"
       />
     );
   }
 
-  const policy = loadPolicy();
-  const [employees, updates] = await Promise.all([
-    getJSON<Employee[]>("/api/employees"),
-    getJSON<UpdateRow[]>("/api/updates"),
+  const [dir, updates] = await Promise.all([
+    getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
+    getJSON<UpdateRow[]>("/api/updates", cookieHeader),
   ]);
 
   const latestDate = updates.reduce<string>((m, u) => (!m || u.update_date > m ? u.update_date : m), "");
-  const report = await getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(latestDate)}`);
-  const dir = buildAuthorizedDirectory(
-    policy,
-    { name: session.name, team: session.team, roleId: session.roleId },
-    employees
+  const report = await getJSON<DailyReport>(
+    `/api/reports/daily?date=${encodeURIComponent(latestDate)}`,
+    cookieHeader
   );
 
   const missingRoles = dir.roleCoverage.filter((r) => !r.visible);
@@ -40,7 +37,7 @@ export default async function ExecutivePage() {
     <div className="stack-lg">
       <header className="hero-panel">
         <div className="context-tags">
-          <span className="sticker lime">{session.role.label} view</span>
+          <span className="sticker lime">{session.roleLabel} view</span>
           <span className="sticker">{dir.visibleUsers.length}/{dir.totalUsersInSource} users visible</span>
           <span className="sticker">{dir.roleCoverage.filter((r) => r.visible).length}/{dir.roleCoverage.length} roles visible</span>
           {missingRoles.length === 0 ? (
@@ -51,7 +48,7 @@ export default async function ExecutivePage() {
         </div>
         <h1>Executive overview</h1>
         <p>
-          Full visibility across every defined role — Executive, Leadership, and Team — combined with live blocker pressure on {latestDate}.
+          Full visibility across every defined role served directly from FastAPI &amp; SQLite on {latestDate}.
         </p>
       </header>
 

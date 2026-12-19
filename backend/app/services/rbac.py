@@ -1,0 +1,435 @@
+"""Data-driven hierarchical RBAC & HMAC session auth backed by SQLite.
+
+All roles, permissions, classification rules, and salted scrypt account hashes live
+in SQLite — zero hardcoded role filters in routes or frontend.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import time
+from typing import Any
+
+from fastapi import Depends, HTTPException, Request
+
+from ..db import get_conn
+
+SESSION_COOKIE = "standly_session"
+SESSION_TTL_SECONDS = 60 * 60 * 12
+
+DEFAULT_PERMISSIONS = [
+    ("dashboard:view", "View dashboard"),
+    ("brief:read", "Read daily brief"),
+    ("voice:use", "Use voice briefing"),
+    ("insights:read", "Read insights & evidence"),
+    ("insights:filter_all", "Filter across all teams"),
+    ("team:read_all", "View all teams & roles"),
+    ("team:read_own", "View own team"),
+    ("team:manage", "Add engineers"),
+    ("calls:read_all", "View all call records"),
+    ("calls:read_own", "View own call records"),
+    ("calls:initiate", "Initiate check-in calls"),
+    ("commitments:verify", "Verify commitments"),
+    ("executive:view", "Executive org overview"),
+    ("roles:manage", "Create & manage roles"),
+    ("audit:read", "View role-coverage audit"),
+]
+
+DEFAULT_ROLES = [
+    ("c_level", "C-Level", "executive", 100, ["vp"], "all", ["*"], "#c8ff3e", ["roles:manage", "audit:read"]),
+    ("vp", "VP", "executive", 90, ["director"], "all", ["*"], "#ffd83d", ["executive:view", "audit:read"]),
+    ("director", "Director", "executive", 80, ["manager"], "all", ["*"], "#ff9b92", ["executive:view", "team:manage"]),
+    (
+        "manager",
+        "Manager",
+        "leadership",
+        60,
+        ["team_lead"],
+        "all",
+        ["manager", "team_lead", "team"],
+        "#b8beff",
+        ["insights:filter_all", "team:read_all", "calls:read_all", "calls:initiate", "commitments:verify"],
+    ),
+    (
+        "team_lead",
+        "Team Lead",
+        "leadership",
+        40,
+        ["team"],
+        "team",
+        ["team_lead", "team"],
+        "#9ce8ff",
+        ["team:read_own", "calls:read_own", "calls:initiate", "commitments:verify"],
+    ),
+    (
+        "team",
+        "Team",
+        "contributor",
+        20,
+        [],
+        "self",
+        ["team"],
+        "#24d18e",
+        ["dashboard:view", "brief:read", "voice:use", "insights:read", "calls:read_own"],
+    ),
+]
+
+DEFAULT_ROLE_RULES = [
+    ("c_level", ["chief", "ceo", "cto", "coo", "cpo", "c-level", "founder"], 10),
+    ("vp", ["vp", "vice president", "svp", "evp"], 20),
+    ("director", ["director", "head of"], 30),
+    ("manager", ["manager"], 40),
+    ("team_lead", ["tech lead", "team lead", "lead"], 50),
+]
+
+DEFAULT_ACCOUNTS = [
+    ("org-exec-01", "Meenakshi Rao", "cto@technova.example", "Chief Technology Officer", "Executive Leadership", "c_level", "exec-cto"),
+    ("org-exec-02", "Siddharth Malhotra", "vp.eng@technova.example", "VP of Engineering", "Executive Leadership", "vp", "exec-vp"),
+    ("org-exec-03", "Kavita Desai", "director.platform@technova.example", "Director of Platform Engineering", "Executive Leadership", "director", "exec-dir"),
+    ("org-mgr-01", "Vikramaditya Bose", "em.platform@technova.example", "Engineering Manager", "Engineering Management", "manager", "mgr-eng"),
+    ("org-lead-01", "Rahul Sharma", "rahul.sharma@technova.example", "Tech Lead · Backend Development", "Backend Development", "team_lead", "lead-be"),
+    ("org-team-01", "Divya Rao", "divya.rao@technova.example", "Frontend Developer · Frontend Development", "Frontend Development", "team", "team-fe"),
+]
+
+
+def _secret() -> bytes:
+    return (os.getenv("STANDLY_SESSION_SECRET") or "standly-dev-hmac-key-change-in-prod").encode("utf-8")
+
+
+def hash_secret(secret: str, salt: str | None = None) -> str:
+    actual_salt = salt or secrets.token_hex(16)
+    digest = hashlib.scrypt(secret.encode("utf-8"), salt=actual_salt.encode("utf-8"), n=16384, r=8, p=1, dklen=32).hex()
+    return f"{actual_salt}:{digest}"
+
+
+def verify_secret(secret: str, stored: str) -> bool:
+    if ":" not in stored:
+        return False
+    salt, expected = stored.split(":", 1)
+    if not salt or not expected:
+        return False
+    digest = hashlib.scrypt(secret.encode("utf-8"), salt=salt.encode("utf-8"), n=16384, r=8, p=1, dklen=32).hex()
+    return hmac.compare_digest(digest, expected)
+
+
+def seed_rbac_defaults(conn: sqlite3.Connection) -> None:
+    """Idempotently populate baseline RBAC permissions, roles, rules, and scrypt-hashed accounts."""
+    for key, label in DEFAULT_PERMISSIONS:
+        conn.execute("INSERT OR IGNORE INTO permissions (key, label) VALUES (?, ?)", (key, label))
+    for rid, label, grp, tier, inherits, scope, vis, tone, perms in DEFAULT_ROLES:
+        conn.execute(
+            """INSERT OR IGNORE INTO roles
+               (id, label, role_group, tier, inherits, scope, visible_role_ids, tone, permissions)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (rid, label, grp, tier, json.dumps(inherits), scope, json.dumps(vis), tone, json.dumps(perms)),
+        )
+    if conn.execute("SELECT COUNT(*) FROM role_rules").fetchone()[0] == 0:
+        for rid, terms, prio in DEFAULT_ROLE_RULES:
+            conn.execute(
+                "INSERT INTO role_rules (role_id, match_terms, priority) VALUES (?, ?, ?)",
+                (rid, json.dumps(terms), prio),
+            )
+    for aid, name, email, title, team, rid, raw_passcode in DEFAULT_ACCOUNTS:
+        exists = conn.execute("SELECT 1 FROM auth_accounts WHERE email = ?", (email,)).fetchone()
+        if not exists:
+            conn.execute(
+                """INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, source)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'policy_directory')""",
+                (aid, name, email.lower(), title, team, rid, hash_secret(raw_passcode)),
+            )
+    conn.commit()
+
+
+def create_session_token(payload: dict[str, Any]) -> str:
+    now = int(time.time())
+    full = {**payload, "iat": now, "exp": now + SESSION_TTL_SECONDS}
+    encoded = base64.urlsafe_b64encode(json.dumps(full, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+    sig = base64.urlsafe_b64encode(hmac.new(_secret(), encoded.encode("ascii"), hashlib.sha256).digest()).decode("ascii").rstrip("=")
+    return f"{encoded}.{sig}"
+
+
+def verify_session_token(token: str | None) -> dict[str, Any] | None:
+    if not token or "." not in token:
+        return None
+    encoded, sig = token.rsplit(".", 1)
+    expected = base64.urlsafe_b64encode(hmac.new(_secret(), encoded.encode("ascii"), hashlib.sha256).digest()).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(sig, expected):
+        return None
+    padded = encoded + "=" * (-len(encoded) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("exp", 0) < int(time.time()):
+        return None
+    return data
+
+
+def _raw_roles(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    rows = conn.execute("SELECT * FROM roles ORDER BY tier DESC, label ASC").fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        out[r["id"]] = {
+            "id": r["id"],
+            "label": r["label"],
+            "group": r["role_group"],
+            "tier": int(r["tier"]),
+            "inherits": json.loads(r["inherits"]),
+            "scope": r["scope"],
+            "visibleRoleIds": json.loads(r["visible_role_ids"]),
+            "tone": r["tone"],
+            "permissions": json.loads(r["permissions"]),
+        }
+    return out
+
+
+def resolve_role(conn: sqlite3.Connection, role_id: str) -> dict[str, Any] | None:
+    roles = _raw_roles(conn)
+    base = roles.get(role_id)
+    if base is None:
+        return None
+    perms: set[str] = set()
+    vis: set[str] = set()
+    visited: set[str] = set()
+
+    def walk(rid: str) -> None:
+        if rid in visited or rid not in roles:
+            return
+        visited.add(rid)
+        r = roles[rid]
+        perms.update(r["permissions"])
+        vis.update(r["visibleRoleIds"])
+        for parent in r["inherits"]:
+            walk(parent)
+
+    walk(role_id)
+    return {
+        **base,
+        "effectivePermissions": sorted(perms),
+        "effectiveVisibleRoleIds": ["*"] if "*" in vis else sorted(vis),
+    }
+
+
+def resolve_all_roles(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    roles = _raw_roles(conn)
+    resolved = [resolve_role(conn, rid) for rid in roles]
+    return [r for r in resolved if r is not None]
+
+
+def list_permissions(conn: sqlite3.Connection) -> list[dict[str, str]]:
+    return [dict(r) for r in conn.execute("SELECT key, label FROM permissions ORDER BY key")]
+
+
+def parse_team(role_text: str | None) -> str:
+    if not role_text:
+        return ""
+    parts = [p.strip() for p in role_text.split("·") if p.strip()]
+    return parts[-1] if len(parts) > 1 else ""
+
+
+def classify_employee_role(conn: sqlite3.Connection, role_text: str | None) -> dict[str, Any]:
+    roles = _raw_roles(conn)
+    hay = (role_text or "").lower()
+    rules = conn.execute("SELECT role_id, match_terms FROM role_rules ORDER BY priority ASC, id ASC").fetchall()
+    for rule in rules:
+        terms = json.loads(rule["match_terms"])
+        if any(str(t).lower() in hay for t in terms) and rule["role_id"] in roles:
+            return roles[rule["role_id"]]
+    return roles.get("team") or next(iter(roles.values()))
+
+
+def has_permission(user: dict[str, Any], permission: str) -> bool:
+    return permission in user["role"]["effectivePermissions"]
+
+
+def require_session(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            token = auth[7:].strip()
+    payload = verify_session_token(token)
+    if payload is None:
+        raise HTTPException(401, "Authentication required")
+    role = resolve_role(conn, str(payload.get("roleId", "")))
+    if role is None:
+        raise HTTPException(401, "Role no longer exists")
+    return {**payload, "role": role}
+
+
+def require_permission(permission: str):
+    def _dep(user: dict[str, Any] = Depends(require_session)) -> dict[str, Any]:
+        if not has_permission(user, permission):
+            raise HTTPException(
+                403,
+                f'Forbidden: role "{user["role"]["label"]}" lacks permission "{permission}"',
+            )
+        return user
+
+    return _dep
+
+
+def evaluate_visibility(actor: dict[str, Any], target: dict[str, Any]) -> tuple[bool, str | None]:
+    role = actor["role"]
+    sees_all_roles = "*" in role["effectiveVisibleRoleIds"]
+    if not sees_all_roles and target["roleId"] not in role["effectiveVisibleRoleIds"]:
+        return (
+            False,
+            f'Not permitted for role "{role["label"]}" — requires visibility of "{target["roleLabel"]}"',
+        )
+
+    scope = role["scope"]
+    if scope == "all":
+        return True, None
+
+    if scope == "team":
+        if target["team"] and actor["team"] and target["team"].lower() == actor["team"].lower():
+            return True, None
+        if target["name"].lower() == actor["name"].lower():
+            return True, None
+        return (
+            False,
+            f'Not permitted for scope "team" ({actor["team"] or "unassigned"}) — record belongs to "{target["team"] or "other team"}"',
+        )
+
+    if target["name"].lower() == actor["name"].lower():
+        return True, None
+    return (
+        False,
+        f'Not permitted for scope "self" — "{role["label"]}" can only view their own record',
+    )
+
+
+def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str, Any]:
+    roles_map = _raw_roles(conn)
+    merged: dict[str, dict[str, Any]] = {}
+
+    for row in conn.execute("SELECT * FROM employees ORDER BY id").fetchall():
+        matched = classify_employee_role(conn, row["role"])
+        key = row["name"].strip().lower()
+        merged[key] = {
+            "id": f"emp-{row['id']}",
+            "name": row["name"],
+            "title": row["role"] or matched["label"],
+            "team": parse_team(row["role"]),
+            "roleId": matched["id"],
+            "roleLabel": matched["label"],
+            "roleGroup": matched["group"],
+            "roleTier": matched["tier"],
+            "roleTone": matched["tone"],
+            "source": "backend_api",
+            "phone": row["phone"],
+            "consent": bool(row["consent"]),
+            "callingWindow": f"{row['calling_window_start']}–{row['calling_window_end']}",
+            "backendEmployeeId": int(row["id"]),
+        }
+
+    for acc in conn.execute("SELECT id, name, email, title, team, role_id FROM auth_accounts ORDER BY id").fetchall():
+        r = roles_map.get(acc["role_id"]) or classify_employee_role(conn, acc["title"])
+        key = acc["name"].strip().lower()
+        existing = merged.get(key)
+        if existing:
+            take_acc_role = r["tier"] >= existing["roleTier"]
+            merged[key] = {
+                **existing,
+                "email": acc["email"],
+                "source": "both",
+                "roleId": r["id"] if take_acc_role else existing["roleId"],
+                "roleLabel": r["label"] if take_acc_role else existing["roleLabel"],
+                "roleGroup": r["group"] if take_acc_role else existing["roleGroup"],
+                "roleTier": max(r["tier"], existing["roleTier"]),
+                "roleTone": r["tone"] if take_acc_role else existing["roleTone"],
+                "team": existing["team"] or acc["team"],
+            }
+        else:
+            merged[key] = {
+                "id": acc["id"],
+                "name": acc["name"],
+                "title": acc["title"],
+                "team": acc["team"],
+                "roleId": r["id"],
+                "roleLabel": r["label"],
+                "roleGroup": r["group"],
+                "roleTier": r["tier"],
+                "roleTone": r["tone"],
+                "source": "policy_directory",
+                "email": acc["email"],
+            }
+
+    all_users = sorted(merged.values(), key=lambda u: (-u["roleTier"], u["name"]))
+    visible: list[dict[str, Any]] = []
+    hidden_by_role: dict[str, dict[str, Any]] = {}
+    totals_by_role: dict[str, int] = {}
+    visible_by_role: dict[str, int] = {}
+
+    for u in all_users:
+        rid = u["roleId"]
+        totals_by_role[rid] = totals_by_role.get(rid, 0) + 1
+        allowed, reason = evaluate_visibility(actor, u)
+        if allowed:
+            visible.append(u)
+            visible_by_role[rid] = visible_by_role.get(rid, 0) + 1
+        else:
+            entry = hidden_by_role.setdefault(
+                rid,
+                {"role": roles_map[rid], "count": 0, "reasons": set()},
+            )
+            entry["count"] += 1
+            if reason:
+                entry["reasons"].add(reason)
+
+    hidden_roles = [
+        {
+            "roleId": e["role"]["id"],
+            "roleLabel": e["role"]["label"],
+            "roleGroup": e["role"]["group"],
+            "count": e["count"],
+            "reason": " · ".join(sorted(e["reasons"])),
+        }
+        for e in sorted(hidden_by_role.values(), key=lambda x: -x["role"]["tier"])
+    ]
+
+    actor_role = actor["role"]
+    sees_all_roles = "*" in actor_role["effectiveVisibleRoleIds"]
+    role_coverage = []
+    for r in sorted(roles_map.values(), key=lambda x: (-x["tier"], x["label"])):
+        total_c = totals_by_role.get(r["id"], 0)
+        vis_c = visible_by_role.get(r["id"], 0)
+        role_allowed = sees_all_roles or r["id"] in actor_role["effectiveVisibleRoleIds"]
+        reason: str | None = None
+        if not role_allowed:
+            reason = f'Not permitted for role "{actor_role["label"]}"'
+        elif total_c > 0 and vis_c == 0:
+            reason = f'Not permitted for scope "{actor_role["scope"]}" ({actor["team"] or actor["name"]})'
+        elif total_c == 0:
+            reason = "No user records assigned to this role yet"
+        role_coverage.append(
+            {
+                "roleId": r["id"],
+                "roleLabel": r["label"],
+                "roleGroup": r["group"],
+                "roleTier": r["tier"],
+                "roleTone": r["tone"],
+                "totalCount": total_c,
+                "visibleCount": vis_c,
+                "hiddenCount": max(0, total_c - vis_c),
+                "visible": role_allowed and (total_c == 0 or vis_c > 0),
+                "reason": reason,
+            }
+        )
+
+    return {
+        "actorRole": actor_role,
+        "totalUsersInSource": len(all_users),
+        "visibleUsers": visible,
+        "hiddenUsersCount": len(all_users) - len(visible),
+        "hiddenRoles": hidden_roles,
+        "roleCoverage": role_coverage,
+        "allowedNames": {u["name"].lower() for u in visible},
+        "allowedBackendIds": {int(u["backendEmployeeId"]) for u in visible if u.get("backendEmployeeId")},
+    }

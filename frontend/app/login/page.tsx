@@ -1,37 +1,39 @@
-import LoginForm from "@/components/LoginForm";
-import { getSessionFromCookies } from "@/lib/auth";
-import { loadPolicy, resolveAllRoles } from "@/lib/rbac";
 import { redirect } from "next/navigation";
+import LoginForm from "@/components/LoginForm";
+import { getJSON } from "@/lib/api";
+import { getSessionFromBackend } from "@/lib/auth";
+import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
-export default function LoginPage({ searchParams }: { searchParams: { next?: string } }) {
-  const existing = getSessionFromCookies();
+type AccountsPayload = {
+  accounts: {
+    id: string;
+    name: string;
+    email: string;
+    title: string;
+    team: string;
+    roleId: string;
+    roleLabel: string;
+    roleGroup: string;
+    roleTone: string;
+  }[];
+  roles: ResolvedRole[];
+  permissions: PermissionDef[];
+};
+
+export default async function LoginPage({ searchParams }: { searchParams: { next?: string } }) {
+  const existing = await getSessionFromBackend();
   if (existing) {
     redirect(searchParams.next?.startsWith("/") ? searchParams.next : "/");
   }
 
-  const policy = loadPolicy();
-  const roles = resolveAllRoles(policy);
-  const accounts = policy.accounts.map((a) => {
-    const r = roles.find((item) => item.id === a.roleId);
-    return {
-      id: a.id,
-      name: a.name,
-      email: a.email,
-      title: a.title,
-      team: a.team,
-      roleId: a.roleId,
-      roleLabel: r?.label ?? a.roleId,
-      roleGroup: r?.group ?? "",
-      roleTone: r?.tone ?? "#e7e9df",
-    };
-  });
+  const data = await getJSON<AccountsPayload>("/api/auth/accounts");
 
   return (
     <LoginForm
-      accounts={accounts}
-      roles={roles.map((r) => ({
+      accounts={data.accounts}
+      roles={data.roles.map((r) => ({
         id: r.id,
         label: r.label,
         group: r.group,

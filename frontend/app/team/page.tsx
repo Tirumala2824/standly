@@ -2,23 +2,16 @@ import TeamRoster from "@/components/TeamRoster";
 import EmployeeForm from "@/components/EmployeeForm";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { buildAuthorizedDirectory, hasPermission, loadPolicy } from "@/lib/rbac";
-import type { Employee } from "@/lib/types";
+import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
 export default async function TeamPage() {
-  const session = requireSession("/team");
-  const policy = loadPolicy();
-  const employees = await getJSON<Employee[]>("/api/employees");
-  const dir = buildAuthorizedDirectory(
-    policy,
-    { name: session.name, team: session.team, roleId: session.roleId },
-    employees
-  );
+  const { session, cookieHeader } = await requireSession("/team");
+  const dir = await getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader);
 
-  const canAdd = hasPermission(session.role, "team:manage");
-  const canCall = hasPermission(session.role, "calls:initiate");
+  const canAdd = hasPermission(session.permissions, "team:manage");
+  const canCall = hasPermission(session.permissions, "calls:initiate");
 
   return (
     <div className="stack-lg">
@@ -27,8 +20,8 @@ export default async function TeamPage() {
           <span className="sticker lime">
             {dir.visibleUsers.length}/{dir.totalUsersInSource} users visible
           </span>
-          <span className="sticker" style={{ background: session.role.tone }}>
-            {session.role.label} · scope: {session.role.scope}
+          <span className="sticker" style={{ background: session.roleTone }}>
+            {session.roleLabel} · scope: {session.scope}
           </span>
           <span className="sticker">
             {dir.roleCoverage.filter((r) => r.visible).length}/{dir.roleCoverage.length} roles
@@ -36,7 +29,7 @@ export default async function TeamPage() {
         </div>
         <h1>Directory</h1>
         <p>
-          Every permitted role from the live policy store and database renders here. Any restricted role appears below with its reason.
+          Every permitted role from FastAPI &amp; SQLite renders here. Any restricted role appears below with its reason.
         </p>
       </div>
 
@@ -47,7 +40,7 @@ export default async function TeamPage() {
         </section>
       ) : (
         <div className="callout-dashed mono" style={{ fontSize: 12 }}>
-          Add engineer action hidden — not permitted for role “{session.role.label}” (requires team:manage).
+          Add engineer action hidden — not permitted for role “{session.roleLabel}” (requires team:manage).
         </div>
       )}
 

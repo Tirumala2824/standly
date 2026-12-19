@@ -73,6 +73,41 @@ CREATE TABLE IF NOT EXISTS webhook_events (
     event_id TEXT PRIMARY KEY,
     received_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Runtime RBAC policy & auth tables (single source of truth on FastAPI)
+CREATE TABLE IF NOT EXISTS permissions (
+    key TEXT PRIMARY KEY,
+    label TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS roles (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    role_group TEXT NOT NULL DEFAULT 'custom',
+    tier INTEGER NOT NULL DEFAULT 50,
+    inherits TEXT NOT NULL DEFAULT '[]',
+    scope TEXT NOT NULL DEFAULT 'team',           -- all | team | self
+    visible_role_ids TEXT NOT NULL DEFAULT '[]',
+    tone TEXT NOT NULL DEFAULT '#c8ff3e',
+    permissions TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS role_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    match_terms TEXT NOT NULL DEFAULT '[]',
+    priority INTEGER NOT NULL DEFAULT 100
+);
+CREATE TABLE IF NOT EXISTS auth_accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    team TEXT NOT NULL DEFAULT '',
+    role_id TEXT NOT NULL REFERENCES roles(id),
+    passcode_hash TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'policy_directory',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 INSERT OR IGNORE INTO teams (id, name) VALUES (1, 'Default Team');
 """
 

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import VoiceDeck from "./VoiceDeck";
 import {
-  answerQuestion,
   buildEmployeeMeta,
   buildSuggestedPrompts,
   extractTopBlockerTerms,
@@ -13,6 +12,7 @@ import {
   summarizeForSpeech,
   uniqueInsights,
 } from "@/lib/brief";
+import { postJSON } from "@/lib/api";
 import type {
   AgentReply,
   AgentState,
@@ -112,10 +112,20 @@ export default function AgentStage({
       setLastHeard(cleaned);
       setQuestion("");
       voice.setState("thinking");
-      setAgentCaption(`Checking ${allUpdates.length} updates for “${cleaned}”…`);
+      setAgentCaption(`Sending “${cleaned}” to FastAPI voice agent…`);
 
-      window.setTimeout(() => {
-        const result = answerQuestion(cleaned, report, allUpdates, dayUpdates, commitments);
+      void (async () => {
+        const res = await postJSON<AgentReply>("/api/voice/query", {
+          question: cleaned,
+          date,
+        });
+        if (!res.ok) {
+          const detail = (res.data as { detail?: string }).detail ?? `Voice query failed (${res.status})`;
+          setAgentCaption(detail);
+          voice.setState("idle");
+          return;
+        }
+        const result = res.data as AgentReply;
         setReply(result);
         setActiveItemId(result.matchedInsightId ?? null);
         setAgentCaption(result.spoken);
@@ -124,9 +134,9 @@ export default function AgentStage({
         } else {
           voice.setState("idle");
         }
-      }, 360);
+      })();
     },
-    [allUpdates, commitments, dayUpdates, report, voice]
+    [date, voice]
   );
 
   runQueryRef.current = runQuery;

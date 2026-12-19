@@ -6,7 +6,7 @@ from app import config
 from app.db import connect, init_db
 from app.main import create_app
 from app.schemas import ExtractedUpdate
-from app.services import reports
+from app.services import rbac, reports
 from app.services.updates import record_update
 
 
@@ -64,12 +64,48 @@ def test_api_smoke(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "settings", config.Settings(db_path=tmp_path / "api.db", bolna_api_key=None))
     conn = connect(config.settings.db_path)
     init_db(conn)
+    rbac.seed_rbac_defaults(conn)
     conn.close()
+
     client = TestClient(create_app())
+
+    # Unauthenticated calls must be rejected (401)
+    assert client.get("/api/employees").status_code == 401
+    assert client.get("/api/reports/daily?date=2026-12-16").status_code == 401
+    assert client.get("/api/voice/status").status_code == 401
+    assert client.post("/api/webhooks/bolna", content=b"{}").status_code == 401
+
+    # Sign in as C-Level executive
+    login_res = client.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"})
+    assert login_res.status_code == 200
+    assert login_res.json()["user"]["roleId"] == "c_level"
+
     emp = client.post("/api/employees", json={"name": "Rahul Mehta", "phone": "+910040", "consent": False}).json()
     assert emp["id"] and emp["consent"] is False
     assert client.get("/api/employees").json()[0]["name"] == "Rahul Mehta"
     assert client.get("/api/reports/daily?date=2026-12-16").status_code == 200
-    assert client.post("/api/webhooks/bolna", content=b"{}").status_code == 401
+    assert client.get("/api/voice/status").json()["mode"] == "dry_run"
+    assert client.post("/api/voice/query", json={"question": "open items"}).status_code == 200
     r = client.post("/api/calls/initiate", json={"employee_id": emp["id"]})
     assert r.status_code == 409  # no consent: the call must never be placed
+
+    # Verify audit covers all 6 baseline roles
+    audit = client.get("/api/rbac/audit").json()
+    assert audit["missingRoles"] == []
+    assert audit["definedRoleCount"] == 6
+
+    # Dynamic role create & delete without code changes
+    created = client.post(
+        "/api/rbac/roles",
+        json={"id": "observer_x", "label": "Observer X", "scope": "team", "visibleRoleIds": ["team"]},
+    )
+    assert created.status_code == 201
+    assert client.delete("/api/rbac/roles/observer_x").status_code == 200
+
+    # Sign in as Manager — must get 403 on role creation and executive audit
+    mgr_login = client.post("/api/auth/login", json={"email": "em.platform@technova.example", "passcode": "mgr-eng"})
+    assert mgr_login.status_code == 200
+    assert client.post("/api/rbac/roles", json={"id": "nope", "label": "Nope"}).status_code == 403
+    assert client.get("/api/rbac/audit").status_code == 403
+    mgr_dir = client.get("/api/auth/directory").json()
+    assert len(mgr_dir["hiddenRoles"]) == 3
