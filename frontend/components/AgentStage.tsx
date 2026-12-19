@@ -2,36 +2,36 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import SignalStrip from "./SignalStrip";
+import VoiceDeck from "./VoiceDeck";
 import {
   answerQuestion,
+  buildEmployeeMeta,
+  buildSuggestedPrompts,
+  extractTopBlockerTerms,
+  formatEnum,
   formatShortDate,
-  KIND_LABEL,
   summarizeForSpeech,
+  uniqueInsights,
 } from "@/lib/brief";
 import type {
   AgentReply,
   AgentState,
   Commitment,
   DailyReport,
+  Employee,
   Insight,
   UpdateRow,
 } from "@/lib/types";
 import { useVoice } from "@/lib/voice";
 
-const STATE_TEXT: Record<AgentState, string> = {
-  idle: "Standby · press Space to talk",
-  listening: "TX · Mic live — listening",
-  thinking: "RX · Checking source updates…",
-  speaking: "On air · speaking brief",
-};
-
 type Props = {
   date: string;
-  openingLine: string;
-  briefItems: Insight[];
-  remainingItems: Insight[];
+  openingPrefix: string;
+  openingHighlight: string;
+  openingSuffix: string;
+  openingFull: string;
   report: DailyReport;
+  employees: Employee[];
   allUpdates: UpdateRow[];
   dayUpdates: UpdateRow[];
   commitments: Commitment[];
@@ -40,32 +40,57 @@ type Props = {
 
 export default function AgentStage({
   date,
-  openingLine,
-  briefItems,
-  remainingItems,
+  openingPrefix,
+  openingHighlight,
+  openingSuffix,
+  openingFull,
   report,
+  employees,
   allUpdates,
   dayUpdates,
   commitments,
   previewState,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const dedupedInsights = useMemo(() => uniqueInsights(report.insights), [report.insights]);
+  const empMeta = useMemo(() => buildEmployeeMeta(employees), [employees]);
+  const suggestedPrompts = useMemo(
+    () => buildSuggestedPrompts(report, dayUpdates, commitments),
+    [commitments, dayUpdates, report]
+  );
+  const dynamicPlaceholder = useMemo(() => {
+    const terms = extractTopBlockerTerms(dayUpdates, 1);
+    const firstOpenEmp = dedupedInsights[0]?.employees[0]?.split(/\s+/)[0];
+    if (terms[0] && firstOpenEmp) return `Ask about ${terms[0]} or ${firstOpenEmp}…`;
+    if (firstOpenEmp) return `Ask about ${firstOpenEmp}…`;
+    return `${dayUpdates.length} updates loaded — ask anything`;
+  }, [dayUpdates, dedupedInsights]);
+
+  // Interactive filter state driven entirely by live records
+  const [selectedTeam, setSelectedTeam] = useState<string>("all");
+  const [selectedKind, setSelectedKind] = useState<string>("all");
+  const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
   const [question, setQuestion] = useState("");
   const [activeItemId, setActiveItemId] = useState<string | null>(
-    previewState === "speaking" ? briefItems[0]?.id ?? null : null
+    previewState === "speaking" ? dedupedInsights[0]?.id ?? null : null
   );
   const [agentCaption, setAgentCaption] = useState<string>(() => {
-    if (previewState === "speaking") {
-      return briefItems[0] ? summarizeForSpeech(briefItems[0]) : openingLine;
+    if (previewState === "speaking" && dedupedInsights[0]) {
+      return summarizeForSpeech(dedupedInsights[0]);
     }
     if (previewState === "thinking") {
-      return `Searching ${allUpdates.length} updates for blockers and quoted evidence…`;
+      return `Cross-checking ${allUpdates.length} updates on ${formatShortDate(date)}…`;
     }
-    return "";
+    if (previewState === "listening") {
+      return suggestedPrompts[0] ?? `${dayUpdates.length} updates ready`;
+    }
+    return suggestedPrompts[0] ? `Try “${suggestedPrompts[0]}”` : `${dayUpdates.length} updates ready`;
   });
-  const [lastHeard, setLastHeard] = useState<string>(
-    previewState === "listening" ? "Show me what’s blocking the auth work…" : ""
-  );
+  const [lastHeard, setLastHeard] = useState<string>("");
   const [reply, setReply] = useState<AgentReply | null>(null);
 
   const runQueryRef = useRef<(q: string, shouldSpeak: boolean) => void>(() => {});
@@ -87,7 +112,7 @@ export default function AgentStage({
       setLastHeard(cleaned);
       setQuestion("");
       voice.setState("thinking");
-      setAgentCaption(`Checking ${allUpdates.length} source updates for “${cleaned}”…`);
+      setAgentCaption(`Checking ${allUpdates.length} updates for “${cleaned}”…`);
 
       window.setTimeout(() => {
         const result = answerQuestion(cleaned, report, allUpdates, dayUpdates, commitments);
@@ -99,7 +124,7 @@ export default function AgentStage({
         } else {
           voice.setState("idle");
         }
-      }, 420);
+      }, 360);
     },
     [allUpdates, commitments, dayUpdates, report, voice]
   );
@@ -113,13 +138,13 @@ export default function AgentStage({
       return;
     }
     const lead =
-      briefItems.length <= 2
-        ? `${openingLine} ${briefItems.map(summarizeForSpeech).join(" ")}`
-        : `${openingLine} I listed the top ${briefItems.length} items on screen. Press any item to hear it or inspect its quotes.`;
-    setActiveItemId(briefItems[0]?.id ?? null);
+      dedupedInsights.length <= 2
+        ? `${openingFull} ${dedupedInsights.map(summarizeForSpeech).join(" ")}`
+        : `${openingFull} Top ${Math.min(4, dedupedInsights.length)} items are highlighted on screen.`;
+    setActiveItemId(dedupedInsights[0]?.id ?? null);
     setAgentCaption(lead);
     voice.speak(lead, () => setActiveItemId(null));
-  }, [briefItems, openingLine, voice]);
+  }, [dedupedInsights, openingFull, voice]);
 
   const readSingleItem = useCallback(
     (item: Insight) => {
@@ -131,23 +156,20 @@ export default function AgentStage({
     [voice]
   );
 
-  // Keyboard-first shortcuts: Space = talk/interrupt, / = focus text input, R = read brief, Esc = stop
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       const tag = (ev.target as HTMLElement | null)?.tagName;
       const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-
       if (ev.key === "Escape") {
         voice.interrupt();
         setActiveItemId(null);
         return;
       }
-
       if (inField) return;
-
       if (ev.code === "Space") {
         ev.preventDefault();
-        voice.toggleListening();
+        void voice.toggleListening();
       } else if (ev.key === "/") {
         ev.preventDefault();
         inputRef.current?.focus();
@@ -160,231 +182,399 @@ export default function AgentStage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [readBriefAloud, voice]);
 
-  const activeCaptionSpeaker = useMemo(() => {
-    if (voice.state === "listening") return "YOU · LIVE";
-    if (voice.state === "thinking") return "STANDLY · INDEXING";
-    if (voice.state === "speaking") return "STANDLY · SPEAKING";
-    return reply ? "STANDLY · SUMMARY" : lastHeard ? "LAST QUESTION" : "STANDLY";
-  }, [lastHeard, reply, voice.state]);
+  // Dynamically derive filter options strictly from today's live insights & employees
+  const availableTeams = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of dedupedInsights) {
+      for (const name of item.employees) {
+        const team = empMeta[name]?.team;
+        if (team) counts.set(team, (counts.get(team) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [dedupedInsights, empMeta]);
 
-  const activeCaptionBody = useMemo(() => {
-    if (voice.state === "listening") {
-      return voice.interimTranscript || lastHeard || "Speak now — release or press Space when done.";
+  const availableKinds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of dedupedInsights) {
+      counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
     }
-    if (voice.state === "thinking") {
-      return agentCaption || "Matching updates and extracting source quotes…";
-    }
-    if (voice.state === "speaking") {
-      return agentCaption || openingLine;
-    }
-    return agentCaption || "Ask a question by voice or text, e.g. “what’s blocking the auth work?”";
-  }, [agentCaption, lastHeard, openingLine, voice.interimTranscript, voice.state]);
+    return Array.from(counts.entries()).map(([kind, count]) => ({ kind, count }));
+  }, [dedupedInsights]);
 
-  const pttLabel =
+  // People pulse strip (shows employees reported today; dot strictly means open blocker vs clear — never a judgement)
+  const openEmployeesSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const item of dedupedInsights) {
+      for (const name of item.employees) s.add(name);
+    }
+    return s;
+  }, [dedupedInsights]);
+
+  const rosterPeople = useMemo(() => {
+    const names = Array.from(new Set(dayUpdates.map((u) => u.employee_name)));
+    return names
+      .sort((a, b) => {
+        const ao = openEmployeesSet.has(a) ? 0 : 1;
+        const bo = openEmployeesSet.has(b) ? 0 : 1;
+        return ao - bo || a.localeCompare(b);
+      })
+      .map((name) => ({
+        name,
+        firstName: name.split(/\s+/)[0],
+        hasOpen: openEmployeesSet.has(name),
+        meta: empMeta[name],
+      }));
+  }, [dayUpdates, empMeta, openEmployeesSet]);
+
+  const filteredInsights = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return dedupedInsights.filter((item) => {
+      if (selectedPerson && !item.employees.includes(selectedPerson)) return false;
+      if (selectedTeam !== "all") {
+        const inTeam = item.employees.some((n) => empMeta[n]?.team === selectedTeam);
+        if (!inTeam) return false;
+      }
+      if (selectedKind !== "all" && item.kind !== selectedKind) return false;
+      if (q) {
+        const hay = `${item.title} ${item.body} ${item.employees.join(" ")} ${item.evidence.map((e) => e.quote).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [dedupedInsights, empMeta, searchText, selectedKind, selectedPerson, selectedTeam]);
+
+  const visibleInsights = showAll || selectedPerson || selectedTeam !== "all" || selectedKind !== "all" || searchText.trim()
+    ? filteredInsights
+    : filteredInsights.slice(0, 4);
+
+  const hiddenCount = filteredInsights.length - visibleInsights.length;
+
+  const speakerTag =
     voice.state === "listening"
-      ? "Stop listening (Space)"
+      ? "YOU"
+      : voice.state === "thinking"
+      ? "SCAN"
       : voice.state === "speaking"
-      ? "Interrupt & talk (Space)"
-      : "Push to talk (Space)";
+      ? "LIVE"
+      : reply
+      ? "ANS"
+      : lastHeard
+      ? "LOG"
+      : "READY";
+
+  const deckCaption =
+    voice.state === "listening"
+      ? voice.interimTranscript || agentCaption
+      : agentCaption;
+
+  const pttText =
+    voice.state === "listening"
+      ? "Stop listening"
+      : voice.state === "speaking"
+      ? "Interrupt"
+      : "Push to talk";
 
   return (
-    <section className="intercom" aria-label="Standly voice agent briefing">
-      <SignalStrip state={voice.state} level={voice.level} />
+    <div>
+      {/* Hero Grid: Dynamic Spoken Verdict | Kinetic Equalizer Deck */}
+      <section className="hero-grid" aria-label="Voice brief stage">
+        <div className="verdict-card">
+          <h1 className="verdict-headline">
+            {openingPrefix}
+            <span className="verdict-highlight">{openingHighlight}</span>
+            {openingSuffix}
+          </h1>
 
-      <div className="brief-col">
-        <div className="status-bar">
-          <div className="state-label" data-state={voice.state} aria-live="polite">
-            <span className="state-dot" aria-hidden="true" />
-            <span>{STATE_TEXT[voice.state]}</span>
-          </div>
-          <button
-            type="button"
-            className="read-btn"
-            onClick={readBriefAloud}
-            aria-label={voice.state === "speaking" ? "Stop reading brief" : "Read today's brief aloud"}
-          >
-            {voice.state === "speaking" ? "Stop audio (Esc)" : "Read brief (R)"}
-          </button>
-        </div>
-
-        <h1 className="agent-lead">{openingLine}</h1>
-
-        {/* Live caption line — always understandable without sound */}
-        <div className="caption-strip" data-state={voice.state} aria-live="polite">
-          <div className="caption-row">
-            <span className="caption-speaker">{activeCaptionSpeaker}</span>
-            <p className="caption-text">{activeCaptionBody}</p>
-          </div>
-          {voice.notice && (
-            <p className="notice-line" role="status">
-              {voice.notice}
-            </p>
+          {suggestedPrompts.length > 0 && (
+            <div className="prompt-chips" aria-label="Live suggested questions">
+              {suggestedPrompts.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="prompt-chip"
+                  onClick={() => runQuery(p, true)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
           )}
-        </div>
 
-        {/* Voice + always-available text input */}
-        <form
-          className="voice-dock"
-          onSubmit={(ev) => {
-            ev.preventDefault();
-            runQuery(question, true);
-          }}
-        >
-          <button
-            type="button"
-            className="ptt-btn"
-            data-active={voice.state === "listening" || voice.state === "speaking"}
-            onClick={() => {
-              void voice.toggleListening();
+          <form
+            className="command-dock"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              runQuery(question, true);
             }}
-            aria-pressed={voice.state === "listening"}
-            aria-label={pttLabel}
           >
-            <span aria-hidden="true">{voice.state === "listening" ? "●" : "◉"}</span>
-            {pttLabel}
-          </button>
-          <input
-            ref={inputRef}
-            className="prompt-input"
-            type="text"
-            value={question}
-            onChange={(ev) => setQuestion(ev.target.value)}
-            placeholder="Ask by text: “what’s blocking the auth work?”"
-            aria-label="Ask Standly a question"
-          />
-          <button type="submit" className="ask-btn">
-            Ask
-          </button>
-        </form>
-        <div className="dock-hints">
-          <span>Space: talk / interrupt</span>
-          <span>/: type question</span>
-          <span>R: read brief</span>
-          <span>Esc: stop</span>
-          {!voice.recognitionSupported && (
-            <span>Voice recognition unavailable in this browser — text input active</span>
-          )}
+            <button
+              type="button"
+              className="ptt-btn"
+              data-mode={voice.state}
+              onClick={() => {
+                void voice.toggleListening();
+              }}
+              aria-pressed={voice.state === "listening"}
+            >
+              <span className="ptt-dot" aria-hidden="true" />
+              {pttText}
+            </button>
+            <input
+              ref={inputRef}
+              className="dock-input"
+              type="text"
+              value={question}
+              onChange={(ev) => setQuestion(ev.target.value)}
+              placeholder={dynamicPlaceholder}
+              aria-label={dynamicPlaceholder}
+            />
+            <button type="submit" className="dock-submit">
+              Ask
+            </button>
+          </form>
+
+          <div className="kbd-strip">
+            <span><kbd>Space</kbd>talk</span>
+            <span><kbd>/</kbd>type</span>
+            <span><kbd>R</kbd>read</span>
+            <span><kbd>Esc</kbd>stop</span>
+            {!voice.recognitionSupported && (
+              <span>text fallback active</span>
+            )}
+          </div>
         </div>
 
-        {/* Spoken & typed answer with sources ALWAYS visible on screen */}
-        {reply && (
-          <section className="reply-panel" aria-label="Answer with cited sources">
-            <div className="reply-header">
-              <span className="eyebrow">Answer · sources cited</span>
-              <span className="reply-q">“{reply.question}”</span>
-            </div>
-            <p className="reply-lead">{reply.lead}</p>
-            {reply.items.length > 0 && (
-              <ul className="reply-list">
-                {reply.items.map((line, idx) => (
-                  <li key={idx}>{line}</li>
-                ))}
-              </ul>
-            )}
-            {reply.sources.length > 0 && (
-              <div className="sources-row">
-                <span className="eyebrow">Evidence updates</span>
-                <ul className="source-chip-list">
-                  {reply.sources.map((s, idx) => (
-                    <li key={`${s.update_id}-${idx}`} className="source-line">
-                      <span className="source-meta">
-                        #{s.update_id} · {s.employee} · {formatShortDate(s.date)}
-                      </span>
-                      “{s.quote}”
-                      {s.call_id ? (
-                        <>
-                          {" · "}
-                          <Link href={`/calls/${s.call_id}`} className="mono" style={{ fontSize: 11, whiteSpace: "nowrap" }}>
-                            Call #{s.call_id} →
-                          </Link>
-                        </>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-        )}
+        <VoiceDeck
+          state={voice.state}
+          level={voice.level}
+          speakerTag={speakerTag}
+          caption={deckCaption}
+          notice={voice.notice}
+          onReadToggle={readBriefAloud}
+        />
+      </section>
 
-        {/* Today's Brief — 2 to 4 cue cards */}
-        <section className="brief-section" aria-label="Today's brief">
-          <div className="brief-head">
-            <span className="eyebrow">Today&apos;s brief · {briefItems.length} item{briefItems.length === 1 ? "" : "s"}</span>
-            <span className="eyebrow">{formatShortDate(date)}</span>
+      {/* Live Answer Panel (always cites source updates on screen) */}
+      {reply && (
+        <section className="answer-card" aria-label="Cited answer">
+          <div className="answer-top">
+            <span className="sticker cobalt">“{reply.question}”</span>
+            <button
+              type="button"
+              className="clear-btn"
+              onClick={() => {
+                setReply(null);
+                setActiveItemId(null);
+              }}
+            >
+              Dismiss
+            </button>
           </div>
-
-          {briefItems.length === 0 ? (
-            <div className="cue-card">
-              <div>
-                <h2 className="cue-title">No attention items flagged on {formatShortDate(date)}</h2>
-                <p className="cue-body">Every engineer update logged for this day is clear of open blockers or dependencies.</p>
-              </div>
-            </div>
-          ) : (
-            <div className="cue-list">
-              {briefItems.map((item, idx) => {
-                const isReading = activeItemId === item.id && voice.state === "speaking";
-                const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voice.state === "speaking";
-                const num = String(idx + 1).padStart(2, "0");
-                const itemHref = `/items/${item.id}?date=${encodeURIComponent(date)}`;
-                return (
-                  <article
-                    key={item.id}
-                    className={`cue-card${item.severity === "high" ? " high" : ""}${isReading ? " is-reading" : ""}${isDimmed ? " is-dimmed" : ""}`}
-                  >
-                    <div>
-                      <div className="cue-kicker">
-                        <span>Cue {num} · {KIND_LABEL[item.kind]}</span>
-                        <span className={item.severity === "high" ? "sev-high" : ""}>
-                          {item.severity}
-                        </span>
-                      </div>
-                      <h2 className="cue-title">
-                        <Link href={itemHref}>{item.title}</Link>
-                      </h2>
-                      <p className="cue-body">{item.body}</p>
-                      <Link href={itemHref} className="cue-evidence-link">
-                        {item.evidence.length} source update{item.evidence.length === 1 ? "" : "s"} · open item →
-                      </Link>
-                    </div>
-                    <div className="cue-actions">
-                      <button
-                        type="button"
-                        className="cue-play"
-                        onClick={() => readSingleItem(item)}
-                        aria-label={`Read aloud: ${item.title}`}
-                      >
-                        Read aloud
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+          <h2 className="answer-lead">{reply.lead}</h2>
+          {reply.items.length > 0 && (
+            <ul className="answer-items">
+              {reply.items.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
           )}
-
-          {remainingItems.length > 0 && (
-            <details className="more-fold">
-              <summary>
-                + {remainingItems.length} additional open item{remainingItems.length === 1 ? "" : "s"} on {formatShortDate(date)} (click to expand)
-              </summary>
-              <ul className="more-list">
-                {remainingItems.map((item) => (
-                  <li key={item.id}>
-                    <Link href={`/items/${item.id}?date=${encodeURIComponent(date)}`}>
-                      {item.title}
-                    </Link>
-                    <span className="eyebrow">
-                      {KIND_LABEL[item.kind]} · {item.severity} · {item.evidence.length} quote{item.evidence.length === 1 ? "" : "s"}
+          {reply.sources.length > 0 && (
+            <div className="citation-grid">
+              {reply.sources.map((s, idx) => (
+                <div key={`${s.update_id}-${idx}`} className="citation-item">
+                  <div className="citation-meta">
+                    <span>
+                      #{s.update_id} · {s.employee} · {formatShortDate(s.date)}
                     </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
+                    {s.call_id ? (
+                      <Link href={`/calls/${s.call_id}`}>Call #{s.call_id} →</Link>
+                    ) : null}
+                  </div>
+                  <p className="citation-quote">“{s.quote}”</p>
+                </div>
+              ))}
+            </div>
           )}
         </section>
+      )}
+
+      {/* Interactive Team Pulse Roster Strip — driven directly from dayUpdates */}
+      {rosterPeople.length > 0 && (
+        <section className="roster-strip" aria-label="Filter by engineer">
+          <div className="roster-row">
+            {rosterPeople.map((person) => {
+              const isSelected = selectedPerson === person.name;
+              return (
+                <button
+                  key={person.name}
+                  type="button"
+                  className={`avatar-pill${isSelected ? " active" : ""}`}
+                  onClick={() => {
+                    const next = isSelected ? null : person.name;
+                    setSelectedPerson(next);
+                    if (next) {
+                      runQuery(`show me what ${person.firstName} said`, false);
+                    } else {
+                      setReply(null);
+                    }
+                  }}
+                  aria-pressed={isSelected}
+                >
+                  <span
+                    className="avatar-circle"
+                    style={{ background: person.meta?.tone ?? "#c8ff3e" }}
+                    aria-hidden="true"
+                  >
+                    {person.meta?.initials ?? person.firstName[0]}
+                  </span>
+                  <span>{person.firstName}</span>
+                  <span
+                    className={`avatar-dot${person.hasOpen ? " open" : ""}`}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Interactive Filter Bar — only renders real teams & kinds from live data */}
+      <div className="section-head">
+        <h2 className="section-title">
+          {selectedPerson
+            ? `${selectedPerson} · ${filteredInsights.length}`
+            : `${filteredInsights.length} open item${filteredInsights.length === 1 ? "" : "s"}`}
+        </h2>
+        {(selectedPerson || selectedTeam !== "all" || selectedKind !== "all" || searchText.trim()) && (
+          <button
+            type="button"
+            className="clear-btn"
+            onClick={() => {
+              setSelectedPerson(null);
+              setSelectedTeam("all");
+              setSelectedKind("all");
+              setSearchText("");
+            }}
+          >
+            Reset filters
+          </button>
+        )}
       </div>
-    </section>
+
+      <div className="filter-bar">
+        <div className="filter-pills">
+          <button
+            type="button"
+            className={`filter-pill${selectedTeam === "all" && selectedKind === "all" ? " active" : ""}`}
+            onClick={() => {
+              setSelectedTeam("all");
+              setSelectedKind("all");
+            }}
+          >
+            All ({dedupedInsights.length})
+          </button>
+          {availableKinds.map(({ kind, count }) => (
+            <button
+              key={kind}
+              type="button"
+              className={`filter-pill${selectedKind === kind ? " active" : ""}`}
+              onClick={() => setSelectedKind(selectedKind === kind ? "all" : kind)}
+            >
+              {formatEnum(kind)} ({count})
+            </button>
+          ))}
+          {availableTeams.map(({ name, count }) => (
+            <button
+              key={name}
+              type="button"
+              className={`filter-pill${selectedTeam === name ? " active" : ""}`}
+              onClick={() => setSelectedTeam(selectedTeam === name ? "all" : name)}
+            >
+              {name} ({count})
+            </button>
+          ))}
+        </div>
+
+        <input
+          type="search"
+          className="filter-search"
+          value={searchText}
+          onChange={(ev) => setSearchText(ev.target.value)}
+          placeholder={`Filter ${dedupedInsights.length} items…`}
+          aria-label="Filter items"
+        />
+      </div>
+
+      {/* Interactive Brief Card Grid */}
+      {visibleInsights.length === 0 ? (
+        <div className="empty-box">
+          0 items match current filters on {formatShortDate(date)}.
+        </div>
+      ) : (
+        <div className="brief-grid">
+          {visibleInsights.map((item, idx) => {
+            const isReading = activeItemId === item.id && voice.state === "speaking";
+            const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voice.state === "speaking";
+            const sevClass =
+              item.severity === "high" ? "coral" : item.severity === "medium" ? "sun" : "";
+            const teamLabel = item.employees.map((n) => empMeta[n]?.team).find(Boolean);
+            const firstQuote = item.evidence[0]?.quote;
+            const href = `/items/${item.id}?date=${encodeURIComponent(date)}`;
+
+            return (
+              <article
+                key={`${item.id}-${idx}`}
+                className={`brief-card${isReading ? " is-reading" : ""}${isDimmed ? " is-dimmed" : ""}`}
+                style={{ animationDelay: `${Math.min(idx, 6) * 45}ms` }}
+              >
+                <div className="brief-card-top">
+                  <span className={`sticker ${sevClass}`}>{item.severity}</span>
+                  <span className="sticker">{formatEnum(item.kind)}</span>
+                  {teamLabel ? <span className="mono" style={{ fontSize: 10.5, color: "var(--muted)" }}>{teamLabel}</span> : null}
+                </div>
+
+                <h3 className="brief-card-title">
+                  <Link href={href}>{item.title}</Link>
+                </h3>
+
+                {firstQuote ? (
+                  <p className="brief-card-quote">“{firstQuote}”</p>
+                ) : (
+                  <p className="brief-card-quote">{item.body}</p>
+                )}
+
+                <div className="brief-card-foot">
+                  <button
+                    type="button"
+                    className="play-btn"
+                    onClick={() => readSingleItem(item)}
+                  >
+                    <span aria-hidden="true">{isReading ? "■" : "▶"}</span>
+                    {isReading ? "Playing" : "Listen"}
+                  </button>
+                  <Link href={href} className="card-link">
+                    {item.evidence.length} quote{item.evidence.length === 1 ? "" : "s"} →
+                  </Link>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          className="expand-btn"
+          onClick={() => setShowAll(true)}
+        >
+          Show {hiddenCount} more item{hiddenCount === 1 ? "" : "s"} →
+        </button>
+      )}
+    </div>
   );
 }

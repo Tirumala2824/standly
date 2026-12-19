@@ -1,4 +1,12 @@
-import type { AgentReply, CitedSource, Commitment, DailyReport, Insight, UpdateRow } from "./types";
+import type {
+  AgentReply,
+  CitedSource,
+  Commitment,
+  DailyReport,
+  Employee,
+  Insight,
+  UpdateRow,
+} from "./types";
 
 const KIND_RANK: Record<Insight["kind"], number> = {
   circular_dependency: 0,
@@ -13,12 +21,68 @@ const SEV_RANK: Record<Insight["severity"], number> = {
   low: 2,
 };
 
-export const KIND_LABEL: Record<Insight["kind"], string> = {
-  circular_dependency: "Mutual wait",
-  delayed_commitment: "Delayed commitment",
-  recurring_blocker: "Recurring blocker",
-  one_way_dependency: "Possible dependency",
-};
+const AVATAR_TONES = ["#c8ff3e", "#ffd83d", "#24d18e", "#ff9b92", "#b8beff", "#9ce8ff"] as const;
+
+export function formatEnum(value: string): string {
+  return value.replace(/_/g, " ");
+}
+
+export function formatShortDate(iso: string | null): string {
+  if (!iso) return "";
+  const parts = iso.split("-");
+  if (parts.length !== 3) return iso;
+  const d = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+export function parseTeam(role: string | null): string {
+  if (!role) return "";
+  const segs = role.split("·").map((s) => s.trim());
+  return segs.length > 1 ? segs[segs.length - 1] : "";
+}
+
+export function initialsOf(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join("");
+}
+
+export function avatarTone(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) {
+    h = (h * 31 + name.charCodeAt(i)) % AVATAR_TONES.length;
+  }
+  return AVATAR_TONES[Math.abs(h)];
+}
+
+export function buildEmployeeMeta(employees: Employee[]) {
+  const map: Record<string, { id: number; team: string; role: string; initials: string; tone: string }> = {};
+  for (const e of employees) {
+    map[e.name] = {
+      id: e.id,
+      team: parseTeam(e.role),
+      role: e.role ?? "",
+      initials: initialsOf(e.name),
+      tone: avatarTone(e.name),
+    };
+  }
+  return map;
+}
+
+export function extractTeams(employees: Employee[]): { name: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const e of employees) {
+    const team = parseTeam(e.role);
+    if (!team) continue;
+    counts.set(team, (counts.get(team) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
 
 export function sortInsights(insights: Insight[]): Insight[] {
   return [...insights].sort((a, b) => {
@@ -30,10 +94,6 @@ export function sortInsights(insights: Insight[]): Insight[] {
   });
 }
 
-/**
- * Deduplicates insights that share the exact same id (backend hashes kind + update_ids,
- * so ambiguous first-name matches can collide) before selecting today's top brief items.
- */
 export function uniqueInsights(insights: Insight[]): Insight[] {
   const seen = new Set<string>();
   const out: Insight[] = [];
@@ -45,47 +105,88 @@ export function uniqueInsights(insights: Insight[]): Insight[] {
   return out;
 }
 
-export function pickBriefItems(insights: Insight[], limit = 4): Insight[] {
-  return uniqueInsights(insights).slice(0, limit);
+/** Extracts top repeated meaningful words from live blockers to drive dynamic prompt chips & placeholders. */
+export function extractTopBlockerTerms(dayUpdates: UpdateRow[], limit = 3): string[] {
+  const stop = new Set([
+    "the", "and", "for", "with", "from", "waiting", "pending", "unable", "still",
+    "not", "available", "data", "unstable", "response", "access", "approval", "insufficient",
+  ]);
+  const counts = new Map<string, number>();
+  for (const u of dayUpdates) {
+    for (const b of u.blockers) {
+      const words = b.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/);
+      for (const w of words) {
+        if (w.length < 3 || stop.has(w)) continue;
+        counts.set(w, (counts.get(w) ?? 0) + 1);
+      }
+    }
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([w]) => w);
 }
 
-/**
- * Composes Standly's opening line for the home view.
- * Counts are woven into prose; strictly factual — never evaluates an engineer.
- */
-export function buildOpeningLine(report: DailyReport, dayUpdates: UpdateRow[]): string {
+/** Builds clickable query chips strictly from live API records — zero static text. */
+export function buildSuggestedPrompts(
+  report: DailyReport,
+  dayUpdates: UpdateRow[],
+  commitments: Commitment[]
+): string[] {
+  const prompts: string[] = [];
+  const terms = extractTopBlockerTerms(dayUpdates, 2);
+  if (terms[0]) {
+    prompts.push(`what's blocking ${terms[0]}?`);
+  }
+  const topInsight = uniqueInsights(report.insights)[0];
+  const leadPerson = topInsight?.employees[0] ?? dayUpdates.find((u) => u.blockers.length > 0)?.employee_name;
+  if (leadPerson) {
+    const firstName = leadPerson.split(/\s+/)[0];
+    prompts.push(`show me what ${firstName} said`);
+  }
+  if (terms[1]) {
+    prompts.push(`${terms[1]} blockers`);
+  }
+  if (commitments.some((c) => c.effective_status === "delayed" || c.effective_status === "open")) {
+    prompts.push(`open commitments`);
+  }
+  return Array.from(new Set(prompts)).slice(0, 4);
+}
+
+export function buildOpeningParts(report: DailyReport, dayUpdates: UpdateRow[]): {
+  prefix: string;
+  highlight: string;
+  suffix: string;
+  full: string;
+} {
   const { blockers_reported_today, employees_registered } = report.summary;
-  const reported = dayUpdates.length;
   const deduped = uniqueInsights(report.insights);
   const highCount = deduped.filter((i) => i.severity === "high").length;
-  const prettyDate = formatShortDate(report.date);
+  const dateLabel = formatShortDate(report.date);
 
   if (deduped.length === 0) {
-    return `${reported} of ${employees_registered} engineers reported on ${prettyDate}. No open blockers or dependencies need your attention.`;
+    const prefix = `${dayUpdates.length} of ${employees_registered} updates logged on ${dateLabel} — `;
+    const highlight = `zero open blockers`;
+    const suffix = ` surfaced today.`;
+    return { prefix, highlight, suffix, full: `${prefix}${highlight}${suffix}` };
   }
 
   if (highCount > 0) {
-    return `${blockers_reported_today} blocker${blockers_reported_today === 1 ? "" : "s"} reported across ${reported} of ${employees_registered} updates on ${prettyDate}, with ${highCount} high-priority item${highCount === 1 ? "" : "s"} worth hearing first.`;
+    const prefix = `${blockers_reported_today} blocker${blockers_reported_today === 1 ? "" : "s"} across ${dayUpdates.length} of ${employees_registered} updates — `;
+    const highlight = `${highCount} high-priority`;
+    const suffix = ` item${highCount === 1 ? "" : "s"} on ${dateLabel}.`;
+    return { prefix, highlight, suffix, full: `${prefix}${highlight}${suffix}` };
   }
 
-  return `${reported} of ${employees_registered} updates are in for ${prettyDate}, raising ${deduped.length} item${deduped.length === 1 ? "" : "s"} to check against source updates.`;
-}
-
-export function formatShortDate(iso: string | null): string {
-  if (!iso) return "—";
-  const parts = iso.split("-");
-  if (parts.length !== 3) return iso;
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const m = Number(parts[1]) - 1;
-  return `${Number(parts[2])} ${months[m] ?? parts[1]} ${parts[0]}`;
+  const prefix = `${dayUpdates.length} of ${employees_registered} updates in for ${dateLabel}, raising `;
+  const highlight = `${deduped.length} item${deduped.length === 1 ? "" : "s"}`;
+  const suffix = ` to check.`;
+  return { prefix, highlight, suffix, full: `${prefix}${highlight}${suffix}` };
 }
 
 export function summarizeForSpeech(insight: Insight): string {
   const firstQuote = insight.evidence[0]?.quote;
-  if (firstQuote) {
-    return `${insight.title}. Reported as: ${firstQuote}.`;
-  }
-  return `${insight.title}. ${insight.recommended_action}`;
+  return firstQuote ? `${insight.title}. ${firstQuote}.` : `${insight.title}. ${insight.recommended_action}`;
 }
 
 function toSource(u: UpdateRow, quote: string): CitedSource {
@@ -98,10 +199,6 @@ function toSource(u: UpdateRow, quote: string): CitedSource {
   };
 }
 
-/**
- * Answers a Tech Lead question strictly from loaded updates, insights, and commitments.
- * Never evaluates engineer performance; always cites source updates on screen.
- */
 export function answerQuestion(
   rawQuery: string,
   report: DailyReport,
@@ -114,9 +211,17 @@ export function answerQuestion(
   const tokens = ql
     .replace(/[^a-z0-9\s-]/g, " ")
     .split(/\s+/)
-    .filter((t) => t.length >= 3 && !["the", "what", "whats", "show", "tell", "about", "with", "from", "said", "for", "and", "are", "who", "has", "have", "any", "work", "status", "today", "still", "been"].includes(t));
+    .filter(
+      (t) =>
+        t.length >= 3 &&
+        ![
+          "the", "what", "whats", "show", "tell", "about", "with", "from",
+          "said", "for", "and", "are", "who", "has", "have", "any",
+          "work", "status", "today", "still", "been",
+        ].includes(t)
+    );
 
-  // 1. Direct name match in updates ("show me what Priya said")
+  // 1. Direct employee name lookup
   const matchedEmployees = Array.from(
     new Set(
       allUpdates
@@ -128,25 +233,30 @@ export function answerQuestion(
     )
   );
 
-  if (matchedEmployees.length > 0 && (ql.includes("said") || ql.includes("update") || ql.includes("show") || ql.includes("what"))) {
+  if (
+    matchedEmployees.length > 0 &&
+    (ql.includes("said") || ql.includes("update") || ql.includes("show") || ql.includes("what"))
+  ) {
     const empSet = new Set(matchedEmployees);
     const relevant = allUpdates.filter((u) => empSet.has(u.employee_name)).slice(0, 6);
     const latest = relevant[0];
     const items = relevant.map(
       (u) =>
-        `${u.employee_name} (${formatShortDate(u.update_date)}): ${u.yesterday_update ?? u.today_plan ?? "Update logged."}${u.blockers.length ? ` Blocker: ${u.blockers.join("; ")}.` : ""}`
+        `${u.employee_name} (${formatShortDate(u.update_date)}): ${u.yesterday_update ?? u.today_plan ?? ""}${
+          u.blockers.length ? ` · ${u.blockers.join("; ")}` : ""
+        }`
     );
     const sources: CitedSource[] = relevant.map((u) =>
-      toSource(u, u.blockers[0] ?? u.yesterday_update ?? u.today_plan ?? "No quote text recorded.")
+      toSource(u, u.blockers[0] ?? u.yesterday_update ?? u.today_plan ?? "")
     );
-    const matchedInsight = report.insights.find((i) => i.employees.some((e) => empSet.has(e)));
+    const matchedInsight = uniqueInsights(report.insights).find((i) => i.employees.some((e) => empSet.has(e)));
     const spoken =
       items.length <= 2
         ? items.join(" ")
-        : `${matchedEmployees.join(" and ")} have ${relevant.length} updates on file. The latest from ${latest.employee_name} on ${formatShortDate(latest.update_date)} is on screen with the full list.`;
+        : `${matchedEmployees.join(" and ")} have ${relevant.length} updates. Latest from ${latest.employee_name} on ${formatShortDate(latest.update_date)} is on screen.`;
     return {
       question: q,
-      lead: `${matchedEmployees.join(" & ")} — ${relevant.length} source update${relevant.length === 1 ? "" : "s"} found`,
+      lead: `${matchedEmployees.join(" & ")} · ${relevant.length} update${relevant.length === 1 ? "" : "s"}`,
       spoken,
       items,
       sources,
@@ -154,9 +264,12 @@ export function answerQuestion(
     };
   }
 
-  // 2. Blocker / topic search ("what's blocking the auth work?", "smtp", "credentials", "qa", "api")
+  // 2. Blocker / dependency / topic query
   if (ql.includes("block") || ql.includes("stuck") || ql.includes("wait") || ql.includes("depend")) {
-    const topicTokens = tokens.filter((t) => !["blocking", "blocked", "blocker", "blockers", "stuck", "waiting", "dependency", "dependencies"].includes(t));
+    const topicTokens = tokens.filter(
+      (t) =>
+        !["blocking", "blocked", "blocker", "blockers", "stuck", "waiting", "dependency", "dependencies"].includes(t)
+    );
     const sorted = uniqueInsights(report.insights);
     let matches = sorted.filter((i) => {
       if (topicTokens.length === 0) return true;
@@ -188,11 +301,11 @@ export function answerQuestion(
     const spoken =
       matches.length <= 2
         ? matches.map((m) => `${m.title}: ${m.evidence[0]?.quote ?? ""}`).join(" ")
-        : `${matches.length} open items match that. I listed the top ${items.length} on screen with their source quotes.`;
+        : `${matches.length} items match. Top ${items.length} listed below with source quotes.`;
 
     return {
       question: q,
-      lead: `${matches.length} matching open item${matches.length === 1 ? "" : "s"}`,
+      lead: `${matches.length} matching item${matches.length === 1 ? "" : "s"}`,
       spoken,
       items,
       sources,
@@ -200,14 +313,19 @@ export function answerQuestion(
     };
   }
 
-  // 3. Delayed / commitments question
-  if (ql.includes("commit") || ql.includes("delay") || ql.includes("slip") || ql.includes("due")) {
+  // 3. Commitments
+  if (ql.includes("commit") || ql.includes("delay") || ql.includes("slip") || ql.includes("due") || ql.includes("open")) {
     const delayed = commitments.filter((c) => c.effective_status === "delayed");
     const open = commitments.filter((c) => c.effective_status !== "reported_done");
     const list = delayed.length > 0 ? delayed : open;
     const items = list
       .slice(0, 6)
-      .map((c) => `${c.employee_name}: ${c.description} (${c.effective_status.replace("_", " ")}${c.expected_date ? `, due ${formatShortDate(c.expected_date)}` : ""})`);
+      .map(
+        (c) =>
+          `${c.employee_name}: ${c.description} (${formatEnum(c.effective_status)}${
+            c.expected_date ? `, ${formatShortDate(c.expected_date)}` : ""
+          })`
+      );
     const sources: CitedSource[] = list
       .slice(0, 6)
       .filter((c) => c.source_update_id !== null)
@@ -221,22 +339,23 @@ export function answerQuestion(
           quote: c.blocker ?? c.description,
         };
       });
-
     const spoken =
       delayed.length > 0
-        ? `${delayed.length} commitment${delayed.length === 1 ? " is" : "s are"} delayed. ${delayed.length <= 2 ? items.join(" ") : "I put the list on screen with source updates."}`
-        : `No delayed commitments on ${report.date}. ${open.length} commitment${open.length === 1 ? " is" : "s are"} still open or in progress — listed on screen.`;
-
+        ? `${delayed.length} delayed. ${delayed.length <= 2 ? items.join(" ") : "Listed on screen with source updates."}`
+        : `${open.length} open on ${formatShortDate(report.date)}. Listed below with quotes.`;
     return {
       question: q,
-      lead: delayed.length > 0 ? `${delayed.length} delayed commitment${delayed.length === 1 ? "" : "s"}` : `${open.length} open commitment${open.length === 1 ? "" : "s"}`,
+      lead:
+        delayed.length > 0
+          ? `${delayed.length} delayed commitment${delayed.length === 1 ? "" : "s"}`
+          : `${open.length} open commitment${open.length === 1 ? "" : "s"}`,
       spoken,
       items,
       sources,
     };
   }
 
-  // 4. General keyword search across all updates on or before report date
+  // 4. General keyword search across today's updates
   const scored = dayUpdates
     .map((u) => {
       const hay = `${u.employee_name} ${u.yesterday_update ?? ""} ${u.today_plan ?? ""} ${u.blockers.join(" ")} ${u.dependencies.join(" ")}`.toLowerCase();
@@ -248,23 +367,22 @@ export function answerQuestion(
 
   if (scored.length > 0) {
     const picked = scored.slice(0, 6).map((x) => x.u);
-    const items = picked.map((u) => `${u.employee_name}: ${u.blockers[0] ?? u.yesterday_update ?? u.today_plan ?? "Update recorded."}`);
-    const sources = picked.map((u) => toSource(u, u.blockers[0] ?? u.yesterday_update ?? u.today_plan ?? "Update recorded."));
+    const items = picked.map((u) => `${u.employee_name}: ${u.blockers[0] ?? u.yesterday_update ?? u.today_plan ?? ""}`);
+    const sources = picked.map((u) => toSource(u, u.blockers[0] ?? u.yesterday_update ?? u.today_plan ?? ""));
     const spoken =
       picked.length <= 2
         ? items.join(" ")
-        : `${picked.length} updates from ${formatShortDate(report.date)} match "${q}". They are listed on screen with quotes.`;
+        : `${picked.length} updates on ${formatShortDate(report.date)} match "${q}". Listed on screen.`;
     return {
       question: q,
-      lead: `${picked.length} update${picked.length === 1 ? "" : "s"} matched on ${formatShortDate(report.date)}`,
+      lead: `${picked.length} matching update${picked.length === 1 ? "" : "s"}`,
       spoken,
       items,
       sources,
     };
   }
 
-  // 5. Fallback summary of today's top items
-  const top = pickBriefItems(report.insights, 4);
+  const top = uniqueInsights(report.insights).slice(0, 4);
   const sources: CitedSource[] = top.flatMap((t) =>
     t.evidence.slice(0, 1).map((e) => {
       const u = allUpdates.find((row) => row.id === e.update_id);
@@ -279,11 +397,11 @@ export function answerQuestion(
   );
   return {
     question: q,
-    lead: `No direct keyword match — showing top ${top.length} items for ${formatShortDate(report.date)}`,
+    lead: `Top ${top.length} open items on ${formatShortDate(report.date)}`,
     spoken:
       top.length > 0
-        ? `I didn't find an exact match for that phrase. Here are the top ${top.length} open items on screen.`
-        : `I didn't find matching updates on ${formatShortDate(report.date)}. Try asking about an engineer by name or about blockers.`,
+        ? `No exact match for "${q}". Showing the top ${top.length} open items on screen.`
+        : `No matching updates on ${formatShortDate(report.date)}.`,
     items: top.map((t) => `${t.title} — ${t.evidence[0]?.quote ?? t.body}`),
     sources,
     matchedInsightId: top[0]?.id,

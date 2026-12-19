@@ -3,25 +3,44 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-export default function SiteHeader() {
+type Props = {
+  peopleCount: number;
+  callsCount: number;
+  latestDate: string;
+};
+
+export default function SiteHeader({ peopleCount, callsCount, latestDate }: Props) {
   const pathname = usePathname() ?? "";
   const isBrief = pathname === "/" || pathname.startsWith("/items/");
-  const isTeam = pathname.startsWith("/team") || pathname.startsWith("/calls/");
+  const isTeam = pathname.startsWith("/team");
+  const isCalls = pathname.startsWith("/calls");
 
   return (
-    <header className="site-header">
-      <div className="site-header-inner">
-        <Link href="/" className="brand-link">
-          <span className="brand-mark" aria-hidden="true" />
-          <span className="brand-name">Standly</span>
-          <span className="brand-tag">Your team&apos;s daily progress. Without the daily meeting.</span>
+    <header className="topbar">
+      <div className="topbar-inner">
+        <Link href="/" className="brand">
+          <span className="brand-badge" aria-hidden="true">
+            <span className="brand-bars">
+              <span />
+              <span />
+              <span />
+            </span>
+          </span>
+          <span className="brand-word">Standly</span>
+          {latestDate ? <span className="brand-sub">{latestDate}</span> : null}
         </Link>
-        <nav className="site-nav" aria-label="Primary navigation">
-          <Link href="/" className={`nav-link${isBrief ? " active" : ""}`}>
+
+        <nav className="nav-pills" aria-label="Primary">
+          <Link href="/" className={`nav-pill${isBrief ? " active" : ""}`}>
             Brief
           </Link>
-          <Link href="/team" className={`nav-link${isTeam ? " active" : ""}`}>
-            Team &amp; calls
+          <Link href="/team" className={`nav-pill${isTeam ? " active" : ""}`}>
+            Team
+            {peopleCount > 0 ? <span className="nav-count">{peopleCount}</span> : null}
+          </Link>
+          <Link href="/calls" className={`nav-pill${isCalls ? " active" : ""}`}>
+            Calls
+            {callsCount > 0 ? <span className="nav-count">{callsCount}</span> : null}
           </Link>
         </nav>
       </div>

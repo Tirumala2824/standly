@@ -1,8 +1,8 @@
 import Link from "next/link";
 import AgentStage from "@/components/AgentStage";
 import { getJSON, todayIST } from "@/lib/api";
-import { buildOpeningLine, formatShortDate, uniqueInsights } from "@/lib/brief";
-import type { AgentState, Commitment, DailyReport, UpdateRow } from "@/lib/types";
+import { buildOpeningParts, extractTeams, formatShortDate } from "@/lib/brief";
+import type { AgentState, Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,11 @@ function parsePreviewState(raw?: string): AgentState | undefined {
 }
 
 export default async function BriefPage({ searchParams }: Props) {
-  const updates = await getJSON<UpdateRow[]>("/api/updates");
+  const [updates, employees] = await Promise.all([
+    getJSON<UpdateRow[]>("/api/updates"),
+    getJSON<Employee[]>("/api/employees"),
+  ]);
+
   const availableDates = Array.from(new Set(updates.map((u) => u.update_date))).sort();
   const latest = availableDates[availableDates.length - 1] ?? null;
   const date = searchParams.date ?? latest ?? todayIST();
@@ -27,30 +31,34 @@ export default async function BriefPage({ searchParams }: Props) {
   ]);
 
   const dayUpdates = updates.filter((u) => u.update_date === date);
-  const sorted = uniqueInsights(report.insights);
-  const briefItems = sorted.slice(0, 4);
-  const remainingItems = sorted.slice(4);
-  const openingLine = buildOpeningLine(report, dayUpdates);
+  const teams = extractTeams(employees);
+  const opening = buildOpeningParts(report, dayUpdates);
   const previewState = parsePreviewState(searchParams.previewState);
 
   return (
     <>
-      <div className="channel-meta">
-        <div className="channel-meta-left">
-          <span className="eyebrow">CH-01 · {formatShortDate(date)}</span>
-          <span className="eyebrow">
-            {dayUpdates.length} update{dayUpdates.length === 1 ? "" : "s"} logged
+      <div className="context-row">
+        <div className="context-tags">
+          <span className="sticker lime">{formatShortDate(date)}</span>
+          <span className="sticker">
+            {dayUpdates.length}/{employees.length} reported
           </span>
+          {teams.length > 0 && (
+            <span className="sticker">
+              {teams.length} team{teams.length === 1 ? "" : "s"}
+            </span>
+          )}
         </div>
+
         {availableDates.length > 1 && (
-          <nav className="date-switcher" aria-label="Brief date">
-            {availableDates.slice(-4).map((d) => (
+          <nav className="date-tabs" aria-label="Brief dates">
+            {availableDates.slice(-5).map((d) => (
               <Link
                 key={d}
                 href={`/?date=${encodeURIComponent(d)}`}
-                className={`date-chip${d === date ? " active" : ""}`}
+                className={`date-tab${d === date ? " active" : ""}`}
               >
-                {d}
+                {formatShortDate(d)}
               </Link>
             ))}
           </nav>
@@ -59,10 +67,12 @@ export default async function BriefPage({ searchParams }: Props) {
 
       <AgentStage
         date={date}
-        openingLine={openingLine}
-        briefItems={briefItems}
-        remainingItems={remainingItems}
+        openingPrefix={opening.prefix}
+        openingHighlight={opening.highlight}
+        openingSuffix={opening.suffix}
+        openingFull={opening.full}
         report={report}
+        employees={employees}
         allUpdates={updates}
         dayUpdates={dayUpdates}
         commitments={commitments}

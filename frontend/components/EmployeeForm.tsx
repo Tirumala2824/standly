@@ -28,7 +28,7 @@ export default function EmployeeForm() {
         form.reset();
         router.refresh();
       } else {
-        setMsg({ kind: "err", text: (res.data as { detail?: string }).detail ?? "Could not add employee" });
+        setMsg({ kind: "err", text: (res.data as { detail?: string }).detail ?? "Request failed" });
       }
     });
   }
@@ -37,15 +37,15 @@ export default function EmployeeForm() {
     <form className="form-grid" onSubmit={onSubmit}>
       <label className="field-label">
         Name
-        <input name="name" required placeholder="Priya Reddy" />
+        <input name="name" required autoComplete="name" />
       </label>
       <label className="field-label">
-        Phone (E.164)
-        <input name="phone" required placeholder="+91..." />
+        Phone
+        <input name="phone" required type="tel" autoComplete="tel" />
       </label>
       <label className="field-label">
         Role
-        <input name="role" placeholder="Frontend Developer" />
+        <input name="role" />
       </label>
       <label className="field-label">
         Window start
@@ -55,12 +55,12 @@ export default function EmployeeForm() {
         Window end
         <input name="end" type="time" defaultValue="18:00" />
       </label>
-      <label className="checkbox-label">
+      <label className="check-row">
         <input name="consent" type="checkbox" /> Consent to calls
       </label>
       <div>
-        <button type="submit" className="btn-primary" disabled={pending}>
-          {pending ? "Adding…" : "Add employee"}
+        <button type="submit" className="btn-ink" disabled={pending}>
+          {pending ? "Saving…" : "Add"}
         </button>
         {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
       </div>

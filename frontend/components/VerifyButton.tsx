@@ -13,19 +13,19 @@ export default function VerifyButton({ commitmentId }: { commitmentId: number })
     <>
       <button
         type="button"
-        className="btn-secondary"
+        className="btn-ghost"
         style={{ padding: "5px 10px", fontSize: 11 }}
         disabled={pending}
         onClick={() =>
           start(async () => {
             setError(null);
             const res = await postJSON(`/api/commitments/${commitmentId}/verify`);
-            if (!res.ok) setError("Could not verify");
+            if (!res.ok) setError("Failed");
             router.refresh();
           })
         }
       >
-        {pending ? "Saving…" : "Mark verified"}
+        {pending ? "Saving…" : "Verify"}
       </button>
       {error && <div className="msg err">{error}</div>}
     </>

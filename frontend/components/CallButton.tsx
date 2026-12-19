@@ -14,17 +14,16 @@ export default function CallButton({ employeeId, disabled }: { employeeId: numbe
     <div>
       <button
         type="button"
-        className="btn-primary"
-        style={{ padding: "6px 12px", fontSize: 11 }}
+        className="btn-cobalt"
         disabled={disabled || pending}
-        title={disabled ? "Consent required before calling" : "Start a Scrum check-in call"}
+        title={disabled ? "Consent required" : "Initiate check-in call"}
         onClick={() =>
           start(async () => {
             setMsg(null);
             const res = await postJSON<CallResponse>("/api/calls/initiate", { employee_id: employeeId });
             if (res.ok) {
               const ok = res.data as CallResponse;
-              setMsg({ kind: "ok", text: ok.status === "dry_run" ? "Dry run recorded" : "Call queued" });
+              setMsg({ kind: "ok", text: ok.status });
             } else {
               setMsg({ kind: "err", text: (res.data as ErrorResponse).detail ?? "Call failed" });
             }

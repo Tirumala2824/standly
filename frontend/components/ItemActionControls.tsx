@@ -6,13 +6,15 @@ export default function ItemActionControls({ actionText }: { actionText: string 
   const [choice, setChoice] = useState<"accepted" | "deferred" | null>(null);
 
   return (
-    <div className="next-step-panel">
-      <span className="eyebrow">Suggested next step</span>
+    <div className="step-panel">
+      <span className="sticker" style={{ width: "fit-content" }}>
+        Next step
+      </span>
       <p>{actionText}</p>
-      <div className="step-actions">
+      <div className="step-btns">
         <button
           type="button"
-          className="btn-primary"
+          className="btn-ink"
           onClick={() => setChoice("accepted")}
           aria-pressed={choice === "accepted"}
         >
@@ -20,7 +22,7 @@ export default function ItemActionControls({ actionText }: { actionText: string 
         </button>
         <button
           type="button"
-          className="btn-secondary"
+          className="btn-ghost"
           onClick={() => setChoice("deferred")}
           aria-pressed={choice === "deferred"}
         >
@@ -28,13 +30,13 @@ export default function ItemActionControls({ actionText }: { actionText: string 
         </button>
       </div>
       {choice === "accepted" && (
-        <div className="decision-note" role="status">
-          Marked as chosen for follow-up. Nothing was sent automatically.
+        <div className="decision-banner" role="status">
+          Chosen locally — nothing sent automatically.
         </div>
       )}
       {choice === "deferred" && (
-        <div className="decision-note deferred" role="status">
-          Left open for later. Nothing was sent.
+        <div className="decision-banner" role="status">
+          Deferred locally — nothing sent.
         </div>
       )}
     </div>
