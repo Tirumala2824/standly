@@ -1,6 +1,7 @@
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
 import CallsExplorer from "@/components/CallsExplorer";
+import SyncCallsButton from "@/components/SyncCallsButton";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type VoiceStatus } from "@/lib/rbac";
@@ -41,9 +42,10 @@ export default async function CallsIndexPage() {
           </span>
         </div>
         <h1>Calls</h1>
-        <p>
+        <p style={{ marginBottom: 14 }}>
           Backend-filtered call records routed through FastAPI and Bolna. Open any record to inspect its transcript and extracted update.
         </p>
+        <SyncCallsButton />
       </div>
 
       {calls.length === 0 ? (
