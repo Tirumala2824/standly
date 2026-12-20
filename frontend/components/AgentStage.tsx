@@ -1,0 +1,590 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import VoiceDeck from "./VoiceDeck";
+import {
+  buildEmployeeMeta,
+  buildSuggestedPrompts,
+  extractTopBlockerTerms,
+  formatEnum,
+  formatShortDate,
+  summarizeForSpeech,
+  uniqueInsights,
+} from "@/lib/brief";
+import { postJSON } from "@/lib/api";
+import type {
+  AgentReply,
+  AgentState,
+  Commitment,
+  DailyReport,
+  Employee,
+  Insight,
+  UpdateRow,
+} from "@/lib/types";
+import { useVoice } from "@/lib/voice";
+
+type Props = {
+  date: string;
+  openingPrefix: string;
+  openingHighlight: string;
+  openingSuffix: string;
+  openingFull: string;
+  report: DailyReport;
+  employees: Employee[];
+  allUpdates: UpdateRow[];
+  dayUpdates: UpdateRow[];
+  commitments: Commitment[];
+  previewState?: AgentState;
+};
+
+export default function AgentStage({
+  date,
+  openingPrefix,
+  openingHighlight,
+  openingSuffix,
+  openingFull,
+  report,
+  employees,
+  allUpdates,
+  dayUpdates,
+  commitments,
+  previewState,
+}: Props) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const dedupedInsights = useMemo(() => uniqueInsights(report.insights), [report.insights]);
+  const empMeta = useMemo(() => buildEmployeeMeta(employees), [employees]);
+  const suggestedPrompts = useMemo(
+    () => buildSuggestedPrompts(report, dayUpdates, commitments),
+    [commitments, dayUpdates, report]
+  );
+  const dynamicPlaceholder = useMemo(() => {
+    const terms = extractTopBlockerTerms(dayUpdates, 1);
+    const firstOpenEmp = dedupedInsights[0]?.employees[0]?.split(/\s+/)[0];
+    if (terms[0] && firstOpenEmp) return `Ask about ${terms[0]} or ${firstOpenEmp}…`;
+    if (firstOpenEmp) return `Ask about ${firstOpenEmp}…`;
+    return `${dayUpdates.length} updates loaded — ask anything`;
+  }, [dayUpdates, dedupedInsights]);
+
+  // Interactive filter state driven entirely by live records
+  const [selectedTeam, setSelectedTeam] = useState<string>("all");
+  const [selectedKind, setSelectedKind] = useState<string>("all");
+  const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  const [question, setQuestion] = useState("");
+  const [activeItemId, setActiveItemId] = useState<string | null>(
+    previewState === "speaking" ? dedupedInsights[0]?.id ?? null : null
+  );
+  const [agentCaption, setAgentCaption] = useState<string>(() => {
+    if (previewState === "speaking" && dedupedInsights[0]) {
+      return summarizeForSpeech(dedupedInsights[0]);
+    }
+    if (previewState === "thinking") {
+      return `Cross-checking ${allUpdates.length} updates on ${formatShortDate(date)}…`;
+    }
+    if (previewState === "listening") {
+      return suggestedPrompts[0] ?? `${dayUpdates.length} updates ready`;
+    }
+    return suggestedPrompts[0] ? `Try “${suggestedPrompts[0]}”` : `${dayUpdates.length} updates ready`;
+  });
+  const [lastHeard, setLastHeard] = useState<string>("");
+  const [reply, setReply] = useState<AgentReply | null>(null);
+
+  const runQueryRef = useRef<(q: string, shouldSpeak: boolean) => void>(() => {});
+
+  const voice = useVoice({
+    initialState: previewState ?? "idle",
+    onFinalTranscript: (transcript) => {
+      setLastHeard(transcript);
+      runQueryRef.current(transcript, true);
+    },
+  });
+
+  const runQuery = useCallback(
+    (raw: string, shouldSpeak: boolean) => {
+      const cleaned = raw.trim();
+      if (!cleaned) return;
+      voice.interrupt();
+      voice.clearNotice();
+      setLastHeard(cleaned);
+      setQuestion("");
+      voice.setState("thinking");
+      setAgentCaption(`Sending “${cleaned}” to FastAPI voice agent…`);
+
+      void (async () => {
+        const res = await postJSON<AgentReply>("/api/voice/query", {
+          question: cleaned,
+          date,
+        });
+        if (!res.ok) {
+          const detail = (res.data as { detail?: string }).detail ?? `Voice query failed (${res.status})`;
+          setAgentCaption(detail);
+          voice.setState("idle");
+          return;
+        }
+        const result = res.data as AgentReply;
+        setReply(result);
+        setActiveItemId(result.matchedInsightId ?? null);
+        setAgentCaption(result.spoken);
+        if (shouldSpeak) {
+          voice.speak(result.spoken, () => setActiveItemId(null));
+        } else {
+          voice.setState("idle");
+        }
+      })();
+    },
+    [date, voice]
+  );
+
+  runQueryRef.current = runQuery;
+
+  const readBriefAloud = useCallback(() => {
+    if (voice.state === "speaking") {
+      voice.interrupt();
+      setActiveItemId(null);
+      return;
+    }
+    const lead =
+      dedupedInsights.length <= 2
+        ? `${openingFull} ${dedupedInsights.map(summarizeForSpeech).join(" ")}`
+        : `${openingFull} Top ${Math.min(4, dedupedInsights.length)} items are highlighted on screen.`;
+    setActiveItemId(dedupedInsights[0]?.id ?? null);
+    setAgentCaption(lead);
+    voice.speak(lead, () => setActiveItemId(null));
+  }, [dedupedInsights, openingFull, voice]);
+
+  const readSingleItem = useCallback(
+    (item: Insight) => {
+      const text = summarizeForSpeech(item);
+      setActiveItemId(item.id);
+      setAgentCaption(text);
+      voice.speak(text, () => setActiveItemId(null));
+    },
+    [voice]
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const tag = (ev.target as HTMLElement | null)?.tagName;
+      const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (ev.key === "Escape") {
+        voice.interrupt();
+        setActiveItemId(null);
+        return;
+      }
+      if (inField) return;
+      if (ev.code === "Space") {
+        ev.preventDefault();
+        void voice.toggleListening();
+      } else if (ev.key === "/") {
+        ev.preventDefault();
+        inputRef.current?.focus();
+      } else if (ev.key.toLowerCase() === "r" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        ev.preventDefault();
+        readBriefAloud();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [readBriefAloud, voice]);
+
+  // Dynamically derive filter options strictly from today's live insights & employees
+  const availableTeams = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of dedupedInsights) {
+      for (const name of item.employees) {
+        const team = empMeta[name]?.team;
+        if (team) counts.set(team, (counts.get(team) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [dedupedInsights, empMeta]);
+
+  const availableKinds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of dedupedInsights) {
+      counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([kind, count]) => ({ kind, count }));
+  }, [dedupedInsights]);
+
+  // People pulse strip (shows employees reported today; dot strictly means open blocker vs clear — never a judgement)
+  const openEmployeesSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const item of dedupedInsights) {
+      for (const name of item.employees) s.add(name);
+    }
+    return s;
+  }, [dedupedInsights]);
+
+  const rosterPeople = useMemo(() => {
+    const names = Array.from(new Set(dayUpdates.map((u) => u.employee_name)));
+    return names
+      .sort((a, b) => {
+        const ao = openEmployeesSet.has(a) ? 0 : 1;
+        const bo = openEmployeesSet.has(b) ? 0 : 1;
+        return ao - bo || a.localeCompare(b);
+      })
+      .map((name) => ({
+        name,
+        firstName: name.split(/\s+/)[0],
+        hasOpen: openEmployeesSet.has(name),
+        meta: empMeta[name],
+      }));
+  }, [dayUpdates, empMeta, openEmployeesSet]);
+
+  const filteredInsights = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return dedupedInsights.filter((item) => {
+      if (selectedPerson && !item.employees.includes(selectedPerson)) return false;
+      if (selectedTeam !== "all") {
+        const inTeam = item.employees.some((n) => empMeta[n]?.team === selectedTeam);
+        if (!inTeam) return false;
+      }
+      if (selectedKind !== "all" && item.kind !== selectedKind) return false;
+      if (q) {
+        const hay = `${item.title} ${item.body} ${item.employees.join(" ")} ${item.evidence.map((e) => e.quote).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [dedupedInsights, empMeta, searchText, selectedKind, selectedPerson, selectedTeam]);
+
+  const visibleInsights = showAll || selectedPerson || selectedTeam !== "all" || selectedKind !== "all" || searchText.trim()
+    ? filteredInsights
+    : filteredInsights.slice(0, 4);
+
+  const hiddenCount = filteredInsights.length - visibleInsights.length;
+
+  const speakerTag =
+    voice.state === "listening"
+      ? "YOU"
+      : voice.state === "thinking"
+      ? "SCAN"
+      : voice.state === "speaking"
+      ? "LIVE"
+      : reply
+      ? "ANS"
+      : lastHeard
+      ? "LOG"
+      : "READY";
+
+  const deckCaption =
+    voice.state === "listening"
+      ? voice.interimTranscript || agentCaption
+      : agentCaption;
+
+  const pttText =
+    voice.state === "listening"
+      ? "Stop listening"
+      : voice.state === "speaking"
+      ? "Interrupt"
+      : "Push to talk";
+
+  return (
+    <div>
+      {/* Hero Grid: Dynamic Spoken Verdict | Kinetic Equalizer Deck */}
+      <section className="hero-grid" aria-label="Voice brief stage">
+        <div className="verdict-card">
+          <h1 className="verdict-headline">
+            {openingPrefix}
+            <span className="verdict-highlight">{openingHighlight}</span>
+            {openingSuffix}
+          </h1>
+
+          {suggestedPrompts.length > 0 && (
+            <div className="prompt-chips" aria-label="Live suggested questions">
+              {suggestedPrompts.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="prompt-chip"
+                  onClick={() => runQuery(p, true)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form
+            className="command-dock"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              runQuery(question, true);
+            }}
+          >
+            <button
+              type="button"
+              className="ptt-btn"
+              data-mode={voice.state}
+              onClick={() => {
+                void voice.toggleListening();
+              }}
+              aria-pressed={voice.state === "listening"}
+            >
+              <span className="ptt-dot" aria-hidden="true" />
+              {pttText}
+            </button>
+            <input
+              ref={inputRef}
+              className="dock-input"
+              type="text"
+              value={question}
+              onChange={(ev) => setQuestion(ev.target.value)}
+              placeholder={dynamicPlaceholder}
+              aria-label={dynamicPlaceholder}
+            />
+            <button type="submit" className="dock-submit">
+              Ask
+            </button>
+          </form>
+
+          <div className="kbd-strip">
+            <span><kbd>Space</kbd>talk</span>
+            <span><kbd>/</kbd>type</span>
+            <span><kbd>R</kbd>read</span>
+            <span><kbd>Esc</kbd>stop</span>
+            {!voice.recognitionSupported && (
+              <span>text fallback active</span>
+            )}
+          </div>
+        </div>
+
+        <VoiceDeck
+          state={voice.state}
+          level={voice.level}
+          speakerTag={speakerTag}
+          caption={deckCaption}
+          notice={voice.notice}
+          onReadToggle={readBriefAloud}
+        />
+      </section>
+
+      {/* Live Answer Panel (always cites source updates on screen) */}
+      {reply && (
+        <section className="answer-card" aria-label="Cited answer">
+          <div className="answer-top">
+            <span className="sticker cobalt">“{reply.question}”</span>
+            <button
+              type="button"
+              className="clear-btn"
+              onClick={() => {
+                setReply(null);
+                setActiveItemId(null);
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+          <h2 className="answer-lead">{reply.lead}</h2>
+          {reply.items.length > 0 && (
+            <ul className="answer-items">
+              {reply.items.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {reply.sources.length > 0 && (
+            <div className="citation-grid">
+              {reply.sources.map((s, idx) => (
+                <div key={`${s.update_id}-${idx}`} className="citation-item">
+                  <div className="citation-meta">
+                    <span>
+                      #{s.update_id} · {s.employee} · {formatShortDate(s.date)}
+                    </span>
+                    {s.call_id ? (
+                      <Link href={`/calls/${s.call_id}`}>Call #{s.call_id} →</Link>
+                    ) : null}
+                  </div>
+                  <p className="citation-quote">“{s.quote}”</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Interactive Team Pulse Roster Strip — driven directly from dayUpdates */}
+      {rosterPeople.length > 0 && (
+        <section className="roster-strip" aria-label="Filter by engineer">
+          <div className="roster-row">
+            {rosterPeople.map((person) => {
+              const isSelected = selectedPerson === person.name;
+              return (
+                <button
+                  key={person.name}
+                  type="button"
+                  className={`avatar-pill${isSelected ? " active" : ""}`}
+                  onClick={() => {
+                    const next = isSelected ? null : person.name;
+                    setSelectedPerson(next);
+                    if (next) {
+                      runQuery(`show me what ${person.firstName} said`, false);
+                    } else {
+                      setReply(null);
+                    }
+                  }}
+                  aria-pressed={isSelected}
+                >
+                  <span
+                    className="avatar-circle"
+                    style={{ background: person.meta?.tone ?? "#c8ff3e" }}
+                    aria-hidden="true"
+                  >
+                    {person.meta?.initials ?? person.firstName[0]}
+                  </span>
+                  <span>{person.firstName}</span>
+                  <span
+                    className={`avatar-dot${person.hasOpen ? " open" : ""}`}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Interactive Filter Bar — only renders real teams & kinds from live data */}
+      <div className="section-head">
+        <h2 className="section-title">
+          {selectedPerson
+            ? `${selectedPerson} · ${filteredInsights.length}`
+            : `${filteredInsights.length} open item${filteredInsights.length === 1 ? "" : "s"}`}
+        </h2>
+        {(selectedPerson || selectedTeam !== "all" || selectedKind !== "all" || searchText.trim()) && (
+          <button
+            type="button"
+            className="clear-btn"
+            onClick={() => {
+              setSelectedPerson(null);
+              setSelectedTeam("all");
+              setSelectedKind("all");
+              setSearchText("");
+            }}
+          >
+            Reset filters
+          </button>
+        )}
+      </div>
+
+      <div className="filter-bar">
+        <div className="filter-pills">
+          <button
+            type="button"
+            className={`filter-pill${selectedTeam === "all" && selectedKind === "all" ? " active" : ""}`}
+            onClick={() => {
+              setSelectedTeam("all");
+              setSelectedKind("all");
+            }}
+          >
+            All ({dedupedInsights.length})
+          </button>
+          {availableKinds.map(({ kind, count }) => (
+            <button
+              key={kind}
+              type="button"
+              className={`filter-pill${selectedKind === kind ? " active" : ""}`}
+              onClick={() => setSelectedKind(selectedKind === kind ? "all" : kind)}
+            >
+              {formatEnum(kind)} ({count})
+            </button>
+          ))}
+          {availableTeams.map(({ name, count }) => (
+            <button
+              key={name}
+              type="button"
+              className={`filter-pill${selectedTeam === name ? " active" : ""}`}
+              onClick={() => setSelectedTeam(selectedTeam === name ? "all" : name)}
+            >
+              {name} ({count})
+            </button>
+          ))}
+        </div>
+
+        <input
+          type="search"
+          className="filter-search"
+          value={searchText}
+          onChange={(ev) => setSearchText(ev.target.value)}
+          placeholder={`Filter ${dedupedInsights.length} items…`}
+          aria-label="Filter items"
+        />
+      </div>
+
+      {/* Interactive Brief Card Grid */}
+      {visibleInsights.length === 0 ? (
+        <div className="empty-box">
+          0 items match current filters on {formatShortDate(date)}.
+        </div>
+      ) : (
+        <div className="brief-grid">
+          {visibleInsights.map((item, idx) => {
+            const isReading = activeItemId === item.id && voice.state === "speaking";
+            const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voice.state === "speaking";
+            const sevClass =
+              item.severity === "high" ? "coral" : item.severity === "medium" ? "sun" : "";
+            const teamLabel = item.employees.map((n) => empMeta[n]?.team).find(Boolean);
+            const firstQuote = item.evidence[0]?.quote;
+            const href = `/items/${item.id}?date=${encodeURIComponent(date)}`;
+
+            return (
+              <article
+                key={`${item.id}-${idx}`}
+                className={`brief-card${isReading ? " is-reading" : ""}${isDimmed ? " is-dimmed" : ""}`}
+                style={{ animationDelay: `${Math.min(idx, 6) * 45}ms` }}
+              >
+                <div className="brief-card-top">
+                  <span className={`sticker ${sevClass}`}>{item.severity}</span>
+                  <span className="sticker">{formatEnum(item.kind)}</span>
+                  {teamLabel ? <span className="mono" style={{ fontSize: 10.5, color: "var(--muted)" }}>{teamLabel}</span> : null}
+                </div>
+
+                <h3 className="brief-card-title">
+                  <Link href={href}>{item.title}</Link>
+                </h3>
+
+                {firstQuote ? (
+                  <p className="brief-card-quote">“{firstQuote}”</p>
+                ) : (
+                  <p className="brief-card-quote">{item.body}</p>
+                )}
+
+                <div className="brief-card-foot">
+                  <button
+                    type="button"
+                    className="play-btn"
+                    onClick={() => readSingleItem(item)}
+                  >
+                    <span aria-hidden="true">{isReading ? "■" : "▶"}</span>
+                    {isReading ? "Playing" : "Listen"}
+                  </button>
+                  <Link href={href} className="card-link">
+                    {item.evidence.length} quote{item.evidence.length === 1 ? "" : "s"} →
+                  </Link>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          className="expand-btn"
+          onClick={() => setShowAll(true)}
+        >
+          Show {hiddenCount} more item{hiddenCount === 1 ? "" : "s"} →
+        </button>
+      )}
+    </div>
+  );
+}

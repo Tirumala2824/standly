@@ -1,0 +1,49 @@
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+
+const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
+
+export type SessionUser = {
+  accountId: string;
+  email: string;
+  name: string;
+  title: string;
+  team: string;
+  roleId: string;
+  roleLabel: string;
+  roleGroup: string;
+  roleTone: string;
+  scope: "all" | "team" | "self";
+  permissions: string[];
+  visibleRoleIds: string[];
+};
+
+export function getCookieHeader(): string {
+  return cookies()
+    .getAll()
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
+}
+
+export async function getSessionFromBackend(): Promise<SessionUser | null> {
+  const cookieHeader = getCookieHeader();
+  if (!cookieHeader) return null;
+  try {
+    const res = await fetch(`${API}/api/auth/me`, {
+      cache: "no-store",
+      headers: { cookie: cookieHeader },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as SessionUser;
+  } catch {
+    return null;
+  }
+}
+
+export async function requireSession(nextPath = "/"): Promise<{ session: SessionUser; cookieHeader: string }> {
+  const session = await getSessionFromBackend();
+  if (!session) {
+    redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+  }
+  return { session, cookieHeader: getCookieHeader() };
+}
