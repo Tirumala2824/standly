@@ -6,6 +6,8 @@ import { useState, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { DemoScenario, SimulationResult } from "@/lib/types";
 
+let pendingRefreshResult: SimulationResult | null = null;
+
 /**
  * Demo mode only. Runs a scripted, clearly labelled illustrative transcript through the real pipeline:
  * guards -> signed webhooks (call-disconnected, completed, redelivery) -> extraction -> commitments.
@@ -20,7 +22,11 @@ export default function SimulateCallPanel({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [scenarioId, setScenarioId] = useState(scenarios[0]?.id ?? "");
-  const [result, setResult] = useState<SimulationResult | null>(null);
+  const [result, setResult] = useState<SimulationResult | null>(() => {
+    const restored = pendingRefreshResult;
+    pendingRefreshResult = null;
+    return restored;
+  });
   const [error, setError] = useState<string | null>(null);
   const scenario = scenarios.find((s) => s.id === scenarioId);
 
@@ -28,6 +34,7 @@ export default function SimulateCallPanel({
     start(async () => {
       setError(null);
       setResult(null);
+      pendingRefreshResult = null;
       const employeeId = scenario ? employeeIds[scenario.employee] : undefined;
       if (!scenario || !employeeId) {
         setError("This scenario's engineer is not visible to your role.");
@@ -38,7 +45,9 @@ export default function SimulateCallPanel({
         setError(errorText(res.data, "Simulation failed"));
         return;
       }
-      setResult(res.data as SimulationResult);
+      const nextResult = res.data as SimulationResult;
+      pendingRefreshResult = nextResult;
+      setResult(nextResult);
       router.refresh();
     });
 

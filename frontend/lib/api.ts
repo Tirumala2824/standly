@@ -3,6 +3,8 @@
 // Client components use relative /api paths (rewritten to FastAPI by next.config.mjs) with credentials.
 // No API key or secret ever reaches the browser: Bolna credentials live only in the backend.
 const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
+const SSR_TIMEOUT_MS = 10_000;
+const CLIENT_TIMEOUT_MS = 15_000;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -13,7 +15,11 @@ export class ApiError extends Error {
 export async function getJSON<T>(path: string, cookieHeader?: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (cookieHeader) headers.cookie = cookieHeader;
-  const res = await fetch(`${API}${path}`, { cache: "no-store", headers });
+  const res = await fetch(`${API}${path}`, {
+    cache: "no-store",
+    headers,
+    signal: AbortSignal.timeout(SSR_TIMEOUT_MS),
+  });
   if (!res.ok) throw new ApiError(res.status, `GET ${path} failed: ${res.status}`);
   return (await res.json()) as T;
 }
@@ -30,14 +36,29 @@ export async function getJSONOr<T>(path: string, cookieHeader: string, fallback:
 type SendResult<T> = { ok: boolean; status: number; data: T | { detail: string } };
 
 async function send<T>(method: "POST" | "PATCH", path: string, body?: unknown): Promise<SendResult<T>> {
-  const res = await fetch(`/api${path.replace(/^\/api/, "")}`, {
-    method,
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, data };
+  try {
+    const res = await fetch(`/api${path.replace(/^\/api/, "")}`, {
+      method,
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    return {
+      ok: false,
+      status: isTimeout ? 408 : 0,
+      data: {
+        detail: isTimeout
+          ? "Request timed out. Please try again."
+          : "Could not reach the server. Check your connection and try again.",
+      },
+    };
+  }
 }
 
 export function postJSON<T>(path: string, body?: unknown): Promise<SendResult<T>> {

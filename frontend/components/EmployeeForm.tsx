@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { postJSON } from "@/lib/api";
+import { errorText, postJSON } from "@/lib/api";
 
 export default function EmployeeForm() {
   const router = useRouter();
@@ -28,7 +28,7 @@ export default function EmployeeForm() {
         form.reset();
         router.refresh();
       } else {
-        setMsg({ kind: "err", text: (res.data as { detail?: string }).detail ?? "Request failed" });
+        setMsg({ kind: "err", text: errorText(res.data, "Request failed") });
       }
     });
   }

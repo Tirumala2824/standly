@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { errorText, postJSON } from "@/lib/api";
 import { RoleTag } from "./Tags";
 
 type AccountOption = {
@@ -46,14 +47,12 @@ export default function LoginForm({
     setError(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: targetEmail, passcode: targetPasscode }),
+      const res = await postJSON("/api/auth/login", {
+        email: targetEmail,
+        passcode: targetPasscode,
       });
-      const data = (await res.json().catch(() => ({}))) as { detail?: string };
       if (!res.ok) {
-        setError(data.detail ?? "Sign in failed");
+        setError(errorText(res.data, "Sign in failed"));
         return;
       }
       router.push(nextPath.startsWith("/") ? nextPath : "/");

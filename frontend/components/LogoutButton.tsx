@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { postJSON } from "@/lib/api";
 
 export default function LogoutButton() {
   const router = useRouter();
@@ -14,9 +15,15 @@ export default function LogoutButton() {
       disabled={busy}
       onClick={async () => {
         setBusy(true);
-        await fetch("/api/auth/logout", { method: "POST" });
-        router.push("/login");
-        router.refresh();
+        try {
+          const res = await postJSON("/api/auth/logout");
+          if (res.ok) {
+            router.push("/login");
+            router.refresh();
+          }
+        } finally {
+          setBusy(false);
+        }
       }}
     >
       {busy ? "Signing out…" : "Sign out"}

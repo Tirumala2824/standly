@@ -60,7 +60,10 @@ export default async function ConversationPage({ params }: { params: { id: strin
     if (err instanceof ApiError && err.status === 403) {
       return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all" resource={`Call #${callId}`} />;
     }
-    notFound();
+    if (err instanceof ApiError && err.status === 404) {
+      notFound();
+    }
+    throw err;
   }
   const u = call.update;
   const own = call.employee_name.toLowerCase() === session.name.toLowerCase();

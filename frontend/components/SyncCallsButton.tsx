@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { postJSON } from "@/lib/api";
+import { errorText, postJSON } from "@/lib/api";
 
 type SyncResp = {
   synced: number;
@@ -23,14 +23,19 @@ export default function SyncCallsButton() {
         onClick={async () => {
           setBusy(true);
           setMsg(null);
-          const res = await postJSON<SyncResp>("/api/calls/sync");
-          setBusy(false);
-          if (res.ok) {
-            const d = res.data as SyncResp;
-            setMsg(`Synced ${d.synced} · ${d.updated} updated`);
-            router.refresh();
-          } else {
-            setMsg((res.data as { detail?: string }).detail ?? "Sync failed");
+          try {
+            const res = await postJSON<SyncResp>("/api/calls/sync");
+            if (res.ok) {
+              const d = res.data as SyncResp;
+              setMsg(`Synced ${d.synced} · ${d.updated} updated`);
+              router.refresh();
+            } else {
+              setMsg(errorText(res.data, "Sync failed"));
+            }
+          } catch {
+            setMsg("Sync failed");
+          } finally {
+            setBusy(false);
           }
         }}
       >
