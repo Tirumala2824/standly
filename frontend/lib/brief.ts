@@ -12,7 +12,8 @@ const KIND_RANK: Record<Insight["kind"], number> = {
   circular_dependency: 0,
   delayed_commitment: 1,
   recurring_blocker: 2,
-  one_way_dependency: 3,
+  one_way_dependency: 4,
+  ambiguous_dependency: 3,
 };
 
 const SEV_RANK: Record<Insight["severity"], number> = {

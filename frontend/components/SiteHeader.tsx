@@ -52,9 +52,15 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
   const canSeeCalls = perms.has("calls:read_all") || perms.has("calls:read_own");
 
   const tabs: { href: string; label: string; count?: number; active: boolean; show: boolean }[] = [
-    { href: "/", label: "Brief", active: pathname === "/" || pathname.startsWith("/items/"), show: true },
-    { href: "/team", label: "Team", count: visiblePeopleCount, active: pathname.startsWith("/team"), show: true },
+    { href: "/", label: "Today", active: pathname === "/" || pathname.startsWith("/items/"), show: true },
+    { href: "/review", label: "Review", active: pathname.startsWith("/review"), show: true },
+    { href: "/dependencies", label: "Blockers", active: pathname.startsWith("/dependencies"), show: true },
+    { href: "/commitments", label: "Commitments", active: pathname.startsWith("/commitments"), show: true },
     { href: "/calls", label: "Calls", count: callsCount, active: pathname.startsWith("/calls"), show: canSeeCalls },
+    { href: "/team", label: "Team", count: visiblePeopleCount, active: pathname.startsWith("/team"), show: true },
+    { href: "/brief", label: "Brief", active: pathname.startsWith("/brief"), show: true },
+    { href: "/ask", label: "Ask", active: pathname.startsWith("/ask"), show: perms.has("voice:use") },
+    { href: "/me", label: "Me", active: pathname.startsWith("/me"), show: true },
     { href: "/executive", label: "Exec", active: pathname.startsWith("/executive"), show: canSeeExec },
     { href: "/access", label: "Roles", active: pathname.startsWith("/access"), show: canManageRoles },
   ];

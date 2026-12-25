@@ -1,10 +1,15 @@
 """Human review of insights (rule 5) and the labels behind the precision flywheel (MVP plan M4).
 
 A review is a decision about an *insight* (is this dependency/blocker/delay real and actionable?),
-never about a person. Reviews are append-only; the latest one per insight is current.
+never about a person. Reviews are append-only; the latest state-changing one is current.
 
-Insight ids hash the kind and the cited update ids, so when new evidence arrives (a blocker
-reported for one more day) the insight gets a new id and comes back for review. That is deliberate.
+Decisions:
+  accepted                 real and actionable
+  deferred                 not now
+  dismissed (+ reason)     wrong; the reason is the label ("not_a_dependency", "wrong_person", ...)
+  resolved                 the underlying blocker/dependency is cleared
+  clarification_requested  ask the engineer(s) on their next call (see actions.py)
+  edited (+ summary)       the lead rewrote the interpretation; state unchanged
 """
 from __future__ import annotations
 
@@ -13,8 +18,11 @@ import sqlite3
 from collections.abc import Iterable
 from typing import Any
 
-DECISIONS = ("accepted", "dismissed", "deferred")
-REASONS = ("not_a_dependency", "already_resolved", "wrong_person", "duplicate", "other")
+DECISIONS = ("accepted", "dismissed", "deferred", "resolved", "clarification_requested", "edited")
+REASONS = (
+    "not_a_dependency", "not_a_blocker", "already_resolved", "wrong_person", "wrong_commitment",
+    "duplicate", "wrong_recommendation", "other",
+)
 
 
 def record_review(
@@ -25,17 +33,21 @@ def record_review(
     reviewer_name: str,
     reason: str | None = None,
     note: str | None = None,
+    edited_summary: str | None = None,
 ) -> dict[str, Any]:
     if decision not in DECISIONS:
         raise ValueError(f"decision must be one of {DECISIONS}")
     if reason is not None and reason not in REASONS:
         raise ValueError(f"reason must be one of {REASONS}")
+    if decision == "edited" and not (edited_summary or "").strip():
+        raise ValueError("an edit needs the corrected summary")
     snapshot = {k: insight.get(k) for k in ("title", "body", "status", "severity", "employees", "evidence")}
     conn.execute(
         """INSERT INTO insight_reviews
-           (insight_id, kind, decision, reason, note, reviewer_id, reviewer_name, insight_snapshot)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (insight["id"], insight["kind"], decision, reason, note, reviewer_id, reviewer_name, json.dumps(snapshot)),
+           (insight_id, kind, decision, reason, note, edited_summary, reviewer_id, reviewer_name, insight_snapshot)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (insight["id"], insight["kind"], decision, reason, note, (edited_summary or "").strip() or None,
+         reviewer_id, reviewer_name, json.dumps(snapshot)),
     )
     conn.commit()
     return latest_reviews(conn, [insight["id"]])[insight["id"]]
@@ -58,8 +70,36 @@ def latest_reviews(conn: sqlite3.Connection, insight_ids: Iterable[str]) -> dict
             "decision": r["decision"],
             "reason": r["reason"],
             "note": r["note"],
+            "edited_summary": r["edited_summary"],
             "reviewer_name": r["reviewer_name"],
             "reviewed_at": r["created_at"],
         }
         for r in rows
     }
+
+
+def quality(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Review outcomes per insight kind: the labelled-data view (not a marketing number).
+
+    acceptance = accepted / (accepted + dismissed), using each insight's latest state decision.
+    Insights never reviewed are not counted, so a small sample is reported as a small sample.
+    """
+    rows = conn.execute(
+        """SELECT r.kind, r.decision FROM insight_reviews r
+           JOIN (SELECT insight_id, MAX(id) AS last_id FROM insight_reviews
+                 WHERE decision != 'edited' GROUP BY insight_id) l ON l.last_id = r.id"""
+    ).fetchall()
+    by_kind: dict[str, dict[str, int]] = {}
+    for r in rows:
+        k = by_kind.setdefault(r["kind"], {d: 0 for d in DECISIONS if d != "edited"})
+        k[r["decision"]] += 1
+    out = []
+    for kind, counts in sorted(by_kind.items()):
+        judged = counts["accepted"] + counts["dismissed"]
+        out.append({
+            "kind": kind,
+            "reviewed": sum(counts.values()),
+            **counts,
+            "acceptance": round(counts["accepted"] / judged, 3) if judged else None,
+        })
+    return out

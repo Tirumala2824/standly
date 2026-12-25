@@ -1,0 +1,150 @@
+import Link from "next/link";
+import DependencyGraph from "@/components/DependencyGraph";
+import EvidenceQuotes from "@/components/Evidence";
+import { StateChip } from "@/components/InsightCard";
+import ModeBanner from "@/components/ModeBanner";
+import { Tag, severityTone } from "@/components/Tags";
+import { getJSON, getJSONOr } from "@/lib/api";
+import { requireSession } from "@/lib/auth";
+import { formatDayMonth, formatShortDate } from "@/lib/brief";
+import { hasPermission } from "@/lib/rbac";
+import { getAppContext, isIsoDate } from "@/lib/server";
+import type { DependencyGraphData, Insight, UpdateRow } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+const RESOLUTION: Record<string, string> = {
+  credential: "Find who owns access for this system and ask them for a date; if nobody does, name an owner.",
+  access: "Confirm who approves access and whether a temporary account would unblock the work.",
+  api: "Agree the interface (fields, errors, auth) in a short sync, then unblock both sides with a stub.",
+  environment: "Check whether a shared environment issue affects others too before treating it as one person's blocker.",
+};
+
+function suggestion(text: string): string {
+  const t = text.toLowerCase();
+  if (/credential|password|key|token/.test(t)) return RESOLUTION.credential;
+  if (/access|approval|permission|vpn/.test(t)) return RESOLUTION.access;
+  if (/api|contract|schema|documentation|requirements/.test(t)) return RESOLUTION.api;
+  if (/staging|environment|server|deploy|database/.test(t)) return RESOLUTION.environment;
+  return "Ask who can unblock this, and whether anything else is waiting on it.";
+}
+
+export default async function DependenciesPage({ searchParams }: { searchParams: { date?: string } }) {
+  const { session, cookieHeader } = await requireSession("/dependencies");
+  const { status, today } = await getAppContext(cookieHeader);
+  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
+
+  const [graph, insights, updates] = await Promise.all([
+    getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
+    getJSON<Insight[]>(`/api/insights?as_of=${date}`, cookieHeader),
+    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
+  ]);
+  const callByUpdate = new Map(updates.map((u) => [u.id, u.call_id]));
+  const callObj = Object.fromEntries(updates.map((u) => [u.id, u.call_id ?? null]));
+  const recurring = insights.filter((i) => i.kind === "recurring_blocker");
+  const ambiguous = insights.filter((i) => i.kind === "ambiguous_dependency");
+  const newToday = updates.filter((u) => u.update_date === date && u.blockers.length > 0);
+
+  return (
+    <>
+      <ModeBanner status={status} canReset={hasPermission(session.permissions, "commitments:verify")} />
+      <header className="page-head">
+        <div>
+          <span className="eyebrow">Blocker and dependency intelligence · {formatDayMonth(date)}</span>
+          <h1>What is in the way</h1>
+          <p className="lede">
+            Waits that people stated on their calls, blockers that keep returning, and names Standly could not resolve. Click any
+            relationship to see the statements behind it.
+          </p>
+        </div>
+      </header>
+
+      <section className="panel" aria-labelledby="map-h">
+        <div className="panel-head">
+          <h2 id="map-h">Dependency map</h2>
+          <span className="count">{graph.edges.length} stated waits · {graph.edges.filter((e) => e.mutual).length / 2} mutual pair{graph.edges.filter((e) => e.mutual).length === 2 ? "" : "s"}</span>
+        </div>
+        <DependencyGraph graph={graph} callByUpdate={callObj} />
+      </section>
+
+      <div className="dash-grid" style={{ marginTop: 24 }}>
+        <div className="dash-col">
+          <section className="panel" aria-labelledby="rec-h">
+            <div className="panel-head">
+              <h2 id="rec-h">Recurring blockers</h2>
+              <span className="count">{recurring.length}</span>
+            </div>
+            <p className="panel-sub">Same blocker on two or more days, matched by topic not exact words. Three or more days is marked high.</p>
+            {recurring.length === 0 ? (
+              <div className="empty-box">No blocker has been reported on more than one day.</div>
+            ) : (
+              <div className="insight-list">
+                {recurring.map((i) => (
+                  <article key={i.id} className="insight-card" data-severity={i.severity}>
+                    <div className="insight-top">
+                      <Tag tone={severityTone(i.severity)}>{i.days_reported} days</Tag>
+                      <span>since {formatShortDate(i.first_seen ?? null)}</span>
+                      <StateChip state={i.state} />
+                    </div>
+                    <h3 className="insight-title">
+                      <Link href={`/items/${i.id}?date=${date}`}>{i.employees[0]}: {i.evidence[i.evidence.length - 1]?.quote}</Link>
+                    </h3>
+                    <EvidenceQuotes evidence={i.evidence} callByUpdate={callByUpdate} />
+                    <p className="next-step">
+                      <strong>Possible resolution:</strong> {suggestion(i.evidence.map((e) => e.quote).join(" "))}{" "}
+                      <span className="cell-muted">Suggestion only.</span>
+                    </p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+        <div className="dash-col">
+          <section className="panel" aria-labelledby="new-h">
+            <div className="panel-head">
+              <h2 id="new-h">Reported on {formatShortDate(date)}</h2>
+              <span className="count">{newToday.length}</span>
+            </div>
+            {newToday.length === 0 ? (
+              <div className="empty-box">No blockers reported on this day.</div>
+            ) : (
+              <ul className="side-list">
+                {newToday.map((u) => (
+                  <li key={u.id}>
+                    <span className="side-title">{u.employee_name}</span>
+                    {u.blockers.map((b, k) => (
+                      <span key={k} className="side-sub">
+                        “{b}”
+                      </span>
+                    ))}
+                    {u.call_id ? <Link className="explain" href={`/calls/${u.call_id}`}>Update #{u.id} →</Link> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section className="panel" aria-labelledby="amb-h">
+            <div className="panel-head">
+              <h2 id="amb-h">Unclear who was meant</h2>
+              <span className="count">{ambiguous.length}</span>
+            </div>
+            <p className="panel-sub">A first name shared by several teammates. No dependency is recorded until someone confirms.</p>
+            {ambiguous.length === 0 ? (
+              <div className="empty-box">Every mention resolved to one person.</div>
+            ) : (
+              <ul className="side-list">
+                {ambiguous.map((i) => (
+                  <li key={i.id}>
+                    <Link href={`/items/${i.id}?date=${date}`} className="side-title">{i.employees[0]}</Link>
+                    <span className="side-sub">Could be {i.candidates?.join(" or ")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}

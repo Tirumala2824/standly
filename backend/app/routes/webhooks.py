@@ -36,7 +36,7 @@ async def bolna_webhook(request: Request, conn: sqlite3.Connection = Depends(get
             ),
             allowed_ips=settings.bolna_webhook_allowed_ips,
             # With a key configured, never trust a claimed completion as sent: re-fetch it from Bolna.
-            fetch=bolna_client.fetch_execution if settings.bolna_api_key else None,
+            fetch=bolna_client.fetch_execution if settings.bolna_live else None,
         )
     except WebhookError as exc:
         raise HTTPException(401, str(exc)) from exc

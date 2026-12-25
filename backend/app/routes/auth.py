@@ -5,6 +5,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from .. import config
 from ..db import get_conn
 from ..schemas import LoginIn
 from ..services import rbac
@@ -14,10 +15,18 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 @router.get("/accounts")
 def list_accounts(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    """Public non-secret account metadata for the sign-in screen (never exposes hashes)."""
+    """Demo account picker for the sign-in screen (never exposes hashes).
+
+    Only in STANDLY_MODE=demo: listing every email and role publicly is an information leak, so in
+    local and production modes this returns 404 and the sign-in screen shows a plain form.
+    """
+    if not config.settings.is_demo:
+        raise HTTPException(404, "account listing is only available in demo mode")
     roles = rbac.resolve_all_roles(conn)
     role_map = {r["id"]: r for r in roles}
     rows = conn.execute("SELECT id, name, email, title, team, role_id FROM auth_accounts ORDER BY rowid").fetchall()
+    # Demo accounts' passcodes are published in rbac.DEFAULT_ACCOUNTS; surface them only in demo mode.
+    demo_passcodes = {email: code for _, _, email, _, _, _, code in rbac.DEFAULT_ACCOUNTS}
     accounts = []
     for r in rows:
         role = role_map.get(r["role_id"])
@@ -32,6 +41,7 @@ def list_accounts(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
                 "roleLabel": role["label"] if role else r["role_id"],
                 "roleGroup": role["group"] if role else "",
                 "roleTone": role["tone"] if role else "#e7e9df",
+                "demoPasscode": demo_passcodes.get(r["email"]),
             }
         )
     return {

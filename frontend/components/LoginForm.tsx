@@ -14,6 +14,7 @@ type AccountOption = {
   roleLabel: string;
   roleGroup: string;
   roleTone: string;
+  demoPasscode?: string | null;
 };
 
 type RoleOption = {
@@ -72,7 +73,9 @@ export default function LoginForm({
             Sign in to your team&apos;s <span className="hl">standup brief</span>
           </h1>
           <p className="verdict-facts">
-            {accounts.length} demo accounts across {roles.length} roles. What you see depends on the role you sign in as.
+            {accounts.length > 0
+              ? `Demo mode: ${accounts.length} synthetic accounts across ${roles.length} roles. What you see depends on the role you sign in as.`
+              : "Sign in with the account your administrator gave you."}
           </p>
         </div>
 
@@ -118,11 +121,12 @@ export default function LoginForm({
         </form>
       </section>
 
+      {accounts.length > 0 ? (
       <aside className="panel" aria-label="Demo accounts">
         <h2>
           Accounts by role <span className="mono">{accounts.length}</span>
         </h2>
-        <p className="panel-note">Pick one to fill in its email</p>
+        <p className="panel-note">Pick one to fill in its email and published demo passcode</p>
         <div className="account-list">
           {accounts.map((acc) => {
             const active = email.toLowerCase() === acc.email.toLowerCase();
@@ -134,6 +138,7 @@ export default function LoginForm({
                 aria-pressed={active}
                 onClick={() => {
                   setEmail(acc.email);
+                  if (acc.demoPasscode) setPasscode(acc.demoPasscode);
                   setError(null);
                 }}
               >
@@ -149,6 +154,7 @@ export default function LoginForm({
           })}
         </div>
       </aside>
+      ) : null}
     </div>
   );
 }

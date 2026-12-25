@@ -87,12 +87,14 @@ def test_ambiguous_followup_changes_nothing_and_leaves_a_note(conn, add_employee
     assert "did not name a specific open commitment" in note
 
 
-def test_unmatched_still_working_falls_back_to_all_open_without_closing_any(conn, add_employee):
+def test_unmatched_still_working_changes_nothing_and_is_flagged(conn, add_employee):
+    """v3 policy: an unspecific follow-up with several open commitments moves none of them."""
     rahul = add_employee("Rahul Mehta", "+910009")
     three_open(conn, rahul)
-    record_update(conn, rahul, "2026-12-14", ext(previous_commitment_status="in_progress",
-                                                 yesterday_update="Made progress, more tomorrow."))
-    assert {st for st, _ in statuses(conn, rahul).values()} == {"in_progress"}
+    uid = record_update(conn, rahul, "2026-12-14", ext(previous_commitment_status="in_progress",
+                                                       yesterday_update="Made progress, more tomorrow."))
+    assert {st for st, _ in statuses(conn, rahul).values()} == {"open"}
+    assert "left unchanged for review" in conn.execute("SELECT notes FROM updates WHERE id = ?", (uid,)).fetchone()[0]
 
 
 def test_commitments_created_after_as_of_are_not_listed(conn, add_employee):

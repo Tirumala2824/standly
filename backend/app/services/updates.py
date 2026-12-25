@@ -1,6 +1,6 @@
-"""Persist a structured update and run the commitment memory pass over it.
+"""Persist a structured update and run commitment memory and the promise pass over it.
 
-Shared by the webhook path (live calls) and the seed loader, so both behave identically.
+Shared by the webhook path (live and simulated calls) and the seed loader, so all behave identically.
 """
 from __future__ import annotations
 
@@ -8,7 +8,15 @@ import json
 import sqlite3
 
 from ..schemas import ExtractedUpdate
-from . import commitments
+from . import broker, commitments
+
+
+def _append_note(conn: sqlite3.Connection, update_id: int, note: str) -> None:
+    conn.execute(
+        "UPDATE updates SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || ' | ' || ? END "
+        "WHERE id = ?",
+        (note, note, update_id),
+    )
 
 
 def record_update(
@@ -43,19 +51,9 @@ def record_update(
     )
     update_id = int(cur.lastrowid)
     # Follow-up first, so today's plan is not matched against itself.
-    ambiguous = commitments.apply_followup(
-        conn, employee_id, update_id, ext.previous_commitment_status, ext.blockers, update_date,
-        yesterday=ext.yesterday_update, plan=ext.today_plan,
-    )
-    if ambiguous:
-        note = (
-            f"Follow-up reported '{ext.previous_commitment_status}' but did not name a specific open "
-            "commitment; commitments left unchanged for review."
-        )
-        conn.execute(
-            "UPDATE updates SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || ' | ' || ? END "
-            "WHERE id = ?",
-            (note, note, update_id),
-        )
-    commitments.create_from_update(conn, employee_id, update_id, ext.today_plan, ext.expected_date)
+    result = commitments.apply_followup(conn, employee_id, update_id, ext, update_date)
+    for note in result.notes:
+        _append_note(conn, update_id, note)
+    commitments.create_from_update(conn, employee_id, update_id, ext.today_plan, ext.expected_date, update_date)
+    broker.record_promises(conn, employee_id, update_id, ext, update_date)
     return update_id

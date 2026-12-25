@@ -2,6 +2,7 @@
  * End-to-end verification against FastAPI (via Next.js proxy) and SSR pages.
  * Confirms FastAPI enforces auth, RBAC, role visibility, dynamic role creation,
  * call detail transcripts, and voice agent gateway endpoints.
+ * Needs a backend in STANDLY_MODE=demo (the account listing it reads exists only there).
  */
 import assert from "node:assert/strict";
 

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
+import "./product.css";
 import { getJSON } from "@/lib/api";
 import { getCookieHeader, getSessionFromBackend } from "@/lib/auth";
 import type { DirectoryResponse } from "@/lib/rbac";
@@ -23,7 +24,7 @@ const plexMono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: "Standly",
-  description: "Standups by phone. Commitments, blockers and who is waiting on whom, with the quote that proves it.",
+  description: "AI voice standups that remember commitments, detect blockers and dependencies, and tell Tech Leads what needs attention, with the quote that proves it.",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

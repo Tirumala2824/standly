@@ -1,61 +1,153 @@
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
-import CallsExplorer from "@/components/CallsExplorer";
+import ModeBanner from "@/components/ModeBanner";
+import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
-import { getJSON } from "@/lib/api";
+import { Tag, callTone } from "@/components/Tags";
+import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { hasPermission, type VoiceStatus } from "@/lib/rbac";
-import type { CallRecord } from "@/lib/types";
-import { Tag } from "@/components/Tags";
-import { capitalize } from "@/lib/brief";
+import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
+import { SOURCE_LABEL } from "@/lib/labels";
+import { hasPermission } from "@/lib/rbac";
+import { getAppContext } from "@/lib/server";
+import type { CallRecord, Employee } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-export default async function CallsIndexPage() {
+const SOURCES = ["all", "live", "simulated", "seed"] as const;
+
+export default async function CallsPage({ searchParams }: { searchParams: { source?: string; status?: string } }) {
   const { session, cookieHeader } = await requireSession("/calls");
   const canAll = hasPermission(session.permissions, "calls:read_all");
   const canOwn = hasPermission(session.permissions, "calls:read_own");
-
   if (!canAll && !canOwn) {
-    return (
-      <AccessRestricted
-        roleLabel={session.roleLabel}
-        missingPermission="calls:read_all | calls:read_own"
-        resource="Calls"
-      />
-    );
+    return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all | calls:read_own" resource="Calls" />;
   }
-
-  const [calls, voiceStatus] = await Promise.all([
+  const { status } = await getAppContext(cookieHeader);
+  const [calls, employees] = await Promise.all([
     getJSON<CallRecord[]>("/api/calls", cookieHeader),
-    getJSON<VoiceStatus>("/api/voice/status", cookieHeader),
+    getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);
+  const source = (SOURCES as readonly string[]).includes(searchParams.source ?? "") ? searchParams.source! : "all";
+  const shown = calls.filter((c) => (source === "all" || c.source === source) && (!searchParams.status || c.status === searchParams.status));
+  const bySource = new Map<string, number>();
+  for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
+  const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
+  const canCall = hasPermission(session.permissions, "calls:initiate");
 
   return (
-    <div className="stack-lg">
-      <div className="hero-panel">
-        <div className="page-meta">
-          <span>
-            <span className="mono">{calls.length}</span> call{calls.length === 1 ? "" : "s"} you can see
-          </span>
-          <Tag tone={voiceStatus.mode === "live" ? "pos" : "warn"}>
-            {capitalize(voiceStatus.provider)} · {voiceStatus.mode.replace("_", " ")}
-          </Tag>
+    <>
+      <ModeBanner status={status} canReset={hasPermission(session.permissions, "commitments:verify")} />
+      <header className="page-head">
+        <div>
+          <span className="eyebrow">Voice call operations</span>
+          <h1>Calls</h1>
+          <p className="lede">
+            Every standup call with its provider status, processing result and source. <strong>Live</strong> rows were placed through Bolna;{" "}
+            <strong>simulated</strong> rows were run through the same webhook pipeline without dialling; <strong>seeded</strong> rows are demo history.
+          </p>
         </div>
-        <h1>Calls</h1>
-        <p>Every standup call you can see, with its transcript and the update Standly took from it</p>
-        <div className="hero-actions">
+        <div className="head-controls no-print">
           <SyncCallsButton />
         </div>
-      </div>
+      </header>
 
-      {calls.length === 0 ? (
-        <div className="empty-box">
-          No calls you can see yet. Start one from the <Link href="/team">Team</Link> page
+      <div className="dash-grid">
+        <div className="dash-col">
+          <nav className="tabs-row" aria-label="Filter by source">
+            {SOURCES.map((s) => (
+              <Link key={s} href={`/calls?source=${s}`} className={`filter-pill${s === source ? " active" : ""}`}>
+                {s === "all" ? "All" : SOURCE_LABEL[s]} <span className="filter-count">{s === "all" ? calls.length : bySource.get(s) ?? 0}</span>
+              </Link>
+            ))}
+          </nav>
+          <section className="panel">
+            {shown.length === 0 ? (
+              <div className="empty-box">No calls here yet.</div>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Call</th>
+                      <th>Engineer</th>
+                      <th>Source</th>
+                      <th>Status</th>
+                      <th>Processing</th>
+                      <th>Duration</th>
+                      <th>Day</th>
+                      <th>Execution id</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.slice(0, 120).map((c) => (
+                      <tr key={c.id}>
+                        <td className="mono"><Link href={`/calls/${c.id}`}>#{c.id}</Link></td>
+                        <td className="cell-name">{c.employee_name}</td>
+                        <td><span className="source-badge" data-source={c.source}>{SOURCE_LABEL[c.source] ?? c.source}</span></td>
+                        <td>
+                          <Tag tone={callTone(c.status)}>{formatLabel(c.status)}</Tag>
+                          {c.retry_eligible ? <span className="explain">retry eligible</span> : null}
+                          {c.error ? <span className="explain">{c.error}</span> : null}
+                        </td>
+                        <td>
+                          {c.processing_status === "failed" ? <Tag tone="neg">Failed</Tag> : <span className="cell-muted">{formatLabel(c.processing_status)}</span>}
+                          {c.update_id ? <span className="explain">update #{c.update_id}</span> : null}
+                          {c.processing_error ? <span className="explain">{c.processing_error}</span> : null}
+                        </td>
+                        <td className="mono">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
+                        <td className="mono">{formatShortDate(c.call_date)}</td>
+                        <td className="mono cell-muted" title={c.last_synced_at ? `last synced ${formatStamp(c.last_synced_at)}` : undefined}>
+                          {c.execution_id}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
-      ) : (
-        <CallsExplorer calls={calls} />
-      )}
-    </div>
+        <div className="dash-col">
+          {status?.is_demo && canCall ? (
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Simulate a standup call</h2>
+                <span className="source-badge" data-source="simulated">simulated</span>
+              </div>
+              <SimulateCallPanel scenarios={status.scenarios} employeeIds={Object.fromEntries(employees.map((e) => [e.name, e.id]))} />
+            </section>
+          ) : null}
+          <section className="panel">
+            <div className="panel-head">
+              <h2>Needs a look</h2>
+              <span className="count">{attention.length}</span>
+            </div>
+            {attention.length === 0 ? (
+              <div className="empty-box">No pending, failed or retryable calls.</div>
+            ) : (
+              <ul className="side-list">
+                {attention.slice(0, 10).map((c) => (
+                  <li key={c.id}>
+                    <Link href={`/calls/${c.id}`} className="side-title">#{c.id} · {c.employee_name}</Link>
+                    <span className="side-sub">{formatLabel(c.status)} · {formatLabel(c.processing_status)}{c.retry_eligible ? " · retry eligible" : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section className="panel">
+            <div className="panel-head"><h2>How a call becomes an update</h2></div>
+            <ol className="trace">
+              <li><span>Consent, skip-today and calling-window guards run before any request.</span></li>
+              <li><span>Bolna calls with the engineer&apos;s open commitments and teammates&apos; asks as context.</span></li>
+              <li><span>Webhooks arrive per status. Each is authenticated (secret header or HMAC, optional IP allowlist) and deduplicated.</span></li>
+              <li><span>On <code>completed</code> the execution is re-fetched from Bolna when a key is set; the transcript is redacted and stored.</span></li>
+              <li><span>Extraction (Bolna fields, then rules), commitment matching, promises. Missed webhooks are recovered with Sync.</span></li>
+            </ol>
+          </section>
+        </div>
+      </div>
+    </>
   );
 }
