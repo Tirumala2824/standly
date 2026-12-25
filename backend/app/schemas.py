@@ -70,8 +70,8 @@ class EmployeeIn(BaseModel):
 
 
 class EmployeePatch(BaseModel):
-    name: str | None = None
-    phone: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    phone: str | None = Field(default=None, min_length=6, max_length=20)
     role: str | None = None
     consent: bool | None = None
     calling_window_start: str | None = None
@@ -120,6 +120,11 @@ class RoleIn(BaseModel):
 class VoiceQueryIn(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     date: str | None = None
+
+    @field_validator("date")
+    @classmethod
+    def _valid_date(cls, v: str | None) -> str | None:
+        return _iso_date(v)
 
 
 class InsightReviewIn(BaseModel):
