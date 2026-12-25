@@ -64,6 +64,7 @@ def simulate_call(body: SimulateCallIn, user: dict = Depends(rbac.require_permis
     except demo.bolna_client.CallNotAllowed as exc:
         raise HTTPException(409, str(exc)) from exc
     privacy.audit(conn, user["name"], "demo_call_simulated", "call", result["call_id"], body.scenario_id)
+    conn.commit()
     return result
 
 

@@ -15,9 +15,15 @@ export default function LogoutButton() {
       disabled={busy}
       onClick={async () => {
         setBusy(true);
-        await postJSON("/api/auth/logout");
-        router.push("/login");
-        router.refresh();
+        try {
+          const res = await postJSON("/api/auth/logout");
+          if (res.ok) {
+            router.push("/login");
+            router.refresh();
+          }
+        } finally {
+          setBusy(false);
+        }
       }}
     >
       {busy ? "Signing out…" : "Sign out"}

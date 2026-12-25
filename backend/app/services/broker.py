@@ -25,11 +25,11 @@ from .extraction import HANDOFF, sentences
 from .text import overlap, tokens
 
 PROMISE = re.compile(
-    r"\b(i'?ll|i will|i can(?!'?t|not)|i'?m going to|i am going to|will)\b", re.I
+    r"\b(i'?ll|i will|i can(?!'?t|not)|i'?m going to|i am going to|will)\b", re.IGNORECASE
 )
 DUE = re.compile(
     r"\bby\s+(?P<when>\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|noon|eod|end of (?:the )?day|tonight|today|tomorrow|\d{4}-\d{2}-\d{2})",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -113,7 +113,7 @@ def record_promises(
             beneficiary, subject = best[1]["from_id"], best[1]["subject"]
         elif len(mentioned) == 1:
             beneficiary = next(iter(mentioned))
-            subject = re.sub(r"^.*?\b(share|send|give|deliver|provide|hand over|publish)\s+(the\s+)?", "", sentence, flags=re.I)
+            subject = re.sub(r"^.*?\b(share|send|give|deliver|provide|hand over|publish)\s+(the\s+)?", "", sentence, flags=re.IGNORECASE)
             subject = DUE.split(people.strip_mentions(subject, people.resolve(subject, roster, employee_id, aliases)))[0]
             subject = subject.strip(" .,")
         else:
@@ -131,6 +131,7 @@ def record_promises(
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
             (employee_id, beneficiary, subject, due_date, due_time, update_id, sentence, update_date),
         )
+        assert cur.lastrowid is not None
         pid = int(cur.lastrowid)
         created.append(pid)
         when = f"{due_time} on {due_date}" if due_time else f"{due_date}"
@@ -172,9 +173,24 @@ def list_promises(conn: sqlite3.Connection, as_of: str, now: datetime) -> list[d
     return out
 
 
-def set_promise_state(conn: sqlite3.Connection, promise_id: int, state: str, actor: str) -> bool:
+def set_promise_state(
+    conn: sqlite3.Connection,
+    promise_id: int,
+    state: str,
+    actor: str,
+    *,
+    allowed_employee_ids: set[int] | None = None,
+) -> bool:
     if state not in ("open", "delivered", "cancelled"):
         raise ValueError("state must be open, delivered or cancelled")
+    row = conn.execute("SELECT owner_id, beneficiary_id FROM promises WHERE id = ?", (promise_id,)).fetchone()
+    if row is None:
+        return False
+    if allowed_employee_ids is not None and (
+        int(row["owner_id"]) not in allowed_employee_ids
+        and int(row["beneficiary_id"]) not in allowed_employee_ids
+    ):
+        return False
     cur = conn.execute("UPDATE promises SET state = ?, updated_at = datetime('now') WHERE id = ?", (state, promise_id))
     if cur.rowcount:
         conn.execute("INSERT INTO audit_log (actor, action, target_type, target_id, detail) VALUES (?, ?, 'promise', ?, NULL)",

@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import AccessRestricted from "@/components/AccessRestricted";
 import ActionQueue from "@/components/ActionQueue";
 import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
 import ReviewControls from "@/components/ReviewControls";
 import { Tag, severityTone } from "@/components/Tags";
-import { getJSON, getJSONOr } from "@/lib/api";
+import { ApiError, getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
@@ -23,15 +24,23 @@ const DECISION_TEXT: Record<string, string> = {
   edited: "Edited interpretation",
 };
 
-export default async function InsightPage({ params, searchParams }: { params: { id: string }; searchParams: { date?: string } }) {
-  const { session, cookieHeader } = await requireSession(`/items/${params.id}`);
+export default async function InsightPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ date?: string }> }) {
+  const { id } = await params;
+  const sp = await searchParams;
+  const { session, cookieHeader } = await requireSession(`/items/${id}`);
   const { today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
+  const date = isIsoDate(sp.date) ? sp.date : today;
   let item: Insight;
   try {
-    item = await getJSON<Insight>(`/api/insights/${encodeURIComponent(params.id)}?as_of=${date}`, cookieHeader);
-  } catch {
-    notFound();
+    item = await getJSON<Insight>(`/api/insights/${encodeURIComponent(id)}?as_of=${date}`, cookieHeader);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 403) {
+      return <AccessRestricted roleLabel={session.roleLabel} missingPermission="brief:read" resource={`Item ${id}`} />;
+    }
+    if (err instanceof ApiError && err.status === 404) {
+      notFound();
+    }
+    throw err;
   }
   const [updates, commitments] = await Promise.all([
     getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),

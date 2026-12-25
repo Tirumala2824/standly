@@ -64,7 +64,7 @@ def resolve(
     for emp_id, name in sorted(others.items(), key=lambda kv: -len(kv[1])):
         if len(name.split()) < 2:
             continue
-        for m in re.finditer(_word(name), text, re.I):
+        for m in re.finditer(_word(name), text, re.IGNORECASE):
             if free(m.start(), m.end()):
                 taken.append((m.start(), m.end()))
                 found.append((m.start(), Mention(m.group(0), emp_id, (emp_id,), "full_name")))
@@ -73,7 +73,7 @@ def resolve(
     for alias, emp_id, alias_speaker in sorted(aliases or [], key=lambda a: (a[2] is None, -len(a[0]))):
         if emp_id not in others or (alias_speaker is not None and alias_speaker != speaker_id):
             continue
-        for m in re.finditer(_word(alias), text, re.I):
+        for m in re.finditer(_word(alias), text, re.IGNORECASE):
             if free(m.start(), m.end()):
                 taken.append((m.start(), m.end()))
                 found.append((m.start(), Mention(m.group(0), emp_id, (emp_id,), "alias")))
@@ -85,7 +85,7 @@ def resolve(
     for first, ids in by_first.items():
         if len(first) < 2:
             continue
-        for m in re.finditer(_word(first), text, re.I):
+        for m in re.finditer(_word(first), text, re.IGNORECASE):
             if not free(m.start(), m.end()):
                 continue
             taken.append((m.start(), m.end()))
@@ -102,5 +102,5 @@ def strip_mentions(text: str, mentions: list[Mention]) -> str:
     """Remove the names (and a leading from/by/on/with) so the remainder reads as the subject."""
     out = text
     for m in mentions:
-        out = re.sub(rf"\s*\b(from|by|on|with|to)?\s*{_word(m.text)}('s)?", "", out, flags=re.I)
+        out = re.sub(rf"\s*\b(from|by|on|with|to)?\s*{_word(m.text)}('s)?", "", out, flags=re.IGNORECASE)
     return out

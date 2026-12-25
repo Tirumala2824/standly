@@ -16,7 +16,7 @@ import {
   summarizeForSpeech,
   uniqueInsights,
 } from "@/lib/brief";
-import { postJSON } from "@/lib/api";
+import { errorText, postJSON } from "@/lib/api";
 import type {
   AgentReply,
   AgentState,
@@ -123,31 +123,39 @@ export default function AgentStage({
       setAgentCaption(`Checking ${dayUpdates.length} updates for “${cleaned}”`);
 
       void (async () => {
-        const res = await postJSON<AgentReply>("/api/voice/query", {
-          question: cleaned,
-          date,
-        });
-        if (!res.ok) {
-          const detail = (res.data as { detail?: string }).detail ?? `Voice query failed (${res.status})`;
-          setAgentCaption(detail);
-          voice.setState("idle");
-          return;
-        }
-        const result = res.data as AgentReply;
-        setReply(result);
-        setActiveItemId(result.matchedInsightId ?? null);
-        setAgentCaption(result.spoken);
-        if (shouldSpeak) {
-          voice.speak(result.spoken, () => setActiveItemId(null));
-        } else {
-          voice.setState("idle");
+        let startedSpeaking = false;
+        try {
+          const res = await postJSON<AgentReply>("/api/voice/query", {
+            question: cleaned,
+            date,
+          });
+          if (!res.ok) {
+            setAgentCaption(errorText(res.data, `Voice query failed (${res.status})`));
+            return;
+          }
+          const result = res.data as AgentReply;
+          setReply(result);
+          setActiveItemId(result.matchedInsightId ?? null);
+          setAgentCaption(result.spoken);
+          if (shouldSpeak) {
+            startedSpeaking = true;
+            voice.speak(result.spoken, () => setActiveItemId(null));
+          }
+        } catch {
+          setAgentCaption("Could not reach the voice service. Please try again.");
+        } finally {
+          if (!startedSpeaking) {
+            voice.setState("idle");
+          }
         }
       })();
     },
     [date, dayUpdates.length, voice]
   );
 
-  runQueryRef.current = runQuery;
+  useEffect(() => {
+    runQueryRef.current = runQuery;
+  }, [runQuery]);
 
   const readBriefAloud = useCallback(() => {
     if (voice.state === "speaking") {

@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Collection
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ..config import IST_TZ
@@ -148,11 +148,20 @@ def _propose_actions(conn: sqlite3.Connection, insights: list[dict[str, Any]], a
                 f"Hold a 15-minute sync between {a} and {b} to agree the interface they are both waiting on.",
                 insight_id=ins["id"], payload={"employees": ins["employees"]}, created_date=as_of,
             )
-    conn.commit()
 
 
 def build_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
-    """Compute, persist (stable ids, first/last seen) and attach lifecycle for `as_of`."""
+    """Compute insights for `as_of` and attach stored lifecycle metadata. Pure read."""
+    cited = compute_insights(conn, as_of)
+    insight_svc.attach_lifecycle(conn, cited, as_of)
+    return cited
+
+
+def sync_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
+    """Compute, persist (stable ids, first/last seen), propose actions, and attach lifecycle.
+
+    Does not commit; callers own the transaction boundary.
+    """
     cited = compute_insights(conn, as_of)
     insight_svc.persist(conn, cited, as_of)
     _propose_actions(conn, cited, as_of)
@@ -162,7 +171,7 @@ def build_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]
 
 def _utc_bounds(report_date: str) -> tuple[str, str]:
     """[start, end) of an IST calendar day as UTC strings comparable with SQLite datetime('now')."""
-    start = datetime.combine(date.fromisoformat(report_date), datetime.min.time(), IST_TZ).astimezone(timezone.utc)
+    start = datetime.combine(date.fromisoformat(report_date), datetime.min.time(), IST_TZ).astimezone(UTC)
     fmt = "%Y-%m-%d %H:%M:%S"
     return start.strftime(fmt), (start + timedelta(days=1)).strftime(fmt)
 
@@ -219,7 +228,7 @@ def build_daily_report(
     if team:
         in_team = team_employee_ids(conn, team)
         scope = in_team if scope is None else scope & in_team
-    in_scope = (lambda i: True) if scope is None else (lambda i: int(i) in scope)  # noqa: E731
+    in_scope = (lambda i: True) if scope is None else (lambda i: int(i) in scope)
 
     employees = [dict(r) for r in conn.execute("SELECT id, name, role, consent, skip_date FROM employees") if in_scope(r["id"])]
     skipped = [e for e in employees if e["skip_date"] == report_date]

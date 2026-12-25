@@ -51,6 +51,8 @@ export default function RoleManager({
       setId("");
       setLabel("");
       router.refresh();
+    } catch {
+      setMsg({ kind: "err", text: "Could not create the role" });
     } finally {
       setBusy(false);
     }

@@ -6,12 +6,7 @@ from collections.abc import Iterable
 
 # Words that carry no topical signal for matching blockers or commitments.
 GENERIC = frozenset(
-    """
-    a an the and or of to on for from by with in into without after until because that this it
-    i im i'm am is are be been was were will would can cant can't couldn didn don not yet still
-    pending need needs needing unable cannot waiting wait waits blocked blocker blocking
-    today yesterday tomorrow working work my our we you ll
-    """.split()
+    ["a", "an", "the", "and", "or", "of", "to", "on", "for", "from", "by", "with", "in", "into", "without", "after", "until", "because", "that", "this", "it", "i", "im", "i'm", "am", "is", "are", "be", "been", "was", "were", "will", "would", "can", "cant", "can't", "couldn", "didn", "don", "not", "yet", "still", "pending", "need", "needs", "needing", "unable", "cannot", "waiting", "wait", "waits", "blocked", "blocker", "blocking", "today", "yesterday", "tomorrow", "working", "work", "my", "our", "we", "you", "ll"]
 )
 
 
