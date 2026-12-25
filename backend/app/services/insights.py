@@ -32,31 +32,39 @@ def _ids(evidence: list[dict[str, Any]]) -> set[int]:
 
 
 def persist(conn: sqlite3.Connection, computed: list[dict[str, Any]], as_of: str) -> None:
-    """Upsert every computed insight. Idempotent; safe to call on every read."""
+    """Atomically upsert every computed insight without committing; callers own the transaction."""
     for ins in computed:
-        row = conn.execute("SELECT first_seen_date, last_seen_date, evidence_ids FROM insights WHERE id = ?",
-                           (ins["id"],)).fetchone()
         detected = ins.get("detected_on") or as_of
-        if row is None:
-            conn.execute(
-                """INSERT INTO insights (id, subject_key, kind, title, severity, employees, evidence_ids,
-                                         recommended_action, first_seen_date, last_seen_date)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (ins["id"], ins["subject_key"], ins["kind"], ins["title"], ins["severity"],
-                 json.dumps(ins["employees"]), json.dumps(sorted(_ids(ins["evidence"]))),
-                 ins["recommended_action"], detected, as_of),
-            )
-        else:
-            union = sorted(set(json.loads(row["evidence_ids"])) | _ids(ins["evidence"]))
-            conn.execute(
-                """UPDATE insights SET title = ?, severity = ?, employees = ?, evidence_ids = ?,
-                       recommended_action = ?, first_seen_date = MIN(first_seen_date, ?),
-                       last_seen_date = MAX(last_seen_date, ?), updated_at = datetime('now')
-                   WHERE id = ?""",
-                (ins["title"], ins["severity"], json.dumps(ins["employees"]), json.dumps(union),
-                 ins["recommended_action"], detected, as_of, ins["id"]),
-            )
-    conn.commit()
+        conn.execute(
+            """INSERT INTO insights (id, subject_key, kind, title, severity, employees, evidence_ids,
+                                     recommended_action, first_seen_date, last_seen_date)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                   title = excluded.title,
+                   severity = excluded.severity,
+                   employees = excluded.employees,
+                   evidence_ids = COALESCE(
+                       (
+                           SELECT json_group_array(val)
+                           FROM (
+                               SELECT DISTINCT CAST(value AS INTEGER) AS val
+                               FROM json_each(insights.evidence_ids)
+                               UNION
+                               SELECT DISTINCT CAST(value AS INTEGER) AS val
+                               FROM json_each(excluded.evidence_ids)
+                               ORDER BY val
+                           )
+                       ),
+                       '[]'
+                   ),
+                   recommended_action = excluded.recommended_action,
+                   first_seen_date = MIN(insights.first_seen_date, excluded.first_seen_date),
+                   last_seen_date = MAX(insights.last_seen_date, excluded.last_seen_date),
+                   updated_at = datetime('now')""",
+            (ins["id"], ins["subject_key"], ins["kind"], ins["title"], ins["severity"],
+             json.dumps(ins["employees"]), json.dumps(sorted(_ids(ins["evidence"]))),
+             ins["recommended_action"], detected, as_of),
+        )
 
 
 def _reviews(conn: sqlite3.Connection, ids: list[str]) -> dict[str, list[sqlite3.Row]]:
@@ -105,13 +113,14 @@ def attach_lifecycle(conn: sqlite3.Connection, computed: list[dict[str, Any]], a
             if new_evidence and state in REOPEN_ON_NEW_EVIDENCE:
                 state = "open"
         m = meta.get(ins["id"])
+        first_seen = m["first_seen_date"] if m else (ins.get("detected_on") or as_of)
         ins["state"] = state
         ins["review"] = _review_dict(history[-1]) if history else None
         ins["review_history"] = [_review_dict(r) for r in history]
         ins["edited_summary"] = edits[-1]["edited_summary"] if edits else None
         ins["new_evidence_since_review"] = new_evidence
-        ins["first_seen_date"] = m["first_seen_date"] if m else as_of
-        ins["is_new"] = bool(m and m["first_seen_date"] == as_of)
+        ins["first_seen_date"] = first_seen
+        ins["is_new"] = first_seen == as_of
         ins["needs_review"] = state in ("open", "clarification_requested")
 
 

@@ -8,7 +8,7 @@ import json
 import sqlite3
 
 from ..schemas import ExtractedUpdate
-from . import broker, commitments
+from . import broker, commitments, reports
 
 
 def _append_note(conn: sqlite3.Connection, update_id: int, note: str) -> None:
@@ -56,4 +56,5 @@ def record_update(
         _append_note(conn, update_id, note)
     commitments.create_from_update(conn, employee_id, update_id, ext.today_plan, ext.expected_date, update_date)
     broker.record_promises(conn, employee_id, update_id, ext, update_date)
+    reports.sync_insights(conn, update_date)
     return update_id
