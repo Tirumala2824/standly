@@ -23,9 +23,25 @@ demoable check. If time slips, cut UI polish first, never the voice-to-intellige
 ## Environment
 Copy `backend/.env.example` to `backend/.env` and fill:
 - `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `BOLNA_FROM_NUMBER` (Bolna dashboard)
-- `BOLNA_WEBHOOK_SECRET` (any random string; set the same value on the Bolna webhook)
+- `BOLNA_WEBHOOK_SECRET` (any random string; sent by Bolna as a custom header, see below)
+- `BOLNA_WEBHOOK_ALLOWED_IPS`, `STANDLY_PROXY_HOPS`, `BOLNA_EXTRACTION_CATEGORY` (optional, see `.env.example`)
 - `STANDLY_DB_PATH` (default `backend/data/standly.db`)
 - `CALLING_WINDOW` (default `10:00-18:00`, IST)
+
+## Bolna agent setup for live calls
+1. **Webhook:** point the agent's webhook at `https://<host>/api/webhooks/bolna` and add the header
+   `X-Standly-Webhook-Secret: <BOLNA_WEBHOOK_SECRET>`. Bolna does not HMAC-sign webhooks; this header,
+   the optional source-IP allowlist and the pull-verify below are what authenticate them.
+2. **Pull-verify:** with `BOLNA_API_KEY` set, every claimed completion is re-fetched from Bolna's Get
+   Execution API and that record is used, not the received body. If Bolna is unreachable the API returns
+   503 and the event is not consumed; `/api/calls/sync` also recovers it.
+3. **Post-call extraction (the LLM path):** add an extraction category named `standup` with extractions
+   named exactly `yesterday_update`, `previous_commitment_status` (completed / in_progress / not_completed),
+   `today_plan`, `blockers`, `dependencies` ("Name - what"), `expected_date` (YYYY-MM-DD). The output is
+   validated against `ExtractedUpdate`; a dependency on a teammate is kept only if a blocker names them
+   (rule 2). Anything invalid falls back to rules. `extraction_method` shows `bolna`, `llm` or `rules`.
+4. **Unanswered calls:** a `completed` execution with no `user:` turn is stored as `no_response` and does
+   not create an update.
 
 ## Risks and mitigations
 | Risk | Mitigation |

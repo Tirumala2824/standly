@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..config import today_ist
 from ..db import get_conn
 from ..services import commitments as commit_svc
-from ..services import rbac, reports
+from ..schemas import InsightReviewIn
+from ..services import rbac, reports, reviews
 
 router = APIRouter(prefix="/api", tags=["data"])
 
@@ -92,6 +93,24 @@ def insights(
     return [i for i in rows if any(e.lower() in allowed_names for e in i["employees"])]
 
 
+@router.post("/insights/{insight_id}/review", status_code=201)
+def review_insight(
+    insight_id: str,
+    body: InsightReviewIn,
+    user: dict = Depends(rbac.require_permission("commitments:verify")),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    """Record a lead's accept / dismiss / defer. Advisory only: nothing is sent to anyone (rule 5)."""
+    allowed_names = rbac.build_directory(conn, user)["allowedNames"]
+    insight = next((i for i in reports.build_insights(conn, body.as_of) if i["id"] == insight_id), None)
+    if insight is None or not any(e.lower() in allowed_names for e in insight["employees"]):
+        raise HTTPException(404, "insight not found for that date")
+    return reviews.record_review(
+        conn, insight, body.decision,
+        reviewer_id=user["accountId"], reviewer_name=user["name"], reason=body.reason, note=body.note,
+    )
+
+
 @router.get("/reports/daily")
 def daily_report(
     date: str | None = None,
@@ -103,7 +122,7 @@ def daily_report(
     allowed_names = directory["allowedNames"]
     allowed_ids = directory["allowedBackendIds"]
 
-    full = reports.build_daily_report(conn, report_date)
+    full = reports.build_daily_report(conn, report_date, employee_ids=allowed_ids)
     scoped_insights = [i for i in full["insights"] if any(e.lower() in allowed_names for e in i["employees"])]
     scoped_team = [t for t in full["team"] if int(t["employee_id"]) in allowed_ids]
     scoped_blockers = sum(len(t["blockers"]) for t in scoped_team if t["latest_update_date"] == report_date)

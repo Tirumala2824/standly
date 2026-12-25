@@ -8,11 +8,17 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Collection
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from ..config import IST_TZ
 from . import blockers as blocker_svc
 from . import commitments as commit_svc
 from . import dependencies as dep_svc
+from . import reviews as review_svc
+
+PENDING_CALL_STATUSES = ("queued", "ringing", "in_progress", "dry_run")
 
 
 def _load_updates(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
@@ -100,20 +106,57 @@ def build_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]
     for ins in insights:
         ins["id"] = _insight_id(ins["kind"], ins["evidence"])
     # Guard: an insight without traceable evidence is never shown (CLAUDE.md rule 1).
-    return [i for i in insights if i["evidence"]]
+    cited = [i for i in insights if i["evidence"]]
+    latest = review_svc.latest_reviews(conn, (i["id"] for i in cited))
+    for ins in cited:
+        ins["review"] = latest.get(ins["id"])
+    return cited
 
 
-def build_daily_report(conn: sqlite3.Connection, report_date: str) -> dict[str, Any]:
+def _utc_bounds(report_date: str) -> tuple[str, str]:
+    """[start, end) of an IST calendar day as UTC strings comparable with SQLite datetime('now')."""
+    start = datetime.combine(date.fromisoformat(report_date), datetime.min.time(), IST_TZ).astimezone(timezone.utc)
+    fmt = "%Y-%m-%d %H:%M:%S"
+    return start.strftime(fmt), (start + timedelta(days=1)).strftime(fmt)
+
+
+def _call_counts(
+    conn: sqlite3.Connection, report_date: str, employee_ids: Collection[int] | None
+) -> tuple[int, int]:
+    """Completed = calls that produced an update for that day. Pending = calls placed that IST day
+    still waiting on Bolna. Both limited to `employee_ids` when given (RBAC scope)."""
+    scope, params = "", []
+    if employee_ids is not None:
+        ids = sorted(employee_ids) or [-1]
+        scope = f" AND c.employee_id IN ({','.join('?' for _ in ids)})"
+        params = ids
+    completed = conn.execute(
+        "SELECT COUNT(DISTINCT u.call_id) FROM updates u JOIN calls c ON c.id = u.call_id "
+        f"WHERE u.update_date = ? AND c.status = 'completed'{scope}",
+        (report_date, *params),
+    ).fetchone()[0]
+    start, end = _utc_bounds(report_date)
+    pending = conn.execute(
+        f"SELECT COUNT(*) FROM calls c WHERE c.status IN ({','.join('?' for _ in PENDING_CALL_STATUSES)}) "
+        f"AND c.created_at >= ? AND c.created_at < ?{scope}",
+        (*PENDING_CALL_STATUSES, start, end, *params),
+    ).fetchone()[0]
+    return int(completed), int(pending)
+
+
+def build_daily_report(
+    conn: sqlite3.Connection, report_date: str, employee_ids: Collection[int] | None = None
+) -> dict[str, Any]:
+    """`employee_ids` limits the call and commitment counts to the people the viewer may see."""
     names = _names(conn)
     updates_today = conn.execute("SELECT * FROM updates WHERE update_date = ?", (report_date,)).fetchall()
     blockers_reported = sum(len(json.loads(r["blockers"])) for r in updates_today)
 
-    calls_completed = conn.execute("SELECT COUNT(*) FROM calls WHERE status = 'completed'").fetchone()[0]
-    calls_pending = conn.execute(
-        "SELECT COUNT(*) FROM calls WHERE status IN ('queued', 'ringing', 'in_progress', 'dry_run')"
-    ).fetchone()[0]
+    calls_completed, calls_pending = _call_counts(conn, report_date, employee_ids)
 
     all_commitments = commit_svc.list_commitments(conn, report_date)
+    if employee_ids is not None:
+        all_commitments = [c for c in all_commitments if int(c["employee_id"]) in employee_ids]
     incomplete = [c for c in all_commitments if c["effective_status"] in ("open", "in_progress", "delayed")]
     insights = build_insights(conn, report_date)
 

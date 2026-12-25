@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { RoleTag } from "./Tags";
 
 type AccountOption = {
   id: string;
@@ -51,32 +52,32 @@ export default function LoginForm({
       });
       const data = (await res.json().catch(() => ({}))) as { detail?: string };
       if (!res.ok) {
-        setError(data.detail ?? "Sign-in failed");
+        setError(data.detail ?? "Sign in failed");
         return;
       }
       router.push(nextPath.startsWith("/") ? nextPath : "/");
       router.refresh();
     } catch {
-      setError("Unable to reach authentication service");
+      setError("Could not reach the sign-in service");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="hero-grid" style={{ marginTop: 12 }}>
+    <div className="login-grid">
       <section className="verdict-card">
-        <div className="context-tags">
-          <span className="sticker lime">{roles.length} roles defined</span>
-          <span className="sticker">{accounts.length} accounts</span>
+        <div className="verdict-text">
+          <h1 className="verdict-headline">
+            Sign in to your team&apos;s <span className="hl">standup brief</span>
+          </h1>
+          <p className="verdict-facts">
+            {accounts.length} demo accounts across {roles.length} roles. What you see depends on the role you sign in as.
+          </p>
         </div>
 
-        <h1 className="verdict-headline">
-          Sign in to open your <span className="verdict-highlight">role-scoped</span> workspace.
-        </h1>
-
         <form
-          className="stack-lg"
+          className="stack-md"
           onSubmit={(ev) => {
             ev.preventDefault();
             void submit(email, passcode);
@@ -104,53 +105,43 @@ export default function LoginForm({
           </label>
 
           {error ? (
-            <div className="sticker coral" role="alert" style={{ width: "fit-content" }}>
+            <div className="msg err" role="alert">
               {error}
             </div>
           ) : null}
 
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <button type="submit" className="ptt-btn" disabled={busy}>
-              {busy ? "Verifying…" : "Sign in"}
+          <div className="form-actions">
+            <button type="submit" className="btn-ink" disabled={busy}>
+              {busy ? "Checking…" : "Sign in"}
             </button>
           </div>
         </form>
       </section>
 
-      <aside className="panel" aria-label="Accounts from policy store">
-        <h2>Accounts by role</h2>
-        <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--muted)" }}>
-          Select any account loaded from the live role policy to fill its email.
-        </p>
-        <div className="evidence-list">
+      <aside className="panel" aria-label="Demo accounts">
+        <h2>
+          Accounts by role <span className="mono">{accounts.length}</span>
+        </h2>
+        <p className="panel-note">Pick one to fill in its email</p>
+        <div className="account-list">
           {accounts.map((acc) => {
             const active = email.toLowerCase() === acc.email.toLowerCase();
             return (
               <button
                 key={acc.id}
                 type="button"
-                className={`evidence-card${active ? " active-acc" : ""}`}
+                className="account-row"
+                aria-pressed={active}
                 onClick={() => {
                   setEmail(acc.email);
                   setError(null);
                 }}
-                style={{
-                  textAlign: "left",
-                  cursor: "pointer",
-                  background: active ? "var(--lime)" : "var(--bg)",
-                  boxShadow: active ? "var(--shadow-sm)" : "none",
-                }}
               >
-                <div className="context-tags" style={{ justifyContent: "space-between", width: "100%" }}>
-                  <strong>{acc.name}</strong>
-                  <span className="sticker" style={{ background: acc.roleTone }}>
-                    {acc.roleLabel}
-                  </span>
-                </div>
-                <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-2)" }}>
-                  {acc.email}
-                </span>
-                <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                <span className="account-name">{acc.name}</span>
+                <RoleTag label={acc.roleLabel} tone={acc.roleTone} />
+                <span className="account-sub">
+                  <span className="mono">{acc.email}</span>
+                  {" · "}
                   {acc.title.includes(acc.team) ? acc.title : `${acc.title} · ${acc.team}`}
                 </span>
               </button>

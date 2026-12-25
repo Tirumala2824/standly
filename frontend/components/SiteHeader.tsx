@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import LogoutButton from "./LogoutButton";
+import { RoleTag } from "./Tags";
 
 type Props = {
   user: {
@@ -13,25 +15,32 @@ type Props = {
   } | null;
   visiblePeopleCount: number;
   callsCount: number;
-  latestDate: string;
 };
 
-export default function SiteHeader({ user, visiblePeopleCount, callsCount, latestDate }: Props) {
+function Brand({ href }: { href: string }) {
+  return (
+    <Link href={href} className="brand" aria-label="Standly home">
+      <span className="brand-mark" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+      <span className="brand-word">Standly</span>
+    </Link>
+  );
+}
+
+export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Props) {
   const pathname = usePathname() ?? "";
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => setMenuOpen(false), [pathname]);
+
   if (pathname === "/login") {
     return (
       <header className="topbar">
         <div className="topbar-inner">
-          <Link href="/login" className="brand">
-            <span className="brand-badge" aria-hidden="true">
-              <span className="brand-bars">
-                <span />
-                <span />
-                <span />
-              </span>
-            </span>
-            <span className="brand-word">Standly</span>
-          </Link>
+          <Brand href="/login" />
         </div>
       </header>
     );
@@ -42,54 +51,54 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount, lates
   const canManageRoles = perms.has("roles:manage");
   const canSeeCalls = perms.has("calls:read_all") || perms.has("calls:read_own");
 
-  return (
-    <header className="topbar">
-      <div className="topbar-inner">
-        <Link href="/" className="brand">
-          <span className="brand-badge" aria-hidden="true">
-            <span className="brand-bars">
-              <span />
-              <span />
-              <span />
-            </span>
-          </span>
-          <span className="brand-word">Standly</span>
-          {latestDate ? <span className="brand-sub">{latestDate}</span> : null}
-        </Link>
+  const tabs: { href: string; label: string; count?: number; active: boolean; show: boolean }[] = [
+    { href: "/", label: "Brief", active: pathname === "/" || pathname.startsWith("/items/"), show: true },
+    { href: "/team", label: "Team", count: visiblePeopleCount, active: pathname.startsWith("/team"), show: true },
+    { href: "/calls", label: "Calls", count: callsCount, active: pathname.startsWith("/calls"), show: canSeeCalls },
+    { href: "/executive", label: "Exec", active: pathname.startsWith("/executive"), show: canSeeExec },
+    { href: "/access", label: "Roles", active: pathname.startsWith("/access"), show: canManageRoles },
+  ];
 
-        <nav className="nav-pills" aria-label="Primary">
-          <Link href="/" className={`nav-pill${pathname === "/" || pathname.startsWith("/items/") ? " active" : ""}`}>
-            Brief
-          </Link>
-          <Link href="/team" className={`nav-pill${pathname.startsWith("/team") ? " active" : ""}`}>
-            Team
-            {visiblePeopleCount > 0 ? <span className="nav-count">{visiblePeopleCount}</span> : null}
-          </Link>
-          {canSeeCalls && (
-            <Link href="/calls" className={`nav-pill${pathname.startsWith("/calls") ? " active" : ""}`}>
-              Calls
-              {callsCount > 0 ? <span className="nav-count">{callsCount}</span> : null}
-            </Link>
-          )}
-          {canSeeExec && (
-            <Link href="/executive" className={`nav-pill${pathname.startsWith("/executive") ? " active" : ""}`}>
-              Exec
-            </Link>
-          )}
-          {canManageRoles && (
-            <Link href="/access" className={`nav-pill${pathname.startsWith("/access") ? " active" : ""}`}>
-              Roles
-            </Link>
-          )}
+  return (
+    <header className="topbar" data-menu={menuOpen ? "open" : "closed"}>
+      <div className="topbar-inner">
+        <Brand href="/" />
+
+        <button
+          type="button"
+          className="menu-btn"
+          aria-expanded={menuOpen}
+          aria-controls="primary-nav"
+          onClick={() => setMenuOpen((v) => !v)}
+        >
+          {menuOpen ? "Close" : "Menu"}
+        </button>
+
+        <div className="topbar-nav" id="primary-nav">
+          <nav className="nav-tabs" aria-label="Primary">
+            {tabs
+              .filter((t) => t.show)
+              .map((t) => (
+                <Link
+                  key={t.href}
+                  href={t.href}
+                  className={`nav-tab${t.active ? " active" : ""}`}
+                  aria-current={t.active ? "page" : undefined}
+                >
+                  {t.label}
+                  {t.count ? <span className="nav-count">{t.count}</span> : null}
+                </Link>
+              ))}
+          </nav>
+
           {user && (
-            <>
-              <span className="sticker" style={{ background: user.roleTone }}>
-                {user.roleLabel}
-              </span>
+            <div className="topbar-user">
+              <span className="topbar-name">{user.name}</span>
+              <RoleTag label={user.roleLabel} tone={user.roleTone} />
               <LogoutButton />
-            </>
+            </div>
           )}
-        </nav>
+        </div>
       </div>
     </header>
   );

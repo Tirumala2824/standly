@@ -2,7 +2,8 @@ import Link from "next/link";
 import AgentStage from "@/components/AgentStage";
 import { getJSON, todayIST } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { buildOpeningParts, extractTeams, formatShortDate } from "@/lib/brief";
+import { Tag } from "@/components/Tags";
+import { buildOpeningParts, capitalize, extractTeams, formatDayMonth } from "@/lib/brief";
 import type { DirectoryResponse, VoiceStatus } from "@/lib/rbac";
 import type { AgentState, Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
 
@@ -18,7 +19,7 @@ function parsePreviewState(raw?: string): AgentState | undefined {
 }
 
 export default async function BriefPage({ searchParams }: Props) {
-  const { session, cookieHeader } = await requireSession("/");
+  const { cookieHeader } = await requireSession("/");
 
   const [directory, updates, employees, voiceStatus] = await Promise.all([
     getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
@@ -42,29 +43,24 @@ export default async function BriefPage({ searchParams }: Props) {
   const previewState = parsePreviewState(searchParams.previewState);
   const visibleRolesCount = directory.roleCoverage.filter((r) => r.visible).length;
 
+  const voiceLine = `${capitalize(voiceStatus.provider)} · ${voiceStatus.mode.replace("_", " ")}`;
+
   return (
     <>
       <div className="context-row">
-        <div className="context-tags">
-          <span className="sticker lime">{formatShortDate(date)}</span>
-          <span className="sticker" style={{ background: session.roleTone }}>
-            {session.name} · {session.roleLabel}
+        <p className="context-meta">
+          <span>
+            <strong>{directory.visibleUsers.length}</strong> of <strong>{directory.totalUsersInSource}</strong> people visible
           </span>
-          <span className="sticker">
-            {directory.visibleUsers.length}/{directory.totalUsersInSource} users visible
-          </span>
-          <span className="sticker">
-            {visibleRolesCount}/{directory.roleCoverage.length} roles
-          </span>
-          <span className={`sticker${voiceStatus.mode === "live" ? " mint" : " sun"}`}>
-            {voiceStatus.provider} · {voiceStatus.mode.replace("_", " ")}
+          <span>
+            <strong>{visibleRolesCount}</strong> of <strong>{directory.roleCoverage.length}</strong> roles
           </span>
           {teams.length > 0 && (
-            <span className="sticker">
-              {teams.length} team{teams.length === 1 ? "" : "s"}
+            <span>
+              <strong>{teams.length}</strong> team{teams.length === 1 ? "" : "s"}
             </span>
           )}
-        </div>
+        </p>
 
         {availableDates.length > 1 && (
           <nav className="date-tabs" aria-label="Brief dates">
@@ -73,8 +69,9 @@ export default async function BriefPage({ searchParams }: Props) {
                 key={d}
                 href={`/?date=${encodeURIComponent(d)}`}
                 className={`date-tab${d === date ? " active" : ""}`}
+                aria-current={d === date ? "date" : undefined}
               >
-                {formatShortDate(d)}
+                {formatDayMonth(d)}
               </Link>
             ))}
           </nav>
@@ -82,36 +79,21 @@ export default async function BriefPage({ searchParams }: Props) {
       </div>
 
       {directory.hiddenRoles.length > 0 && (
-        <details
-          className="panel"
-          style={{ marginBottom: 18, padding: "12px 16px", background: "var(--tint)" }}
-          aria-label="Role visibility notice"
-        >
-          <summary
-            style={{
-              cursor: "pointer",
-              listStyle: "none",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-              flexWrap: "wrap",
-            }}
-          >
-            <span className="sticker sun">
-              {directory.hiddenUsersCount} user{directory.hiddenUsersCount === 1 ? "" : "s"} hidden by role policy ({directory.hiddenRoles.length} role{directory.hiddenRoles.length === 1 ? "" : "s"})
-            </span>
-            <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-              Show reasons ▾
-            </span>
+        <details className="notice" aria-label="Role visibility notice">
+          <summary>
+            <Tag tone="warn">
+              {directory.hiddenUsersCount} {directory.hiddenUsersCount === 1 ? "person" : "people"} hidden by role policy
+              {" "}({directory.hiddenRoles.length} role{directory.hiddenRoles.length === 1 ? "" : "s"})
+            </Tag>
+            <span className="notice-toggle">Show reasons</span>
           </summary>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 12, fontSize: 13 }}>
+          <ul className="notice-list">
             {directory.hiddenRoles.map((hr) => (
-              <div key={hr.roleId} className="mono" style={{ fontSize: 11.5 }}>
-                <strong>{hr.roleLabel}</strong> ({hr.count}): {hr.reason}
-              </div>
+              <li key={hr.roleId}>
+                {hr.roleLabel} <span className="mono">({hr.count})</span>: {hr.reason}
+              </li>
             ))}
-          </div>
+          </ul>
         </details>
       )}
 
@@ -120,7 +102,9 @@ export default async function BriefPage({ searchParams }: Props) {
         openingPrefix={opening.prefix}
         openingHighlight={opening.highlight}
         openingSuffix={opening.suffix}
+        openingFacts={opening.facts}
         openingFull={opening.full}
+        voiceLine={voiceLine}
         report={report}
         employees={employees}
         allUpdates={updates}

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
+import { RoleTag } from "./Tags";
 
 export default function RoleManager({
   roles,
@@ -46,10 +47,10 @@ export default function RoleManager({
       });
       const data = (await res.json().catch(() => ({}))) as { detail?: string; role?: { id: string } };
       if (!res.ok) {
-        setMsg({ kind: "err", text: data.detail ?? "Could not create role" });
+        setMsg({ kind: "err", text: data.detail ?? "Could not create the role" });
         return;
       }
-      setMsg({ kind: "ok", text: `Added role "${data.role?.id}" to policy store` });
+      setMsg({ kind: "ok", text: `Added role ${data.role?.id}` });
       setId("");
       setLabel("");
       router.refresh();
@@ -61,14 +62,12 @@ export default function RoleManager({
   return (
     <div className="stack-lg">
       <section className="panel">
-        <h2>Add dynamic role</h2>
-        <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--muted)" }}>
-          Writes straight into the runtime policy configuration — immediately active without code changes.
-        </p>
+        <h2>Add a role</h2>
+        <p className="panel-note">Active as soon as it is saved, no deploy needed</p>
         <form className="stack-lg" onSubmit={(ev) => void onCreate(ev)}>
           <div className="form-grid">
             <label className="field-label">
-              Role ID
+              Role id
               <input value={id} onChange={(e) => setId(e.target.value)} required />
             </label>
             <label className="field-label">
@@ -85,28 +84,17 @@ export default function RoleManager({
             </label>
             <label className="field-label">
               Data scope
-              <select
-                value={scope}
-                onChange={(e) => setScope(e.target.value as "all" | "team" | "self")}
-                style={{
-                  fontFamily: "var(--f-body)",
-                  fontSize: 14,
-                  padding: "9px 11px",
-                  borderRadius: "var(--radius-sm)",
-                  border: "1.5px solid var(--ink)",
-                  background: "var(--bg)",
-                }}
-              >
-                <option value="all">all</option>
-                <option value="team">team</option>
-                <option value="self">self</option>
+              <select value={scope} onChange={(e) => setScope(e.target.value as "all" | "team" | "self")}>
+                <option value="all">Everyone</option>
+                <option value="team">Their team</option>
+                <option value="self">Only themselves</option>
               </select>
             </label>
           </div>
 
           <div>
-            <div className="mono" style={{ fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
-              PERMISSIONS ({selectedPerms.length})
+            <div className="field-group-label">
+              Permissions <span className="mono">{selectedPerms.length}</span>
             </div>
             <div className="filter-pills">
               {permissionsCatalog.map((p) => (
@@ -116,15 +104,15 @@ export default function RoleManager({
                   className={`filter-pill${selectedPerms.includes(p.key) ? " active" : ""}`}
                   onClick={() => toggleItem(selectedPerms, p.key, setSelectedPerms)}
                 >
-                  {p.key}
+                  <span className="mono">{p.key}</span>
                 </button>
               ))}
             </div>
           </div>
 
           <div>
-            <div className="mono" style={{ fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
-              VISIBLE ROLES ({visibleRoles.join(", ") || "none"})
+            <div className="field-group-label">
+              Can see <span className="mono">{visibleRoles.join(", ") || "none"}</span>
             </div>
             <div className="filter-pills">
               <button
@@ -132,7 +120,7 @@ export default function RoleManager({
                 className={`filter-pill${visibleRoles.includes("*") ? " active" : ""}`}
                 onClick={() => setVisibleRoles(visibleRoles.includes("*") ? [] : ["*"])}
               >
-                * (all roles)
+                All roles
               </button>
               {roles.map((r) => (
                 <button
@@ -147,24 +135,26 @@ export default function RoleManager({
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div className="form-actions">
             <button type="submit" className="btn-ink" disabled={busy}>
               {busy ? "Saving…" : "Create role"}
             </button>
-            {msg && <span className={`msg ${msg.kind}`} style={{ marginTop: 0 }}>{msg.text}</span>}
+            {msg && <span className={`msg ${msg.kind}`}>{msg.text}</span>}
           </div>
         </form>
       </section>
 
       <section className="panel">
-        <h2>Role &amp; permission matrix ({roles.length})</h2>
+        <h2>
+          Roles and permissions <span className="mono">{roles.length}</span>
+        </h2>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
                 <th>Role</th>
                 <th>Group</th>
-                <th>Tier</th>
+                <th className="num">Tier</th>
                 <th>Scope</th>
                 <th>Inherits</th>
                 <th>Visible roles</th>
@@ -175,16 +165,16 @@ export default function RoleManager({
               {roles.map((r) => (
                 <tr key={r.id}>
                   <td>
-                    <span className="sticker" style={{ background: r.tone }}>
-                      {r.label}
-                    </span>
+                    <RoleTag label={r.label} tone={r.tone} />
                   </td>
-                  <td className="mono">{r.group}</td>
-                  <td className="mono">{r.tier}</td>
+                  <td>{r.group}</td>
+                  <td className="mono num">{r.tier}</td>
                   <td className="mono">{r.scope}</td>
                   <td className="mono">{r.inherits.join(", ") || "none"}</td>
                   <td className="mono">{r.effectiveVisibleRoleIds.join(", ")}</td>
-                  <td className="mono" style={{ fontSize: 11 }}>{r.effectivePermissions.length}: {r.effectivePermissions.join(", ")}</td>
+                  <td className="mono">
+                    {r.effectivePermissions.length} · {r.effectivePermissions.join(", ")}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import CallButton from "./CallButton";
+import { RoleTag } from "./Tags";
 import type { DirectoryUser, HiddenRoleReport, RoleCoverageItem } from "@/lib/rbac";
 
 export default function TeamRoster({
@@ -58,7 +59,7 @@ export default function TeamRoster({
               setTeamFilter("all");
             }}
           >
-            All roles ({users.length})
+            All roles <span className="filter-count">{users.length}</span>
           </button>
           {visibleRoleTabs.map((r) => (
             <button
@@ -66,9 +67,9 @@ export default function TeamRoster({
               type="button"
               className={`filter-pill${roleFilter === r.roleId ? " active" : ""}`}
               onClick={() => setRoleFilter(roleFilter === r.roleId ? "all" : r.roleId)}
-              style={roleFilter === r.roleId ? undefined : { background: r.roleTone }}
             >
-              {r.roleLabel} ({r.visibleCount})
+              <span className="role-dot" style={{ background: r.roleTone }} aria-hidden="true" />
+              {r.roleLabel} <span className="filter-count">{r.visibleCount}</span>
             </button>
           ))}
         </div>
@@ -78,8 +79,8 @@ export default function TeamRoster({
           className="filter-search"
           value={query}
           onChange={(ev) => setQuery(ev.target.value)}
-          placeholder={`Search ${users.length} users…`}
-          aria-label="Search visible users"
+          placeholder="Search people"
+          aria-label="Search people"
         />
       </div>
 
@@ -92,7 +93,7 @@ export default function TeamRoster({
               className={`filter-pill${teamFilter === name ? " active" : ""}`}
               onClick={() => setTeamFilter(teamFilter === name ? "all" : name)}
             >
-              {name} ({count})
+              {name} <span className="filter-count">{count}</span>
             </button>
           ))}
         </div>
@@ -108,40 +109,34 @@ export default function TeamRoster({
                 <th>Team</th>
                 <th>Title</th>
                 <th>Source</th>
-                <th>Consent / Window</th>
+                <th>Consent and window</th>
                 {canInitiateCall && <th>Call</th>}
               </tr>
             </thead>
             <tbody>
               {filtered.map((u) => (
                 <tr key={u.id}>
-                  <td style={{ fontWeight: 600 }}>
-                    {u.name}
-                    {u.email ? (
-                      <div className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                        {u.email}
-                      </div>
-                    ) : null}
+                  <td>
+                    <div className="cell-name">{u.name}</div>
+                    {u.email ? <div className="cell-sub">{u.email}</div> : null}
                   </td>
                   <td>
-                    <span className="sticker" style={{ background: u.roleTone }}>
-                      {u.roleLabel}
-                    </span>
+                    <RoleTag label={u.roleLabel} tone={u.roleTone} />
                   </td>
                   <td>{u.team}</td>
                   <td>{u.title}</td>
-                  <td className="mono" style={{ fontSize: 11 }}>{u.source}</td>
-                  <td className="mono" style={{ fontSize: 11.5 }}>
+                  <td className="mono">{u.source}</td>
+                  <td className="mono">
                     {u.backendEmployeeId
-                      ? `${u.consent ? "yes" : "no"} · ${u.callingWindow ?? ""}`
-                      : "directory"}
+                      ? `${u.consent ? "Yes" : "No"} · ${u.callingWindow ?? ""}`
+                      : "Directory only"}
                   </td>
                   {canInitiateCall && (
                     <td>
                       {u.backendEmployeeId ? (
                         <CallButton employeeId={u.backendEmployeeId} disabled={!u.consent} />
                       ) : (
-                        <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>n/a</span>
+                        <span className="cell-muted">Not callable</span>
                       )}
                     </td>
                   )}
@@ -154,19 +149,31 @@ export default function TeamRoster({
 
       {/* Explicit hidden-role explanations — never silent omission */}
       {hiddenRoles.length > 0 && (
-        <section className="panel" style={{ background: "var(--tint)" }} aria-label="Hidden roles and reasons">
-          <h2>Hidden roles ({hiddenRoles.length})</h2>
-          <div className="evidence-list">
-            {hiddenRoles.map((hr) => (
-              <div key={hr.roleId} className="evidence-card">
-                <div className="context-tags">
-                  <span className="sticker coral">{hr.roleLabel}</span>
-                  <span className="sticker">{hr.count} hidden</span>
-                  <span className="sticker">{hr.roleGroup}</span>
-                </div>
-                <p style={{ margin: 0, fontSize: 13.5 }}>{hr.reason}</p>
-              </div>
-            ))}
+        <section className="panel panel-muted" aria-label="Hidden roles and reasons">
+          <h2>
+            Hidden roles <span className="mono">{hiddenRoles.length}</span>
+          </h2>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Role</th>
+                  <th>Group</th>
+                  <th className="num">Hidden</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hiddenRoles.map((hr) => (
+                  <tr key={hr.roleId}>
+                    <td className="cell-name">{hr.roleLabel}</td>
+                    <td>{hr.roleGroup}</td>
+                    <td className="mono num">{hr.count}</td>
+                    <td>{hr.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
       )}

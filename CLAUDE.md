@@ -19,7 +19,8 @@ backend/app/config.py          env-driven settings (never hard-code keys)
 backend/app/routes/            HTTP routes (thin: validate, call services, return)
 backend/app/services/          business logic (no HTTP in here)
   bolna_client.py              outbound call + context payload builder
-  webhooks.py                  signature check, dedupe, call-result ingestion
+  webhooks.py                  auth (secret/HMAC + IP), dedupe, pull-verify, call-result ingestion
+  reviews.py                   Tech Lead accept/dismiss/defer on insights (labelled data)
   extraction.py                transcript -> structured update (rules first, LLM second)
   commitments.py               commitment memory + status transitions
   dependencies.py              cross-employee circular / one-way dependency detection
@@ -49,7 +50,9 @@ cd frontend && npm install && npm run dev   # next.config.mjs rewrites /api -> :
 4. Reported completion ≠ verified completion. Store `verified` separately; default `false`.
 5. Human review is required for consequential recommendations; alerts are advisory only.
 6. Calls respect `consent` and the calling window (`calling_window_start/end`, IST by default). Reject otherwise.
-7. Webhooks must be signature-checked and deduplicated by event id.
+7. Webhooks must be authenticated (HMAC signature, or the shared-secret header Bolna sends, plus Bolna's
+   source IPs when configured), re-verified against Bolna's Get Execution API when a key is set, and
+   deduplicated (event id, else execution id + status). Bolna does not HMAC-sign its webhooks.
 8. API keys come from environment variables only. `.env` is git-ignored. Never log transcripts' PII beyond what the report needs.
 
 ## Coding conventions

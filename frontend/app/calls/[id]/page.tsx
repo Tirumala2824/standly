@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { formatEnum, formatShortDate } from "@/lib/brief";
+import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
+import { Tag, callTone } from "@/components/Tags";
 import type { CallRecord, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -44,13 +45,13 @@ export default async function CallViewPage({ params }: Props) {
       </div>
 
       <header className="hero-panel">
-        <div className="context-tags">
-          <span className="sticker lime">#{call.id}</span>
-          <span className={`sticker${call.status === "completed" ? " mint" : " sun"}`}>{call.status}</span>
-          {call.execution_id ? <span className="sticker">{call.execution_id}</span> : null}
+        <div className="page-meta">
+          <span className="mono">Call #{call.id}</span>
+          <Tag tone={callTone(call.status)}>{formatLabel(call.status)}</Tag>
+          <span className="mono">{formatStamp(call.created_at)}</span>
         </div>
         <h1>{call.employee_name}</h1>
-        <p className="mono" style={{ fontSize: 13 }}>{call.created_at}</p>
+        {call.execution_id ? <div className="cell-sub">Bolna execution {call.execution_id}</div> : null}
       </header>
 
       <div className="call-split">
@@ -60,10 +61,10 @@ export default async function CallViewPage({ params }: Props) {
             <pre className="transcript-pre">{call.transcript}</pre>
           ) : (
             <div className="callout-dashed">
-              <strong>No raw audio transcript stored for this call.</strong>
+              <strong>No transcript stored for this call</strong>
               {extracted ? (
                 <p style={{ margin: "8px 0 0" }}>
-                  Structured extraction from update #{extracted.id} ({formatShortDate(extracted.update_date)}) is shown beside this panel.
+                  The structured update #{extracted.id} from {formatShortDate(extracted.update_date)} is shown beside this panel.
                 </p>
               ) : null}
             </div>
@@ -73,7 +74,7 @@ export default async function CallViewPage({ params }: Props) {
         <section className="panel">
           <h2>Extracted update</h2>
           {!extracted ? (
-            <div className="empty-box">No update linked to call #{call.id}.</div>
+            <div className="empty-box">No update linked to call #{call.id}</div>
           ) : (
             <dl className="kv-list">
               <div>
@@ -91,7 +92,7 @@ export default async function CallViewPage({ params }: Props) {
               <div>
                 <dt>Commitment status</dt>
                 <dd>
-                  <span className="sticker">{formatEnum(extracted.previous_commitment_status)}</span>
+                  <Tag>{formatLabel(extracted.previous_commitment_status)}</Tag>
                 </dd>
               </div>
               {extracted.today_plan && (
@@ -118,7 +119,7 @@ export default async function CallViewPage({ params }: Props) {
               )}
               <div>
                 <dt>Method</dt>
-                <dd className="mono">{extracted.extraction_method}</dd>
+                <dd>{formatLabel(extracted.extraction_method)}</dd>
               </div>
             </dl>
           )}

@@ -58,6 +58,21 @@ class VoiceQueryIn(BaseModel):
     date: str | None = None
 
 
+class InsightReviewIn(BaseModel):
+    """A lead's decision about an insight (rule 5). Reasons are labels about the insight, not a person."""
+
+    decision: Literal["accepted", "dismissed", "deferred"]
+    reason: Literal["not_a_dependency", "already_resolved", "wrong_person", "duplicate", "other"] | None = None
+    note: str | None = Field(default=None, max_length=300)
+    as_of: str
+
+    @field_validator("as_of")
+    @classmethod
+    def _iso(cls, v: str) -> str:
+        date.fromisoformat(v)
+        return v
+
+
 class ExtractedUpdate(BaseModel):
     """FR-04 structured update. Output of rules or validated LLM JSON."""
 

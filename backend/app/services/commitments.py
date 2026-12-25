@@ -4,8 +4,8 @@ Commitments are stored separately from updates. Reported completion is stored as
 `reported_done` and only becomes trusted after `verify()` is called by a human or an
 independent check.
 
-Known limitation (workshop): a follow-up update applies its status to every earlier
-unresolved commitment of that employee. Per-commitment matching is a future enhancement.
+A follow-up moves only the commitment(s) it is about (see `_targets`). Matching is lexical for
+now; an LLM matcher can replace `_targets` later without changing callers.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .text import overlap, tokens
 
 UNRESOLVED = ("open", "in_progress")
 DUPLICATE_THRESHOLD = 0.6
+MATCH_THRESHOLD = 0.5
 
 
 def _event(conn: sqlite3.Connection, commitment_id: int, status: str, note: str, update_id: int | None) -> None:
@@ -52,6 +53,35 @@ def create_from_update(
     return commitment_id
 
 
+def _targets(
+    rows: list[sqlite3.Row],
+    status: str,
+    blockers: list[str],
+    yesterday: str | None,
+    plan: str | None,
+) -> tuple[list[sqlite3.Row], bool]:
+    """Pick the commitments this follow-up is about. Returns (targets, ambiguous).
+
+    One open commitment: the agent asked about it by name, so the answer applies to it.
+    Several: commitments whose words appear in what was said move. A completion is matched
+    against yesterday's update only, so "done with X, today Y" never closes Y.
+
+    When nothing matches, the policy is asymmetric on purpose. A false "done" is the harmful
+    error (rule 4), so an unmatched completion moves nothing and is flagged for review. "Still
+    working" or "blocked" closes nothing, so it falls back to every unresolved commitment.
+    """
+    if len(rows) <= 1:
+        return list(rows), False
+    said = [yesterday or ""] if status == "completed" else [yesterday or "", *blockers, plan or ""]
+    said_tokens = tokens(" ".join(said))
+    targets = [r for r in rows if overlap(said_tokens, tokens(r["description"])) >= MATCH_THRESHOLD]
+    if targets:
+        return targets, False
+    if status == "completed":
+        return [], True
+    return list(rows), False
+
+
 def apply_followup(
     conn: sqlite3.Connection,
     employee_id: int,
@@ -59,19 +89,23 @@ def apply_followup(
     status: str,
     blockers: list[str],
     update_date: str,
-) -> None:
-    """Move earlier unresolved commitments according to what the employee reported today."""
+    yesterday: str | None = None,
+    plan: str | None = None,
+) -> bool:
+    """Move the earlier unresolved commitments this update is about. Returns True if ambiguous."""
     rows = conn.execute(
         """
-        SELECT c.id, c.status FROM commitments c
+        SELECT c.id, c.status, c.description FROM commitments c
         JOIN updates u ON u.id = c.source_update_id
         WHERE c.employee_id = ? AND c.status IN ('open', 'in_progress') AND u.update_date < ?
+        ORDER BY c.id
         """,
         (employee_id, update_date),
     ).fetchall()
+    targets, ambiguous = _targets(rows, status, blockers, yesterday, plan)
     blocker = blockers[0] if blockers else None
 
-    for row in rows:
+    for row in targets:
         if status == "completed":
             new_status, reported, new_blocker = "reported_done", 1, None
         elif status == "in_progress":
@@ -86,6 +120,7 @@ def apply_followup(
             (new_status, reported, new_blocker, row["id"]),
         )
         _event(conn, row["id"], new_status, f"follow-up from update {update_id} (reported: {status})", update_id)
+    return ambiguous
 
 
 def verify(conn: sqlite3.Connection, commitment_id: int, note: str = "verified") -> bool:
@@ -105,10 +140,12 @@ def list_commitments(conn: sqlite3.Connection, as_of: str, employee_id: int | No
         JOIN employees e ON e.id = c.employee_id
         LEFT JOIN updates u ON u.id = c.source_update_id
     """
-    params: tuple[Any, ...] = ()
+    # A commitment made after `as_of` did not exist yet on that day.
+    sql += " WHERE (u.update_date IS NULL OR u.update_date <= ?)"
+    params: tuple[Any, ...] = (as_of,)
     if employee_id is not None:
-        sql += " WHERE c.employee_id = ?"
-        params = (employee_id,)
+        sql += " AND c.employee_id = ?"
+        params += (employee_id,)
     sql += " ORDER BY c.employee_id, c.id"
 
     out: list[dict[str, Any]] = []

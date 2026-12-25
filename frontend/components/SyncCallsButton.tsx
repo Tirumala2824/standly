@@ -15,10 +15,10 @@ export default function SyncCallsButton() {
   const [msg, setMsg] = useState<string | null>(null);
 
   return (
-    <div style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+    <div className="form-actions">
       <button
         type="button"
-        className="btn-cobalt"
+        className="btn-ink"
         disabled={busy}
         onClick={async () => {
           setBusy(true);
@@ -36,7 +36,7 @@ export default function SyncCallsButton() {
       >
         {busy ? "Syncing…" : "Sync calls from Bolna"}
       </button>
-      {msg && <span className="mono" style={{ fontSize: 11.5 }}>{msg}</span>}
+      {msg && <span className="cell-muted">{msg}</span>}
     </div>
   );
 }

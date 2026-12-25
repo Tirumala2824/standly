@@ -6,6 +6,8 @@ import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type VoiceStatus } from "@/lib/rbac";
 import type { CallRecord } from "@/lib/types";
+import { Tag } from "@/components/Tags";
+import { capitalize } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
 
@@ -32,25 +34,24 @@ export default async function CallsIndexPage() {
   return (
     <div className="stack-lg">
       <div className="hero-panel">
-        <div className="context-tags">
-          <span className="sticker lime">{calls.length} visible</span>
-          <span className="sticker" style={{ background: session.roleTone }}>
-            {session.roleLabel}
+        <div className="page-meta">
+          <span>
+            <span className="mono">{calls.length}</span> call{calls.length === 1 ? "" : "s"} you can see
           </span>
-          <span className={`sticker${voiceStatus.mode === "live" ? " mint" : " sun"}`}>
-            {voiceStatus.provider} · {voiceStatus.mode.replace("_", " ")}
-          </span>
+          <Tag tone={voiceStatus.mode === "live" ? "pos" : "warn"}>
+            {capitalize(voiceStatus.provider)} · {voiceStatus.mode.replace("_", " ")}
+          </Tag>
         </div>
         <h1>Calls</h1>
-        <p style={{ marginBottom: 14 }}>
-          Backend-filtered call records routed through FastAPI and Bolna. Open any record to inspect its transcript and extracted update.
-        </p>
-        <SyncCallsButton />
+        <p>Every standup call you can see, with its transcript and the update Standly took from it</p>
+        <div className="hero-actions">
+          <SyncCallsButton />
+        </div>
       </div>
 
       {calls.length === 0 ? (
         <div className="empty-box">
-          0 permitted calls. Open <Link href="/team">Directory</Link>.
+          No calls you can see yet. Start one from the <Link href="/team">Team</Link> page
         </div>
       ) : (
         <CallsExplorer calls={calls} />
