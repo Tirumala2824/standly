@@ -101,7 +101,8 @@ export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMeta
                   <div>
                     <span className="side-title">
                       {s.name} <Tag tone="quiet">{s.id}</Tag> <Tag tone="quiet">v{s.version}</Tag>{" "}
-                      <Tag tone="quiet">{s.category}</Tag>
+                      <Tag tone="quiet">{s.category}</Tag>{" "}
+                      {s.enabled === false ? <Tag tone="neg">Disabled</Tag> : <Tag tone="pos">Active</Tag>}
                     </span>
                     <span className="side-sub">{s.description}</span>
                   </div>
@@ -138,7 +139,7 @@ export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMeta
           {result ? (
             <div className="callout-dashed">
               <div style={{ marginBottom: 8 }}>
-                <strong>{result.skill}</strong> v{result.version} ·{" "}
+                <strong>{result.skill_id ?? result.skill}</strong> v{result.version} ·{" "}
                 <span className="mono">{result.duration_ms.toFixed(1)} ms</span>
               </div>
               <pre className="mono" style={{ overflowX: "auto", fontSize: 12, margin: 0 }}>

@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for the Standly Python AI & Skills microservice."""
+"""FastAPI entrypoint for the Standly Python AI, Plugins, Skills, MCP & Voice microservice."""
 from __future__ import annotations
 
 import logging
@@ -8,10 +8,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from standly_extensions import plugin_registry
 
 from .config import load_settings, validate_production_config
-from .routes import intelligence, skills
-from .skills import registry
+from .routes import intelligence, mcp, plugins, skills, voice
+from .skills import registry as skill_registry
 
 
 def _configure_logging() -> None:
@@ -25,16 +26,27 @@ def _configure_logging() -> None:
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     cfg = load_settings()
     validate_production_config(cfg)
-    registry.discover_builtins()
+    skill_registry.discover_builtins()
+    skill_registry.initialize_all()
+    plugin_registry.discover_builtins()
+    plugin_registry.initialize_all()
     logging.getLogger("standly.ai").info(
-        "started mode=%s skills=%d", cfg.mode, len(registry.list_metadata())
+        "started mode=%s skills=%d plugins=%d",
+        cfg.mode,
+        len(skill_registry.list_metadata()),
+        len(plugin_registry.list_manifests()),
     )
-    yield
+    try:
+        yield
+    finally:
+        plugin_registry.shutdown_all()
+        skill_registry.shutdown_all()
+        logging.getLogger("standly.ai").info("shutdown complete")
 
 
 def create_app() -> FastAPI:
     _configure_logging()
-    app = FastAPI(title="Standly AI & Skills Service", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Standly AI, Plugins & MCP Service", version="2.0.0", lifespan=lifespan)
 
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
@@ -55,15 +67,27 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(skills.router)
+    app.include_router(plugins.router)
+    app.include_router(mcp.router)
+    app.include_router(voice.router)
     app.include_router(intelligence.router)
 
     @app.get("/health", tags=["meta"])
     def health() -> dict:
-        return {"status": "ok", "service": "standly-ai", "skills_loaded": len(registry.list_metadata())}
+        return {
+            "status": "ok",
+            "service": "standly-ai",
+            "skills_loaded": len(skill_registry.list_metadata()),
+            "plugins_loaded": len(plugin_registry.list_manifests()),
+        }
 
     @app.get("/ready", tags=["meta"])
     def ready() -> dict:
-        return {"status": "ready", "skills_loaded": len(registry.list_metadata())}
+        return {
+            "status": "ready",
+            "skills_loaded": len(skill_registry.list_metadata()),
+            "plugins_loaded": len(plugin_registry.list_manifests()),
+        }
 
     return app
 

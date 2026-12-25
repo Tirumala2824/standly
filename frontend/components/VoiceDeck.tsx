@@ -1,6 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
+import type { VoiceProviderMode } from "@standly/voice";
 import type { AgentState } from "@/lib/types";
 
 const BAR_COUNT = 56;
@@ -20,7 +21,13 @@ export default function VoiceDeck({
   speakerTag,
   caption,
   notice,
+  isError = false,
   line,
+  providerMode = "auto",
+  autoSpeak = true,
+  onProviderModeChange,
+  onAutoSpeakChange,
+  onFallbackToText,
   onReadToggle,
 }: {
   state: AgentState;
@@ -28,20 +35,28 @@ export default function VoiceDeck({
   speakerTag: string;
   caption: string;
   notice: string | null;
+  isError?: boolean;
   line?: string;
+  providerMode?: VoiceProviderMode;
+  autoSpeak?: boolean;
+  onProviderModeChange?: (mode: VoiceProviderMode) => void;
+  onAutoSpeakChange?: (enabled: boolean) => void;
+  onFallbackToText?: () => void;
   onReadToggle: () => void;
 }) {
   const statusLabel: Record<AgentState, string> = {
     idle: "Standby",
+    connecting: "Connecting mic…",
     listening: `Listening · ${Math.round(level * 100)}%`,
     thinking: "Checking updates",
     speaking: "Speaking",
+    error: "Voice unavailable",
   };
 
   return (
     <aside className="deck-card" data-state={state} aria-label="Voice line">
       <div className="deck-top">
-        <span className="deck-status" aria-live="polite">
+        <span className="deck-status" aria-live="polite" aria-atomic="true">
           <span className="deck-status-dot" aria-hidden="true" />
           {statusLabel[state]}
           {line ? <span className="deck-line">{line}</span> : null}
@@ -79,11 +94,62 @@ export default function VoiceDeck({
           {caption}
         </p>
         {notice ? (
-          <p className="deck-notice" role="status">
-            {notice}
-          </p>
+          <div className="deck-notice" role={isError ? "alert" : "status"}>
+            <span>{notice}</span>
+            {isError && onFallbackToText ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="clear-btn"
+                  onClick={onFallbackToText}
+                  style={{ marginLeft: 6 }}
+                >
+                  Focus text input
+                </button>
+              </>
+            ) : null}
+          </div>
         ) : null}
       </div>
+
+      {onProviderModeChange && onAutoSpeakChange ? (
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 8,
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingTop: 8,
+            borderTop: "1px solid var(--line, rgba(24,24,27,0.1))",
+            fontSize: 12,
+          }}
+        >
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span>Voice engine</span>
+            <select
+              aria-label="Voice provider mode"
+              value={providerMode}
+              onChange={(ev) => onProviderModeChange(ev.target.value as VoiceProviderMode)}
+              style={{ fontSize: 12, padding: "2px 6px" }}
+            >
+              <option value="auto">Auto (Server + Browser fallback)</option>
+              <option value="browser">Browser local</option>
+              <option value="server">Server API (PII-redacted)</option>
+            </select>
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={autoSpeak}
+              onChange={(ev) => onAutoSpeakChange(ev.target.checked)}
+            />
+            <span>Spoken replies</span>
+          </label>
+          <span style={{ opacity: 0.72 }}>PII redacted · mic active only while listening</span>
+        </div>
+      ) : null}
     </aside>
   );
 }

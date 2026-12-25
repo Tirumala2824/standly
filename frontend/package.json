@@ -12,6 +12,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@standly/voice": "file:../packages/standly-voice",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -24,6 +25,6 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.0",
     "eslint-config-next": "16.5.3",
-    "typescript": "^7.1.2"
+    "typescript": "^5.9.3"
   }
 }

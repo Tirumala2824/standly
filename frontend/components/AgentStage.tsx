@@ -137,7 +137,7 @@ export default function AgentStage({
           setReply(result);
           setActiveItemId(result.matchedInsightId ?? null);
           setAgentCaption(result.spoken);
-          if (shouldSpeak) {
+          if (shouldSpeak && voice.autoSpeak) {
             startedSpeaking = true;
             voice.speak(result.spoken, () => setActiveItemId(null));
           }
@@ -279,12 +279,16 @@ export default function AgentStage({
   const hiddenCount = filteredInsights.length - visibleInsights.length;
 
   const speakerTag =
-    voice.state === "listening"
+    voice.state === "connecting"
+      ? "Mic"
+      : voice.state === "listening"
       ? "You"
       : voice.state === "thinking"
       ? "Checking"
       : voice.state === "speaking"
       ? "Standly"
+      : voice.state === "error"
+      ? "Notice"
       : reply
       ? "Answer"
       : lastHeard
@@ -297,7 +301,9 @@ export default function AgentStage({
       : agentCaption;
 
   const pttText =
-    voice.state === "listening"
+    voice.state === "connecting"
+      ? "Connecting…"
+      : voice.state === "listening"
       ? "Stop listening"
       : voice.state === "speaking"
       ? "Interrupt"
@@ -382,7 +388,17 @@ export default function AgentStage({
           speakerTag={speakerTag}
           caption={deckCaption}
           notice={voice.notice}
+          isError={voice.state === "error" || Boolean(voice.error)}
           line={voiceLine}
+          providerMode={voice.providerMode}
+          autoSpeak={voice.autoSpeak}
+          onProviderModeChange={voice.setProviderMode}
+          onAutoSpeakChange={voice.setAutoSpeak}
+          onFallbackToText={() => {
+            voice.clearNotice();
+            voice.setState("idle");
+            inputRef.current?.focus();
+          }}
           onReadToggle={readBriefAloud}
         />
       </section>

@@ -4,8 +4,14 @@ FROM python:3.12-slim AS builder
 WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-COPY ai-service/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY packages ./packages
+COPY ai-service/requirements.txt ./ai-service/requirements.txt
+RUN pip install --no-cache-dir \
+    ./packages/standly-core \
+    ./packages/standly-extensions \
+    ./packages/standly-mcp \
+    && grep -v '^-e \.\./packages/' ./ai-service/requirements.txt > /tmp/req.txt \
+    && pip install --no-cache-dir -r /tmp/req.txt
 
 FROM python:3.12-slim AS runtime
 RUN apt-get update \

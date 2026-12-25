@@ -1,14 +1,16 @@
 # syntax=docker/dockerfile:1
 
 FROM node:22-alpine AS deps
-WORKDIR /app
+WORKDIR /app/frontend
+COPY packages/standly-voice /app/packages/standly-voice
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 
 FROM node:22-alpine AS builder
-WORKDIR /app
+WORKDIR /app/frontend
 ENV NEXT_TELEMETRY_DISABLED=1
-COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/packages/standly-voice /app/packages/standly-voice
+COPY --from=deps /app/frontend/node_modules ./node_modules
 COPY frontend/ ./
 RUN npm run build
 
@@ -22,8 +24,8 @@ ENV NODE_ENV=production \
 RUN addgroup --system --gid 1001 nodejs \
     && adduser --system --uid 1001 --ingroup nodejs nextjs
 
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/frontend/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/frontend/.next/static ./.next/static
 
 USER nextjs
 EXPOSE 3000

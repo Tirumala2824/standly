@@ -6,9 +6,12 @@ pub mod data;
 pub mod demo;
 pub mod employees;
 pub mod health;
+pub mod mcp;
 pub mod me;
+pub mod plugins;
 pub mod rbac;
 pub mod skills;
+pub mod voice;
 pub mod webhooks;
 
 use axum::{
@@ -55,7 +58,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(accounts::router())
         .merge(rbac::router())
         .merge(connectors::router())
+        .merge(plugins::router())
+        .merge(mcp::router())
         .merge(skills::router())
+        .merge(voice::router())
         .merge(employees::router())
         .merge(calls::router())
         .merge(webhooks::router())

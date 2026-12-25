@@ -8,6 +8,7 @@ pub mod middleware;
 pub mod routes;
 pub mod seed;
 pub mod state;
+pub mod voice;
 
 use std::sync::Arc;
 

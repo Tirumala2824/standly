@@ -621,3 +621,134 @@ async fn test_bolna_webhook_auth_and_idempotency() {
     let body2 = body_json(dup_res).await;
     assert_eq!(body2["result"], "duplicate");
 }
+
+#[tokio::test]
+async fn test_voice_providers_transcribe_and_synthesize_fallback_with_pii_redaction() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+    let (bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Providers endpoint returns graceful browser fallback when ai-service is offline
+    let prov_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/voice/providers")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prov_res.status(), StatusCode::OK);
+    let prov = body_json(prov_res).await;
+    assert_eq!(prov["pii_redaction_enabled"], true);
+    assert_eq!(prov["telephony"]["provider"], "bolna");
+
+    // Transcribe fallback redacts PII
+    let tr_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/voice/transcribe")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "fallback_text": "Ask rahul@technova.example or call +91 98765 43210"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tr_res.status(), StatusCode::OK);
+    let tr = body_json(tr_res).await;
+    let transcript = tr["transcript"].as_str().unwrap_or("");
+    assert!(!transcript.contains("rahul@technova.example"));
+    assert!(transcript.contains("[email]"));
+
+    // Synthesize fallback returns browser_fallback with redacted text
+    let syn_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/voice/synthesize")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "text": "Contact priya@technova.example for staging keys"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(syn_res.status(), StatusCode::OK);
+    let syn = body_json(syn_res).await;
+    assert_eq!(syn["fallback_required"], true);
+    assert!(!syn["text"]
+        .as_str()
+        .unwrap_or("")
+        .contains("priya@technova.example"));
+}
+
+#[tokio::test]
+async fn test_plugins_and_mcp_routes_enforce_auth_and_graceful_degradation() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+
+    // Unauthenticated -> 401
+    let unauth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/plugins")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // Authenticated CTO -> 200 with reachable=false when ai-service is not running
+    let (bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let plugins_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/plugins")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plugins_res.status(), StatusCode::OK);
+    let plugins_json = body_json(plugins_res).await;
+    assert_eq!(plugins_json["reachable"], false);
+
+    let mcp_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/mcp/info")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mcp_res.status(), StatusCode::OK);
+    let mcp_json = body_json(mcp_res).await;
+    assert_eq!(mcp_json["name"], "standly-mcp");
+}
