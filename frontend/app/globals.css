@@ -1478,7 +1478,14 @@ kbd {
   height: 16px;
   accent-color: var(--ink);
 }
+.field-group {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
 .field-group-label {
+  padding: 0;
   margin-bottom: 8px;
   font-size: 13px;
   font-weight: 500;
