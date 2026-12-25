@@ -370,8 +370,10 @@ def daily_brief_markdown(date: str | None = None, team: str | None = None, user:
     lines = [
         f"# Standly daily brief · {r['date']}" + (f" · {r['team_filter']}" if r.get("team_filter") else ""),
         "",
-        f"- Participation: {s['calls_completed']} of {s['eligible_engineers']} eligible engineers gave an update "
-        f"({s['calls_pending']} pending, {s['calls_failed']} missed, {s['skipped_today']} skipped)",
+        (
+            f"- Participation: {s['calls_completed']} of {s['eligible_engineers']} eligible engineers gave an update "
+            f"({s['calls_pending']} pending, {s['calls_failed']} missed, {s['skipped_today']} skipped)"
+        ),
         f"- Open commitments: {s['commitments_incomplete']} · awaiting verification: {s['awaiting_verification']}",
         f"- Active blockers: {s['active_blockers']} · new insights today: {s['new_insights']}",
         "",

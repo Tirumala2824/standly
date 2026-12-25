@@ -49,6 +49,7 @@ def record_update(
             method,
         ),
     )
+    assert cur.lastrowid is not None
     update_id = int(cur.lastrowid)
     # Follow-up first, so today's plan is not matched against itself.
     result = commitments.apply_followup(conn, employee_id, update_id, ext, update_date)

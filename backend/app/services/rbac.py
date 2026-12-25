@@ -188,7 +188,7 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
     padded = encoded + "=" * (-len(encoded) % 4)
     try:
         data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
-    except Exception:
+    except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(data, dict) or data.get("exp", 0) < int(time.time()):
         return None
@@ -426,13 +426,13 @@ def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str
         total_c = totals_by_role.get(r["id"], 0)
         vis_c = visible_by_role.get(r["id"], 0)
         role_allowed = sees_all_roles or r["id"] in actor_role["effectiveVisibleRoleIds"]
-        reason: str | None = None
+        coverage_reason: str | None = None
         if not role_allowed:
-            reason = f'Not permitted for role "{actor_role["label"]}"'
+            coverage_reason = f'Not permitted for role "{actor_role["label"]}"'
         elif total_c > 0 and vis_c == 0:
-            reason = f'Not permitted for scope "{actor_role["scope"]}" ({actor["team"] or actor["name"]})'
+            coverage_reason = f'Not permitted for scope "{actor_role["scope"]}" ({actor["team"] or actor["name"]})'
         elif total_c == 0:
-            reason = "No user records assigned to this role yet"
+            coverage_reason = "No user records assigned to this role yet"
         role_coverage.append(
             {
                 "roleId": r["id"],
@@ -444,7 +444,7 @@ def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str
                 "visibleCount": vis_c,
                 "hiddenCount": max(0, total_c - vis_c),
                 "visible": role_allowed and (total_c == 0 or vis_c > 0),
-                "reason": reason,
+                "reason": coverage_reason,
             }
         )
 

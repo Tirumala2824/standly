@@ -43,6 +43,7 @@ def propose(
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (insight_id, promise_id, kind, description, target_employee_id, json.dumps(payload or {}), created_date),
     )
+    assert cur.lastrowid is not None
     return int(cur.lastrowid)
 
 

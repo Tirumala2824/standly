@@ -58,8 +58,8 @@ STATUS_MAP = {
     "error": "failed",
 }
 TERMINAL = frozenset({"completed", "no_answer", "busy", "failed", "no_response"})
-USER_TURN = re.compile(r"^\s*(user|employee|engineer)\s*:\s*\S", re.I | re.M)
-ANY_TURN = re.compile(r"^\s*(user|employee|engineer|assistant|agent|standly|ai)\s*:", re.I | re.M)
+USER_TURN = re.compile(r"^\s*(user|employee|engineer)\s*:\s*\S", re.IGNORECASE | re.MULTILINE)
+ANY_TURN = re.compile(r"^\s*(user|employee|engineer|assistant|agent|standly|ai)\s*:", re.IGNORECASE | re.MULTILINE)
 
 FetchFn = Callable[[str], "dict[str, Any] | None"]
 
@@ -114,8 +114,10 @@ def has_user_turn(transcript: str) -> bool:
 
 
 def _num(value: object) -> float | None:
+    if not isinstance(value, (int, float, str)) or isinstance(value, bool) or value == "":
+        return None
     try:
-        return float(value) if value is not None and value != "" else None
+        return float(value)
     except (TypeError, ValueError):
         return None
 
@@ -123,7 +125,8 @@ def _num(value: object) -> float | None:
 def normalize_bolna_event(payload: dict[str, Any]) -> dict[str, Any]:
     """Single adapter for Bolna's execution shape (webhook body == Get Execution response).
     Execution id is `id`; `transcript` is a newline-separated string; `extracted_data` an object."""
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    raw_data = payload.get("data")
+    data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else payload
     raw_status = str(data.get("status") or payload.get("status") or "").lower()
     transcript = data.get("transcript") or data.get("transcription") or payload.get("transcript")
     if isinstance(transcript, list):
@@ -131,7 +134,8 @@ def normalize_bolna_event(payload: dict[str, Any]) -> dict[str, Any]:
             f"{t.get('role', 'user')}: {t.get('text') or t.get('content', '')}" for t in transcript if isinstance(t, dict)
         )
     extracted = data.get("extracted_data")
-    telephony = data.get("telephony_data") if isinstance(data.get("telephony_data"), dict) else {}
+    raw_telephony = data.get("telephony_data")
+    telephony: dict[str, Any] = raw_telephony if isinstance(raw_telephony, dict) else {}
     status = STATUS_MAP.get(raw_status, raw_status.replace("-", "_") or "unknown")
     if status == "completed" and data.get("answered_by_voice_mail") is True:
         status = "no_response"
@@ -188,7 +192,7 @@ def apply_execution(
                updated_at = datetime('now') WHERE id = ?""",
         (status, event.get("provider_status"), transcript, event.get("duration_seconds"), event.get("error"), call["id"]),
     )
-    if status != "completed":
+    if status != "completed" or transcript is None:
         if status in TERMINAL:
             conn.execute("UPDATE calls SET processing_status = 'no_update' WHERE id = ?", (call["id"],))
         return "ignored"
@@ -258,7 +262,7 @@ def ingest_event(
         if fetch is not None and event["status"] == "completed" and call["source"] != "simulated":
             try:
                 verified = fetch(str(event["execution_id"]))
-            except Exception as exc:  # noqa: BLE001 - network/API failure: let Bolna or /sync retry
+            except Exception as exc:
                 raise WebhookRetry(f"could not verify execution with Bolna: {exc}") from exc
             if verified is None:
                 conn.rollback()

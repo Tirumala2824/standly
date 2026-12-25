@@ -32,13 +32,9 @@ DUPLICATE_THRESHOLD = 0.6
 MATCH_THRESHOLD = 0.5
 # Verbs of progress carry no topic ("finished the login page" is about the login page).
 MATCH_NOISE = frozenset(
-    """
-    finish finished finishing complete completed completing done build built building write wrote
-    writing written fix fixed fixing ship shipped make made start started continue continued
-    continuing progress implement implemented implementing work worked also then still able
-    """.split()
+    ["finish", "finished", "finishing", "complete", "completed", "completing", "done", "build", "built", "building", "write", "wrote", "writing", "written", "fix", "fixed", "fixing", "ship", "shipped", "make", "made", "start", "started", "continue", "continued", "continuing", "progress", "implement", "implemented", "implementing", "work", "worked", "also", "then", "still", "able"]
 )
-CLAUSE_SPLIT = re.compile(r"\s*(?:,\s*(?:but|and|while|whereas|however)?\s*|\s+but\s+|\s+and\s+|\s+while\s+|\s+whereas\s+|\s+however,?\s+)", re.I)
+CLAUSE_SPLIT = re.compile(r"\s*(?:,\s*(?:but|and|while|whereas|however)?\s*|\s+but\s+|\s+and\s+|\s+while\s+|\s+whereas\s+|\s+however,?\s+)", re.IGNORECASE)
 # When two clauses touch one commitment, the safer reading wins (a false "done" is the harmful error).
 PRECEDENCE = {"blocked": 0, "not_completed": 1, "in_progress": 2, "completed": 3}
 
@@ -98,7 +94,7 @@ def _clauses(ext: ExtractedUpdate) -> list[Clause]:
         add(b, "blocked", blocker=b)
     if ext.today_plan:
         for sentence in sentences(ext.today_plan):
-            if PARTIAL.search(sentence) or re.search(r"\b(continue|continuing|keep working)\b", sentence, re.I):
+            if PARTIAL.search(sentence) or re.search(r"\b(continue|continuing|keep working)\b", sentence, re.IGNORECASE):
                 out.append(Clause(sentence, "in_progress", match_tokens(sentence)))
     return out
 
@@ -142,6 +138,7 @@ def create_from_update(
         "VALUES (?, ?, ?, ?, 'open')",
         (employee_id, update_id, plan, expected_date),
     )
+    assert cur.lastrowid is not None
     commitment_id = int(cur.lastrowid)
     _event(conn, commitment_id, "open", "created from today's plan", update_id, update_date)
     return commitment_id

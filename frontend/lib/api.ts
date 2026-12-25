@@ -1,8 +1,10 @@
 // The one fetch helper module.
 // Server components call FastAPI directly with the incoming session cookie forwarded.
-// Client components use relative /api paths (rewritten to FastAPI by next.config.mjs) with credentials.
+// Client components use relative /api paths (proxied to FastAPI at runtime by app/api/[...path]/route.ts) with credentials.
 // No API key or secret ever reaches the browser: Bolna credentials live only in the backend.
-const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
+function getApiUrl(): string {
+  return (process.env.STANDLY_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -13,7 +15,7 @@ export class ApiError extends Error {
 export async function getJSON<T>(path: string, cookieHeader?: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (cookieHeader) headers.cookie = cookieHeader;
-  const res = await fetch(`${API}${path}`, { cache: "no-store", headers });
+  const res = await fetch(`${getApiUrl()}${path}`, { cache: "no-store", headers });
   if (!res.ok) throw new ApiError(res.status, `GET ${path} failed: ${res.status}`);
   return (await res.json()) as T;
 }

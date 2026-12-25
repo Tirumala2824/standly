@@ -25,15 +25,23 @@ See `backend/.env.example`. Secrets come from environment variables only; `.env`
 | `STANDLY_TRANSCRIPT_RETENTION_DAYS` | | Default 30; purge runs at start-up |
 | `STANDLY_DB_PATH` | | SQLite file |
 | `CORS_ORIGINS` | | Dashboard origin |
-| `STANDLY_API_URL` (frontend) | **build time** | Next.js rewrites are fixed when you run `npm run build` |
+| `STANDLY_API_URL` (frontend) | **runtime** | Resolved per request by `frontend/app/api/[...path]/route.ts` and server components; one built image can target different backends without rebuilding |
 
 ## Minimal single-host setup
 
-1. Terminate TLS at a reverse proxy, and route `/api/*` to uvicorn and everything else to `next start`.
+1. Terminate TLS at a reverse proxy, and route `/api/*` to uvicorn (or let the Next.js runtime proxy forward `/api/*`) and everything else to `next start` / the standalone server.
 2. Run the backend with `STANDLY_MODE=production`, the secrets above, and `STANDLY_PROXY_HOPS=1`.
-3. Build the frontend with `STANDLY_API_URL` pointing at the internal API address.
+3. Build the frontend once (`npm run build` or `docker build ./frontend`) and set `STANDLY_API_URL` at runtime to point at the internal API address.
 4. Point the Bolna agent webhook at `https://<host>/api/webhooks/bolna` and add the secret header.
 5. Back up the SQLite file. Transcripts older than the retention window are deleted; structured updates are kept.
+
+## Container setup (Docker Compose)
+
+```bash
+docker compose up --build
+```
+
+The `backend` container installs only pinned runtime dependencies from `backend/requirements.txt` and persists SQLite data in the `standly_data` volume. The `frontend` container runs Next.js in `standalone` mode and reads `STANDLY_API_URL` at runtime (`http://backend:8000` by default in `docker-compose.yml`), so the same built image can be promoted across environments without rebuilding.
 
 ## Before a real pilot
 
