@@ -13,14 +13,13 @@ Promises describe coordination between people. They are never aggregated into pe
 """
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from ..schemas import ExtractedUpdate
-from . import actions, dependencies, people
+from . import actions, dependencies, people, reports
 from .extraction import HANDOFF, sentences
 from .text import overlap, tokens
 
@@ -51,14 +50,8 @@ def _parse_due(when: str, base: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _updates_as_of(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
-    out = []
-    for r in conn.execute("SELECT * FROM updates WHERE update_date <= ? ORDER BY update_date, id", (as_of,)):
-        d = dict(r)
-        d["blockers"] = json.loads(d["blockers"])
-        d["dependencies"] = json.loads(d["dependencies"])
-        out.append(d)
-    return out
+def _updates_as_of(conn: sqlite3.Connection, as_of: str, since: str | None = None) -> list[dict[str, Any]]:
+    return reports.load_updates(conn, as_of, since=since)
 
 
 def names(conn: sqlite3.Connection) -> dict[int, str]:
@@ -68,8 +61,13 @@ def names(conn: sqlite3.Connection) -> dict[int, str]:
 def open_asks(conn: sqlite3.Connection, employee_id: int, as_of: str) -> list[dict[str, Any]]:
     """Teammates whose latest blocker (inside the dependency window) is waiting on `employee_id`."""
     roster = names(conn)
-    resolved, _ = dependencies.edges(_updates_as_of(conn, as_of), roster, as_of,
-                                     aliases=people.load_aliases(conn))
+    cutoff = (date.fromisoformat(as_of) - timedelta(days=dependencies.WINDOW_DAYS)).isoformat()
+    resolved, _ = dependencies.edges(
+        reports.load_updates(conn, as_of, since=cutoff),
+        roster,
+        as_of,
+        aliases=people.load_aliases(conn),
+    )
     asks = []
     for (waiting, waited_on), evidence in resolved.items():
         if waited_on != employee_id:

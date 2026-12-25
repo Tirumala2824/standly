@@ -31,10 +31,17 @@ RANK_KIND = {"circular_dependency": 0, "recurring_blocker": 1, "delayed_commitme
 RANK_SEVERITY = {"high": 0, "medium": 1, "low": 2}
 
 
-def load_updates(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT * FROM updates WHERE update_date <= ? ORDER BY update_date, id", (as_of,)
-    ).fetchall()
+def load_updates(conn: sqlite3.Connection, as_of: str, since: str | None = None) -> list[dict[str, Any]]:
+    if since is not None:
+        rows = conn.execute(
+            "SELECT * FROM updates WHERE update_date >= ? AND update_date <= ? ORDER BY update_date, id",
+            (since, as_of),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM updates WHERE update_date <= ? ORDER BY update_date, id",
+            (as_of,),
+        ).fetchall()
     out = []
     for r in rows:
         d = dict(r)
@@ -61,10 +68,16 @@ def team_employee_ids(conn: sqlite3.Connection, team: str) -> set[int]:
     return {int(r["id"]) for r in conn.execute("SELECT id, role FROM employees") if team_of(r["role"]).lower() == team.lower()}
 
 
-def compute_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
+def compute_insights(
+    conn: sqlite3.Connection,
+    as_of: str,
+    updates: list[dict[str, Any]] | None = None,
+    commitments: list[dict[str, Any]] | None = None,
+    names: dict[int, str] | None = None,
+) -> list[dict[str, Any]]:
     """Derive insights for `as_of` from stored updates. Pure read; see build_insights for persistence."""
-    updates = load_updates(conn, as_of)
-    names = _names(conn)
+    updates = load_updates(conn, as_of) if updates is None else updates
+    names = _names(conn) if names is None else names
     by_id = {u["id"]: u for u in updates}
     aliases = people.load_aliases(conn)
 
@@ -108,7 +121,8 @@ def compute_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any
             }
         )
 
-    for c in commit_svc.list_commitments(conn, as_of):
+    all_commitments = commit_svc.list_commitments(conn, as_of) if commitments is None else commitments
+    for c in all_commitments:
         if c["effective_status"] != "delayed" or c["source_update_id"] is None:
             continue
         insights.append(
@@ -150,9 +164,15 @@ def _propose_actions(conn: sqlite3.Connection, insights: list[dict[str, Any]], a
             )
 
 
-def build_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
+def build_insights(
+    conn: sqlite3.Connection,
+    as_of: str,
+    updates: list[dict[str, Any]] | None = None,
+    commitments: list[dict[str, Any]] | None = None,
+    names: dict[int, str] | None = None,
+) -> list[dict[str, Any]]:
     """Compute insights for `as_of` and attach stored lifecycle metadata. Pure read."""
-    cited = compute_insights(conn, as_of)
+    cited = compute_insights(conn, as_of, updates=updates, commitments=commitments, names=names)
     insight_svc.attach_lifecycle(conn, cited, as_of)
     return cited
 
@@ -188,7 +208,7 @@ def _calls_on(conn: sqlite3.Connection, report_date: str, employee_ids: Collecti
     scope, params = _scope_sql(employee_ids)
     start, end = _utc_bounds(report_date)
     return conn.execute(
-        "SELECT c.* FROM calls c WHERE (c.call_date = ? OR (c.call_date IS NULL AND c.created_at >= ? AND c.created_at < ?))"
+        "SELECT c.id, c.employee_id, c.status FROM calls c WHERE (c.call_date = ? OR (c.call_date IS NULL AND c.created_at >= ? AND c.created_at < ?))"
         f"{scope} ORDER BY c.id",
         (report_date, start, end, *params),
     ).fetchall()
@@ -203,16 +223,21 @@ def _call_counts(
     return stats["calls_completed"], stats["calls_pending"]
 
 
-def call_stats(conn: sqlite3.Connection, report_date: str, employee_ids: Collection[int] | None) -> dict[str, int]:
+def call_stats(
+    conn: sqlite3.Connection,
+    report_date: str,
+    employee_ids: Collection[int] | None,
+    calls: list[sqlite3.Row] | None = None,
+) -> dict[str, int]:
     scope, params = _scope_sql(employee_ids)
     completed = conn.execute(
         "SELECT COUNT(DISTINCT u.call_id) FROM updates u JOIN calls c ON c.id = u.call_id "
         f"WHERE u.update_date = ? AND c.status = 'completed'{scope}",
         (report_date, *params),
     ).fetchone()[0]
-    calls = _calls_on(conn, report_date, employee_ids)
-    pending = sum(1 for c in calls if c["status"] in PENDING_CALL_STATUSES)
-    failed = sum(1 for c in calls if c["status"] in FAILED_CALL_STATUSES)
+    day_calls = _calls_on(conn, report_date, employee_ids) if calls is None else calls
+    pending = sum(1 for c in day_calls if c["status"] in PENDING_CALL_STATUSES)
+    failed = sum(1 for c in day_calls if c["status"] in FAILED_CALL_STATUSES)
     return {"calls_completed": int(completed), "calls_pending": pending, "calls_failed": failed}
 
 
@@ -236,13 +261,15 @@ def build_daily_report(
 
     updates_all = load_updates(conn, report_date)
     updates_today = [u for u in updates_all if u["update_date"] == report_date and in_scope(u["employee_id"])]
-    stats = call_stats(conn, report_date, scope)
+    day_calls = _calls_on(conn, report_date, scope)
+    stats = call_stats(conn, report_date, scope, calls=day_calls)
 
     reported_today = {u["employee_id"] for u in updates_today}
-    touched_today = reported_today | {int(c["employee_id"]) for c in _calls_on(conn, report_date, scope)}
+    touched_today = reported_today | {int(c["employee_id"]) for c in day_calls}
     not_called = [e for e in eligible if int(e["id"]) not in touched_today]
 
-    commitments = [c for c in commit_svc.list_commitments(conn, report_date) if in_scope(c["employee_id"])]
+    all_commitments = commit_svc.list_commitments(conn, report_date)
+    commitments = [c for c in all_commitments if in_scope(c["employee_id"])]
     incomplete = [c for c in commitments if c["effective_status"] in ("open", "in_progress", "delayed")]
     awaiting_verification = [c for c in commitments if c["reported_done"] and not c["verified"]]
 
@@ -253,8 +280,17 @@ def build_daily_report(
     cutoff = (date.fromisoformat(report_date) - timedelta(days=ACTIVE_BLOCKER_WINDOW_DAYS)).isoformat()
     active_blockers = sum(len(u["blockers"]) for u in latest_by_emp.values() if u["update_date"] >= cutoff)
 
-    insights = [i for i in build_insights(conn, report_date)
-                if scope is None or any(int(e) in scope for e in i.get("employee_ids", []))]
+    insights = [
+        i
+        for i in build_insights(
+            conn,
+            report_date,
+            updates=updates_all,
+            commitments=all_commitments,
+            names=names,
+        )
+        if scope is None or any(int(e) in scope for e in i.get("employee_ids", []))
+    ]
 
     team_rows = [
         {
