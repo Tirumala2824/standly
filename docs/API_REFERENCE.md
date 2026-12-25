@@ -1,9 +1,16 @@
 # API reference
 
 FastAPI serves interactive docs at `/docs` and the schema at `/openapi.json`. All endpoints except
-`/api/health`, `/api/auth/login`, `/api/auth/accounts` (demo mode only) and `/api/webhooks/bolna` need a
-session cookie (`POST /api/auth/login`). Data is filtered to the caller's RBAC scope.
+`/api/health`, `/api/ready`, `/api/auth/login`, `/api/auth/accounts` (demo mode only) and `/api/webhooks/bolna` need a
+session cookie (`POST /api/auth/login`). Every HTTP response includes an `X-Request-ID` header (echoing the incoming
+`X-Request-ID` when valid, or generating a UUID4) correlated with single-line JSON backend logs. Data is filtered to the caller's RBAC scope.
 **Lead** means the `commitments:verify` permission (Team Lead and above).
+
+## Health and readiness
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/health` | Unauthenticated liveness probe; returns `200` with `{status, mode}` |
+| GET | `/api/ready` | Unauthenticated readiness probe; runs `SELECT 1` against SQLite and returns `200` when reachable or `503` when unavailable |
 
 ## Auth and directory
 | Method | Path | Notes |

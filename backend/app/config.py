@@ -82,6 +82,20 @@ def _demo_now() -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=IST_TZ)
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw.strip())
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return float(raw.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     db_path: Path = field(default_factory=lambda: _env_path("STANDLY_DB_PATH", BASE_DIR / "data" / "standly.db"))
@@ -126,7 +140,11 @@ class Settings:
     session_secret: str | None = field(default_factory=lambda: os.getenv("STANDLY_SESSION_SECRET") or None)
     # Raw transcripts are deleted after this many days; structured updates are kept (rule 8).
     transcript_retention_days: int = field(
-        default_factory=lambda: int(os.getenv("STANDLY_TRANSCRIPT_RETENTION_DAYS", "30") or 30)
+        default_factory=lambda: _env_int("STANDLY_TRANSCRIPT_RETENTION_DAYS", 30)
+    )
+    # Interval (seconds) for periodic raw transcript purging in lifespan; 0 disables periodic runs.
+    transcript_purge_interval_seconds: float = field(
+        default_factory=lambda: _env_float("STANDLY_TRANSCRIPT_PURGE_INTERVAL_SECONDS", 3600.0)
     )
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip())
@@ -136,6 +154,15 @@ class Settings:
         if self.mode not in MODES:
             raise InsecureConfiguration(
                 f"Invalid STANDLY_MODE={self.mode!r}; expected one of {', '.join(MODES)}"
+            )
+        if self.transcript_retention_days < 1:
+            raise ValueError(
+                f"STANDLY_TRANSCRIPT_RETENTION_DAYS must be >= 1, got {self.transcript_retention_days}"
+            )
+        if self.transcript_purge_interval_seconds < 0:
+            raise ValueError(
+                "STANDLY_TRANSCRIPT_PURGE_INTERVAL_SECONDS must be >= 0, "
+                f"got {self.transcript_purge_interval_seconds}"
             )
 
     @property
