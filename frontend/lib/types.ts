@@ -309,3 +309,73 @@ export type AgentReply = {
   grounded?: boolean;
   intent?: string;
 };
+
+export type AccountView = {
+  id: string;
+  name: string;
+  email: string;
+  title: string;
+  team: string;
+  roleId: string;
+  active: boolean;
+  source: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SessionView = {
+  id: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  user_agent: string;
+  ip_address: string;
+  is_current: boolean;
+};
+
+export type ConnectorCatalogField = {
+  key: string;
+  label: string;
+  required: boolean;
+  placeholder?: string;
+  description?: string;
+};
+
+export type ConnectorCatalogEntry = {
+  kind: string;
+  display_name: string;
+  description: string;
+  config_fields: ConnectorCatalogField[];
+  secret_fields: ConnectorCatalogField[];
+};
+
+export type ConnectorView = {
+  id: string;
+  kind: string;
+  name: string;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  secrets: Record<string, string>;
+  last_tested_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_message: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SkillMetadata = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  category: string;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown>;
+};
+
+export type SkillRunResult = {
+  skill: string;
+  version: string;
+  duration_ms: number;
+  output: Record<string, unknown>;
+};

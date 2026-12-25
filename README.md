@@ -99,51 +99,64 @@ engineer · engineers can see, correct and export their own record ("My Standly"
 
 | Layer | Choice |
 |---|---|
-| Voice | Bolna AI |
-| Backend | Python 3.11+, FastAPI, pydantic v2, SQLite, httpx |
-| Frontend | Next.js 14 (App Router, TypeScript), plain CSS, IBM Plex |
-| Tests | pytest (127), Playwright walkthrough (12 scenes), axe-core WCAG 2.1 AA scan (7 screens) |
-| CI | GitHub Actions: backend, frontend build, end-to-end, secret scan |
+| Primary API & Orchestration (`backend-rs/`) | Rust (Axum 0.7, Tokio, SQLx, SQLite WAL / Postgres-ready), Argon2id, ChaCha20-Poly1305, `tracing` |
+| AI & Skills Microservice (`ai-service/`) | Python 3.12+, FastAPI, Pydantic v2, modular auto-registered `Skill` runtime (7 built-in skills) |
+| Frontend (`frontend/`) | Next.js 14 (App Router, TypeScript), plain CSS, IBM Plex, CSRF-protected mutations |
+| Connectors Framework | Modular trait-based plugins: Bolna Voice, Slack, GitHub, Linear/Jira, Generic Outbound Webhook |
+| Legacy Backend (`backend/`) | Preserved Python FastAPI prototype (127 pytest tests) |
+| Tests & CI | GitHub Actions: `cargo fmt`/`clippy`/`test`, `ai-service` `pytest`, `frontend` `typecheck`/`build`, e2e, secret scan |
 
 ## Quick start
 
-```bash
-# install
-cd backend && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
-cd ../frontend && npm install && cd ..
-
-# run the reproducible demo (synthetic team, pinned clock, no real calls)
-bash demo/run-demo.sh backend     # terminal 1 → API on :8010
-bash demo/run-demo.sh frontend    # terminal 2 → http://localhost:3010
-```
-
-Sign in as **Vikramaditya Bose (Manager)**; the demo picker fills in the passcode. Then follow
-[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
-
-For development against your own data, run in `local` mode with `backend/.env` (copy from `backend/.env.example`):
+### Option 1: Docker Compose (full 3-service stack)
 
 ```bash
-cd backend && python -m app.seed --reset && uvicorn app.main:app --reload --port 8000
-cd frontend && npm run dev        # http://localhost:3000
+cp .env.example .env
+docker compose up --build
 ```
+
+- Frontend: `http://localhost:3000`
+- Primary Rust API: `http://localhost:8000` (`/api/health`, `/api/ready`)
+- AI & Skills Microservice: internal port `8001`
+
+### Option 2: Run locally (3 terminals)
+
+```bash
+# Terminal 1 — Python AI & Skills Microservice (:8001)
+cd ai-service && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8001
+
+# Terminal 2 — Rust Primary API (:8000, demo mode with synthetic team)
+cd backend-rs && STANDLY_MODE=demo cargo run
+
+# Terminal 3 — Next.js Frontend (:3000)
+cd frontend && npm ci && npm run dev
+```
+
+Sign in as **Meenakshi Rao (CTO)** (`cto@technova.example` / `exec-cto`) for full access including `/accounts` and `/integrations`, or **Vikramaditya Bose (Manager)** (`em.platform@technova.example` / `mgr-eng`).
 
 ### Configuration
+
+Copy `.env.example` to `.env`. Key variables:
 
 | Variable | Purpose |
 |---|---|
 | `STANDLY_MODE` | `local` (default), `demo`, or `production` ([details](docs/DEPLOYMENT.md)) |
-| `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `BOLNA_FROM_NUMBER` | Live calls. Without a key, calls are dry runs |
-| `BOLNA_WEBHOOK_SECRET`, `BOLNA_WEBHOOK_ALLOWED_IPS` | Webhook authentication |
-| `STANDLY_SESSION_SECRET` | Session signing (required in production) |
+| `STANDLY_SESSION_SECRET` | Session signing & connector secret encryption key (**required in production**, >= 32 chars) |
+| `STANDLY_INTERNAL_TOKEN` | Shared token between `backend-rs` and `ai-service` (**required in production**, >= 16 chars) |
+| `BOLNA_WEBHOOK_SECRET`, `BOLNA_WEBHOOK_ALLOWED_IPS` | Webhook authentication (**required in production**) |
+| `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `BOLNA_FROM_NUMBER` | Live Bolna voice calls (dry-run when unset) |
+| `STANDLY_AI_SERVICE_URL` | URL of `ai-service` (default `http://localhost:8001`) |
 | `STANDLY_TRANSCRIPT_RETENTION_DAYS` | Default 30 |
-| `STANDLY_API_URL` (frontend, **build time**) | Where `/api` is proxied |
+| `STANDLY_API_URL` (frontend, **build time**) | Where `/api` is proxied (default `http://localhost:8000`) |
 
 ## Testing
 
 ```bash
-cd backend && pytest -q                                  # 127 tests, including tests/test_regressions.py
+cd backend-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd ai-service && pytest -q
 cd frontend && npm run typecheck && npm run build
-bash demo/run-demo.sh test                               # with the demo stack running
+cd backend && pytest -q
 ```
 
 Results and what is *not* yet validated: [docs/DEMO_VALIDATION.md](docs/DEMO_VALIDATION.md).
