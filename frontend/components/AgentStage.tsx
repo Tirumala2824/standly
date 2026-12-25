@@ -153,7 +153,9 @@ export default function AgentStage({
     [date, dayUpdates.length, voice]
   );
 
-  runQueryRef.current = runQuery;
+  useEffect(() => {
+    runQueryRef.current = runQuery;
+  }, [runQuery]);
 
   const readBriefAloud = useCallback(() => {
     if (voice.state === "speaking") {

@@ -1,5 +1,3 @@
-// Proxy: every /api/* browser request forwards directly to the Rust primary API.
-const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
 const isProd = process.env.NODE_ENV === "production";
 
 const cspDirectives = [
@@ -30,15 +28,12 @@ const securityHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  output: "standalone",
   images: {
     unoptimized: true,
   },
-  ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
-  },
-  async rewrites() {
-    return [{ source: "/api/:path*", destination: `${API}/api/:path*` }];
   },
 };
 

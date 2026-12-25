@@ -64,7 +64,7 @@ def edges(
                 if m.ambiguous:
                     entry = ambiguous.setdefault((emp_id, m.text.lower()), {"candidates": m.candidates, "evidence": []})
                     entry["evidence"].append(ev)
-                else:
+                elif m.employee_id is not None:
                     resolved[(emp_id, m.employee_id)].append(ev)
     return dict(resolved), ambiguous
 
@@ -92,7 +92,7 @@ def detect(
     results: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
     for (a, b), forward in resolved.items():
-        pair = tuple(sorted((a, b)))
+        pair: tuple[int, int] = (a, b) if a <= b else (b, a)
         if pair in seen:
             continue
         seen.add(pair)

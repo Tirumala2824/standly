@@ -43,6 +43,7 @@ def create_employee(
         (body.team_id, body.name, body.phone, body.role, int(body.consent), body.calling_window_start,
          body.calling_window_end, body.timezone, body.language),
     )
+    assert cur.lastrowid is not None
     privacy.audit(conn, user["name"], "consent_set" if body.consent else "consent_not_given", "employee", cur.lastrowid)
     conn.commit()
     return _row(conn, int(cur.lastrowid))

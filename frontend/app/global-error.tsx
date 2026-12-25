@@ -15,6 +15,8 @@ export default function GlobalError({
       <body>
         <header className="topbar">
           <div className="topbar-inner">
+            {/* Full-document navigation is intentional in global-error.tsx when the root layout fails */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
             <a href="/" className="brand">
               <span className="brand-mark" aria-hidden="true">
                 <span />
@@ -41,6 +43,7 @@ export default function GlobalError({
               <button type="button" className="btn-ink" onClick={() => reset()}>
                 Try again
               </button>
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
               <a href="/" className="back-pill">
                 ← Back to the brief
               </a>

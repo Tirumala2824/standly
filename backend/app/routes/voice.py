@@ -211,12 +211,12 @@ def voice_query(
                        ins_sources(matches[:6]), day, matches[0]["id"], "blockers")
 
     # Keyword search over the day's updates
-    scored = []
+    scored: list[tuple[int, dict[str, Any]]] = []
     for u in day_updates:
         hay = f"{u['employee_name']} {u['yesterday_update'] or ''} {u['today_plan'] or ''} {' '.join(u['blockers'])}".lower()
-        hits = sum(1 for t in toks if t in hay)
-        if hits:
-            scored.append((hits, u))
+        match_count = sum(1 for t in toks if t in hay)
+        if match_count:
+            scored.append((match_count, u))
     scored.sort(key=lambda x: -x[0])
     if scored:
         picked = [u for _, u in scored[:6]]

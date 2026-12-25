@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -26,7 +26,7 @@ def _tz(name: str):
     try:
         return ZoneInfo(name)
     except ZoneInfoNotFoundError:
-        return timezone(timedelta(hours=5, minutes=30)) if name == TIMEZONE else timezone.utc
+        return timezone(timedelta(hours=5, minutes=30)) if name == TIMEZONE else UTC
 
 
 def _ist_tz():

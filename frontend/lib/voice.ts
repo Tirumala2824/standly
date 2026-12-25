@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentState } from "./types";
 
 type SpeechRecognitionEventLike = {
@@ -61,17 +61,29 @@ export type UseVoiceReturn = {
   clearNotice: () => void;
 };
 
+const emptySubscribe = () => () => {};
+
 export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceOptions): UseVoiceReturn {
   const [state, setState] = useState<AgentState>(initialState);
-  const [recognitionSupported, setRecognitionSupported] = useState(false);
-  const [synthesisSupported, setSynthesisSupported] = useState(false);
+  const recognitionSupported = useSyncExternalStore(
+    emptySubscribe,
+    () => getRecognitionCtor() !== null,
+    () => false
+  );
+  const synthesisSupported = useSyncExternalStore(
+    emptySubscribe,
+    () => typeof window !== "undefined" && "speechSynthesis" in window,
+    () => false
+  );
   const [micDenied, setMicDenied] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [interimTranscript, setInterimTranscript] = useState("");
   const [level, setLevel] = useState(initialState === "listening" ? 0.58 : 0);
 
   const onFinalRef = useRef(onFinalTranscript);
-  onFinalRef.current = onFinalTranscript;
+  useEffect(() => {
+    onFinalRef.current = onFinalTranscript;
+  }, [onFinalTranscript]);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -79,11 +91,6 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
   const rafRef = useRef<number | null>(null);
   const finalBufferRef = useRef("");
   const manualStopRef = useRef(false);
-
-  useEffect(() => {
-    setRecognitionSupported(getRecognitionCtor() !== null);
-    setSynthesisSupported(typeof window !== "undefined" && "speechSynthesis" in window);
-  }, []);
 
   const stopMeter = useCallback(() => {
     if (rafRef.current !== null) {

@@ -227,6 +227,7 @@ def initiate_call(
             "VALUES (?, ?, ?, ?, ?, datetime('now'))",
             (employee_id, execution_id, status, source, call_date),
         )
+        assert cur.lastrowid is not None
         call_id = int(cur.lastrowid)
         action_svc.mark_delivered(conn, action_ids, call_id)
         conn.commit()

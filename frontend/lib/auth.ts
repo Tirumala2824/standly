@@ -1,8 +1,11 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
 const AUTH_TIMEOUT_MS = 10_000;
+
+function getApiUrl(): string {
+  return (process.env.STANDLY_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
+}
 
 export type SessionUser = {
   accountId: string;
@@ -31,7 +34,7 @@ export async function getSessionFromBackend(): Promise<SessionUser | null> {
   const cookieHeader = await getCookieHeader();
   if (!cookieHeader) return null;
   try {
-    const res = await fetch(`${API}/api/auth/me`, {
+    const res = await fetch(`${getApiUrl()}/api/auth/me`, {
       cache: "no-store",
       headers: { cookie: cookieHeader },
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
