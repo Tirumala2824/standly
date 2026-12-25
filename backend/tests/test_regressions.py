@@ -316,3 +316,10 @@ def test_demo_mode_never_contacts_bolna_even_with_a_key(tmp_path, monkeypatch, c
     out = bolna_client.initiate_call(conn, emp, now=datetime(2026, 12, 18, 11, 0, tzinfo=config.IST_TZ))
     assert (out["status"], out["source"]) == ("dry_run", "simulated")
     assert bolna_client.fetch_execution("abc") is None
+
+
+def test_same_day_time_sets_the_expected_date():
+    e = extract_rules("user: I can share the API docs with Priya Nair by 3 PM today.", "Rahul Mehta", NAMES, today="2026-12-18")
+    assert e.expected_date == "2026-12-18"
+    e = extract_rules("user: I'll send the test data by tomorrow.", "Rahul Mehta", NAMES, today="2026-12-18")
+    assert e.expected_date == "2026-12-19"

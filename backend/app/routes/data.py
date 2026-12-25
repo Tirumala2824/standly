@@ -111,14 +111,19 @@ def update_corrections(update_id: int, user: dict = Depends(rbac.require_session
 def commitments(
     as_of: str | None = None,
     employee_id: int | None = None,
+    include_events: bool = False,
     user: dict = Depends(rbac.require_session),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
     allowed_ids = _scope(conn, user)["ids"]
     if employee_id is not None and employee_id not in allowed_ids:
         raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view commitments for employee {employee_id}')
-    rows = commit_svc.list_commitments(conn, as_of or today_ist(), employee_id)
-    return [c for c in rows if int(c["employee_id"]) in allowed_ids]
+    rows = [c for c in commit_svc.list_commitments(conn, as_of or today_ist(), employee_id)
+            if int(c["employee_id"]) in allowed_ids]
+    if include_events:
+        for c in rows:
+            c["events"] = commit_svc.events(conn, int(c["id"]))
+    return rows
 
 
 def _commitment_in_scope(conn: sqlite3.Connection, user: dict, commitment_id: int) -> sqlite3.Row:
@@ -321,6 +326,8 @@ def timeline(date: str | None = None, user: dict = Depends(rbac.require_session)
         if int(u["employee_id"]) not in ids:
             continue
         blockers = json.loads(u["blockers"])
+        if u["source"] == "seed" and not blockers:
+            continue  # seeded history without a blocker is not news
         events.append({"type": "update", "at": u["created_at"], "employee": u["name"], "update_id": u["id"],
                        "call_id": u["call_id"], "source": u["source"],
                        "text": f"{len(blockers)} blocker{'s' if len(blockers) != 1 else ''} reported" if blockers else "Update recorded"})

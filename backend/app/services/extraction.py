@@ -46,7 +46,7 @@ PLAN = re.compile(
 # Handing something to a teammate: a promise, not a dependency of the speaker on them.
 HANDOFF = re.compile(r"\b(share|send|give|deliver|provide|hand over|publish|walk \w+ through)\b", re.I)
 DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-RELATIVE_DUE = re.compile(r"\bby\s+(today|tonight|eod|end of (?:the )?day|tomorrow)\b", re.I)
+RELATIVE_DUE = re.compile(r"\bby\s+(today|tonight|eod|end of (?:the )?day|tomorrow|noon|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", re.I)
 SPLIT = re.compile(r"(?<=[.!?])\s+|[\n;]+")
 LABEL = re.compile(r"^\s*(user|employee|engineer)\s*:\s*", re.I)
 ASSISTANT = re.compile(r"^\s*(assistant|agent|standly|ai)\s*:", re.I)
