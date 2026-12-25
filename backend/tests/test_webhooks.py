@@ -151,3 +151,132 @@ def test_bolna_extracted_data_drives_the_update_when_present(conn, call):
     assert ingest_event(conn, body, None, SECRET, secret_header=SECRET, update_date="2026-12-15") == "processed"
     row = conn.execute("SELECT extraction_method, today_plan FROM updates").fetchone()
     assert row["extraction_method"] == "bolna" and row["today_plan"] == "Login flow"
+
+
+# --- Hardening: worker offloading, bounded body, separated 401/400, sanitized 503 ----------
+
+def _setup_webhook_app(tmp_path, monkeypatch, **settings_overrides):
+    from app import config
+    from app.db import connect, init_db
+    from app.main import create_app
+
+    db_path = tmp_path / "webhook_api.db"
+    cfg = config.Settings(
+        db_path=db_path,
+        mode="local",
+        bolna_webhook_secret=SECRET,
+        **settings_overrides,
+    )
+    monkeypatch.setattr(config, "settings", cfg)
+    c = connect(db_path)
+    init_db(c)
+    emp = int(c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent) VALUES (1, 'Rahul Mehta', '+910099', 1)"
+    ).lastrowid)
+    c.execute(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date) "
+        "VALUES (?, 'exec-1', 'queued', 'live', '2026-12-18')",
+        (emp,),
+    )
+    c.commit()
+    c.close()
+    return create_app()
+
+
+def test_webhook_route_rejects_oversized_payload_with_413(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    app = _setup_webhook_app(tmp_path, monkeypatch, webhook_max_body_bytes=64)
+    tc = TestClient(app)
+    big_body = b'{"id":"exec-1","pad":"' + (b"x" * 100) + b'"}'
+    resp = tc.post("/api/webhooks/bolna", content=big_body, headers={"x-standly-webhook-secret": SECRET})
+    assert resp.status_code == 413
+
+    # Also enforce when streaming without Content-Length (chunked transfer).
+    def chunks():
+        yield b'{"id":"exec-1","pad":"'
+        yield b"x" * 50
+        yield b"y" * 50
+
+    resp_stream = tc.post("/api/webhooks/bolna", content=chunks(), headers={"x-standly-webhook-secret": SECRET})
+    assert resp_stream.status_code == 413
+
+
+def test_webhook_route_separates_401_auth_from_400_malformed_payload(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    app = _setup_webhook_app(tmp_path, monkeypatch)
+    tc = TestClient(app)
+
+    # Invalid credentials -> 401
+    r_auth = tc.post("/api/webhooks/bolna", content=b"{}", headers={"x-standly-webhook-secret": "wrong"})
+    assert r_auth.status_code == 401
+
+    # Valid credentials + malformed JSON -> 400
+    r_bad_json = tc.post("/api/webhooks/bolna", content=b"{not-json", headers={"x-standly-webhook-secret": SECRET})
+    assert r_bad_json.status_code == 400
+
+    # Valid credentials + non-object JSON -> 400
+    r_non_obj = tc.post("/api/webhooks/bolna", content=b"[1, 2, 3]", headers={"x-standly-webhook-secret": SECRET})
+    assert r_non_obj.status_code == 400
+
+
+def test_webhook_route_503_sanitizes_upstream_error(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.services import bolna_client
+
+    app = _setup_webhook_app(tmp_path, monkeypatch, bolna_api_key="k-live", bolna_agent_id="agent-1")
+
+    def boom(_exec_id: str):
+        raise RuntimeError("secret-internal-upstream-trace-999")
+
+    monkeypatch.setattr(bolna_client, "fetch_execution", boom)
+    tc = TestClient(app)
+    resp = tc.post("/api/webhooks/bolna", content=bolna_event(), headers={"x-standly-webhook-secret": SECRET})
+    assert resp.status_code == 503
+    assert "secret-internal-upstream-trace-999" not in resp.text
+
+
+def test_health_stays_responsive_while_webhook_waits_on_slow_bolna_fetch(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    import time
+    import httpx
+    from app.services import bolna_client
+
+    app = _setup_webhook_app(tmp_path, monkeypatch, bolna_api_key="k-live", bolna_agent_id="agent-1")
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_fetch(execution_id: str):
+        started.set()
+        release.wait(timeout=5.0)
+        return {"id": execution_id, "status": "completed", "transcript": "assistant: Hi\nuser: Done with API."}
+
+    monkeypatch.setattr(bolna_client, "fetch_execution", slow_fetch)
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            webhook_task = asyncio.create_task(
+                client.post("/api/webhooks/bolna", content=bolna_event(), headers={"x-standly-webhook-secret": SECRET})
+            )
+            # Wait until slow_fetch is actively blocking inside the worker thread.
+            for _ in range(100):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert started.is_set(), "fetch_execution did not start"
+
+            t0 = time.perf_counter()
+            health_resp = await client.get("/api/health")
+            elapsed = time.perf_counter() - t0
+            assert health_resp.status_code == 200
+            assert elapsed < 0.1, f"/api/health blocked for {elapsed:.3f}s"
+
+            release.set()
+            webhook_resp = await webhook_task
+            assert webhook_resp.status_code == 200
+            assert webhook_resp.json() == {"result": "processed"}
+
+    asyncio.run(scenario())
