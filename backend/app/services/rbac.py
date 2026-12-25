@@ -1,5 +1,8 @@
 """Data-driven hierarchical RBAC & HMAC session auth backed by SQLite.
 
+Prototype-grade authentication: signed session cookies and scrypt passcodes. Fine for a local demo;
+put a real identity provider in front before exposing Standly publicly (see SECURITY.md).
+
 All roles, permissions, classification rules, and salted scrypt account hashes live
 in SQLite — zero hardcoded role filters in routes or frontend.
 """
@@ -17,6 +20,7 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request
 
+from .. import config
 from ..db import get_conn
 
 SESSION_COOKIE = "standly_session"
@@ -97,8 +101,27 @@ DEFAULT_ACCOUNTS = [
 ]
 
 
+# No hard-coded fallback key. Without STANDLY_SESSION_SECRET (local/demo only) a random key is made
+# per process, so sessions end when the API restarts. Production refuses to start without one.
+_EPHEMERAL_SECRET = secrets.token_hex(32)
+
+
+class InsecureConfiguration(RuntimeError):
+    """Raised at startup when production mode lacks a required secret."""
+
+
+def check_production_secrets() -> None:
+    s = config.settings
+    if not s.is_production:
+        return
+    missing = [name for name, value in (("STANDLY_SESSION_SECRET", s.session_secret),
+                                        ("BOLNA_WEBHOOK_SECRET", s.bolna_webhook_secret)) if not value]
+    if missing:
+        raise InsecureConfiguration(f"production mode requires {', '.join(missing)}")
+
+
 def _secret() -> bytes:
-    return (os.getenv("STANDLY_SESSION_SECRET") or "standly-dev-hmac-key-change-in-prod").encode("utf-8")
+    return (config.settings.session_secret or os.getenv("STANDLY_SESSION_SECRET") or _EPHEMERAL_SECRET).encode("utf-8")
 
 
 def hash_secret(secret: str, salt: str | None = None) -> str:
@@ -134,7 +157,9 @@ def seed_rbac_defaults(conn: sqlite3.Connection) -> None:
                 "INSERT INTO role_rules (role_id, match_terms, priority) VALUES (?, ?, ?)",
                 (rid, json.dumps(terms), prio),
             )
-    for aid, name, email, title, team, rid, raw_passcode in DEFAULT_ACCOUNTS:
+    # The demo accounts have published passcodes; they never exist in production mode.
+    accounts = () if config.settings.is_production else DEFAULT_ACCOUNTS
+    for aid, name, email, title, team, rid, raw_passcode in accounts:
         exists = conn.execute("SELECT 1 FROM auth_accounts WHERE email = ?", (email,)).fetchone()
         if not exists:
             conn.execute(

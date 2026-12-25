@@ -1,4 +1,13 @@
-"""Environment-driven settings. Secrets come only from env vars or backend/.env (git-ignored)."""
+"""Environment-driven settings. Secrets come only from env vars or backend/.env (git-ignored).
+
+Run modes (STANDLY_MODE):
+  * local (default)  real clock; Bolna is live only if BOLNA_API_KEY is set; demo endpoints off.
+  * demo             deterministic demo: optional pinned clock (STANDLY_DEMO_NOW), Bolna is never
+                     contacted (every call is a labelled simulation), demo reset/simulate endpoints on,
+                     demo accounts listed on the sign-in screen.
+  * production       requires STANDLY_SESSION_SECRET and BOLNA_WEBHOOK_SECRET; never seeds the
+                     well-known demo accounts and never lists accounts publicly.
+"""
 from __future__ import annotations
 
 import os
@@ -10,20 +19,25 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 BASE_DIR = Path(__file__).resolve().parents[1]  # .../backend
 REPO_DIR = BASE_DIR.parent  # repo root (holds seeds/, frontend/)
 TIMEZONE = "Asia/Kolkata"
+MODES = ("local", "demo", "production")
+
+
+def _tz(name: str):
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        return timezone(timedelta(hours=5, minutes=30)) if name == TIMEZONE else timezone.utc
 
 
 def _ist_tz():
-    try:
-        return ZoneInfo(TIMEZONE)
-    except ZoneInfoNotFoundError:
-        return timezone(timedelta(hours=5, minutes=30))
+    return _tz(TIMEZONE)
 
 
 IST_TZ = _ist_tz()
 
 
 def _load_dotenv(path: Path) -> None:
-    if not path.exists():
+    if not path.exists() or os.getenv("STANDLY_SKIP_DOTENV") == "1":
         return
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -44,9 +58,25 @@ def _env_path(name: str, default: Path) -> Path:
     return p if p.is_absolute() else REPO_DIR / p
 
 
+def _mode() -> str:
+    mode = (os.getenv("STANDLY_MODE") or "local").strip().lower()
+    return mode if mode in MODES else "local"
+
+
+def _demo_now() -> datetime | None:
+    raw = (os.getenv("STANDLY_DEMO_NOW") or "").strip()
+    if not raw:
+        return None
+    parsed = datetime.fromisoformat(raw)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=IST_TZ)
+
+
 @dataclass(frozen=True)
 class Settings:
     db_path: Path = field(default_factory=lambda: _env_path("STANDLY_DB_PATH", BASE_DIR / "data" / "standly.db"))
+    mode: str = field(default_factory=_mode)
+    # Pinned "now" for the demo (only honoured in demo mode), e.g. 2026-12-18T10:30:00+05:30.
+    demo_now: datetime | None = field(default_factory=_demo_now)
     bolna_api_key: str | None = field(default_factory=lambda: os.getenv("BOLNA_API_KEY") or None)
     bolna_base_url: str = field(default_factory=lambda: os.getenv("BOLNA_BASE_URL", "https://api.bolna.ai"))
     bolna_agent_id: str | None = field(default_factory=lambda: os.getenv("BOLNA_AGENT_ID") or None)
@@ -61,16 +91,37 @@ class Settings:
     # Bolna post-call extraction category whose extraction names match ExtractedUpdate fields.
     bolna_extraction_category: str = field(default_factory=lambda: os.getenv("BOLNA_EXTRACTION_CATEGORY", "standup"))
     calling_window: str = field(default_factory=lambda: os.getenv("CALLING_WINDOW", "10:00-18:00"))
+    session_secret: str | None = field(default_factory=lambda: os.getenv("STANDLY_SESSION_SECRET") or None)
+    # Raw transcripts are deleted after this many days; structured updates are kept (rule 8).
+    transcript_retention_days: int = field(
+        default_factory=lambda: int(os.getenv("STANDLY_TRANSCRIPT_RETENTION_DAYS", "30") or 30)
+    )
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip())
     )
+
+    @property
+    def is_demo(self) -> bool:
+        return self.mode == "demo"
+
+    @property
+    def is_production(self) -> bool:
+        return self.mode == "production"
+
+    @property
+    def bolna_live(self) -> bool:
+        """True only when a real Bolna call could be placed. Demo mode never contacts Bolna."""
+        return bool(self.bolna_api_key) and not self.is_demo
 
 
 settings = Settings()
 
 
 def now_ist() -> datetime:
-    return datetime.now(_ist_tz())
+    """App clock. In demo mode with STANDLY_DEMO_NOW set, time is pinned so the demo is reproducible."""
+    if settings.is_demo and settings.demo_now is not None:
+        return settings.demo_now.astimezone(IST_TZ)
+    return datetime.now(IST_TZ)
 
 
 def today_ist() -> str:

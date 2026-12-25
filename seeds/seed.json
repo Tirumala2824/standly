@@ -1,155 +1,212 @@
 {
+  "_about": "Synthetic demo organisation. Every person, phone number and update here is fictional. Phone numbers are deliberately non-dialable placeholders so a seeded demo can never ring a real phone. The PRD §11 scenario (Rahul Mehta, Priya Nair, Arjun Rao) has history on 16-17 Dec; their 18 Dec calls are left for the live/simulated demo (see seeds/demo_scenarios.json).",
+  "demo_date": "2026-12-18",
   "team": "TechNova Solutions · NovaConnect",
   "employees": [
     {
       "name": "Rahul Sharma",
-      "phone": "+919849370568",
-      "role": "Tech Lead · Backend Development"
+      "phone": "+91-XXXXX-0001",
+      "role": "Tech Lead · Backend Development",
+      "consent": true
     },
     {
       "name": "Aditya Verma",
-      "phone": "+919849370568",
-      "role": "Senior Python Developer · Backend Development"
+      "phone": "+91-XXXXX-0002",
+      "role": "Senior Python Developer · Backend Development",
+      "consent": true
     },
     {
       "name": "Vikram Reddy",
-      "phone": "+919849370568",
-      "role": "Python Developer · Backend Development"
+      "phone": "+91-XXXXX-0003",
+      "role": "Python Developer · Backend Development",
+      "consent": true
     },
     {
       "name": "Naveen Kumar",
-      "phone": "+919849370568",
-      "role": "Backend Developer · Backend Development"
+      "phone": "+91-XXXXX-0004",
+      "role": "Backend Developer · Backend Development",
+      "consent": true
     },
     {
       "name": "Sandeep Rao",
-      "phone": "+919849370568",
-      "role": "API Developer · Backend Development"
+      "phone": "+91-XXXXX-0005",
+      "role": "API Developer · Backend Development",
+      "consent": true
     },
     {
       "name": "Manish Gupta",
-      "phone": "+919849370568",
-      "role": "Python Developer · Backend Development"
+      "phone": "+91-XXXXX-0006",
+      "role": "Python Developer · Backend Development",
+      "consent": true
     },
     {
       "name": "Arjun Mehta",
-      "phone": "+919849370568",
-      "role": "Database Developer · Backend Development"
+      "phone": "+91-XXXXX-0007",
+      "role": "Database Developer · Backend Development",
+      "consent": true
     },
     {
       "name": "Kiran Nair",
-      "phone": "+919849370568",
-      "role": "Junior Backend Developer · Backend Development"
+      "phone": "+91-XXXXX-0008",
+      "role": "Junior Backend Developer · Backend Development",
+      "consent": true
     },
     {
       "name": "Priya Reddy",
-      "phone": "+919849370568",
-      "role": "Tech Lead · Frontend Development"
+      "phone": "+91-XXXXX-0009",
+      "role": "Tech Lead · Frontend Development",
+      "consent": true
     },
     {
       "name": "Sneha Iyer",
-      "phone": "+919849370568",
-      "role": "Senior React Developer · Frontend Development"
+      "phone": "+91-XXXXX-0010",
+      "role": "Senior React Developer · Frontend Development",
+      "consent": true
     },
     {
       "name": "Ananya Sharma",
-      "phone": "+919849370568",
-      "role": "React Developer · Frontend Development"
+      "phone": "+91-XXXXX-0011",
+      "role": "React Developer · Frontend Development",
+      "consent": true
     },
     {
       "name": "Karthik Menon",
-      "phone": "+919849370568",
-      "role": "UI Developer · Frontend Development"
+      "phone": "+91-XXXXX-0012",
+      "role": "UI Developer · Frontend Development",
+      "consent": true
     },
     {
       "name": "Divya Rao",
-      "phone": "+919849370568",
-      "role": "Frontend Developer · Frontend Development"
+      "phone": "+91-XXXXX-0013",
+      "role": "Frontend Developer · Frontend Development",
+      "consent": true
     },
     {
       "name": "Rohit Verma",
-      "phone": "+919849370568",
-      "role": "Junior React Developer · Frontend Development"
+      "phone": "+91-XXXXX-0014",
+      "role": "Junior React Developer · Frontend Development",
+      "consent": true
     },
     {
       "name": "Arjun Kumar",
-      "phone": "+919849370568",
-      "role": "Tech Lead · QA & Testing"
+      "phone": "+91-XXXXX-0015",
+      "role": "Tech Lead · QA & Testing",
+      "consent": true
     },
     {
       "name": "Pooja Nair",
-      "phone": "+919849370568",
-      "role": "Senior QA Engineer · QA & Testing"
+      "phone": "+91-XXXXX-0016",
+      "role": "Senior QA Engineer · QA & Testing",
+      "consent": true
     },
     {
       "name": "Meera Krishnan",
-      "phone": "+919849370568",
-      "role": "Automation Tester · QA & Testing"
+      "phone": "+91-XXXXX-0017",
+      "role": "Automation Tester · QA & Testing",
+      "consent": true
     },
     {
       "name": "Sanjay Patel",
-      "phone": "+919849370568",
-      "role": "API Test Engineer · QA & Testing"
+      "phone": "+91-XXXXX-0018",
+      "role": "API Test Engineer · QA & Testing",
+      "consent": true
     },
     {
       "name": "Harish Reddy",
-      "phone": "+919849370568",
-      "role": "Manual QA Engineer · QA & Testing"
+      "phone": "+91-XXXXX-0019",
+      "role": "Manual QA Engineer · QA & Testing",
+      "consent": true
     },
     {
       "name": "Neha Gupta",
-      "phone": "+919849370568",
-      "role": "Junior QA Engineer · QA & Testing"
+      "phone": "+91-XXXXX-0020",
+      "role": "Junior QA Engineer · QA & Testing",
+      "consent": true
     },
     {
       "name": "Sneha Rao",
-      "phone": "+919849370568",
-      "role": "Tech Lead · DevOps & Cloud"
+      "phone": "+91-XXXXX-0021",
+      "role": "Tech Lead · DevOps & Cloud",
+      "consent": true
     },
     {
       "name": "Akash Verma",
-      "phone": "+919849370568",
-      "role": "Cloud Engineer · DevOps & Cloud"
+      "phone": "+91-XXXXX-0022",
+      "role": "Cloud Engineer · DevOps & Cloud",
+      "consent": true
     },
     {
       "name": "Praveen Kumar",
-      "phone": "+919849370568",
-      "role": "DevOps Engineer · DevOps & Cloud"
+      "phone": "+91-XXXXX-0023",
+      "role": "DevOps Engineer · DevOps & Cloud",
+      "consent": true
     },
     {
       "name": "Rohan Das",
-      "phone": "+919849370568",
-      "role": "CI/CD Engineer · DevOps & Cloud"
+      "phone": "+91-XXXXX-0024",
+      "role": "CI/CD Engineer · DevOps & Cloud",
+      "consent": true
     },
     {
       "name": "Anil Menon",
-      "phone": "+919849370568",
-      "role": "Site Reliability Engineer · DevOps & Cloud"
+      "phone": "+91-XXXXX-0025",
+      "role": "Site Reliability Engineer · DevOps & Cloud",
+      "consent": true
     },
     {
       "name": "Karthik Nair",
-      "phone": "+919849370568",
-      "role": "Tech Lead · Data & AI"
+      "phone": "+91-XXXXX-0026",
+      "role": "Tech Lead · Data & AI",
+      "consent": true
     },
     {
       "name": "Mehul Shah",
-      "phone": "+919849370568",
-      "role": "Data Engineer · Data & AI"
+      "phone": "+91-XXXXX-0027",
+      "role": "Data Engineer · Data & AI",
+      "consent": true
     },
     {
       "name": "Swathi Reddy",
-      "phone": "+919849370568",
-      "role": "ML Engineer · Data & AI"
+      "phone": "+91-XXXXX-0028",
+      "role": "ML Engineer · Data & AI",
+      "consent": true
     },
     {
       "name": "Abhishek Rao",
-      "phone": "+919849370568",
-      "role": "Data Scientist · Data & AI"
+      "phone": "+91-XXXXX-0029",
+      "role": "Data Scientist · Data & AI",
+      "consent": true
     },
     {
       "name": "Nisha Verma",
-      "phone": "+919849370568",
-      "role": "Junior Data Engineer · Data & AI"
+      "phone": "+91-XXXXX-0030",
+      "role": "Junior Data Engineer · Data & AI",
+      "consent": true
+    },
+    {
+      "phone": "+91-XXXXX-0031",
+      "consent": true,
+      "name": "Rahul Mehta",
+      "role": "Backend Developer · Backend Development"
+    },
+    {
+      "phone": "+91-XXXXX-0032",
+      "consent": true,
+      "name": "Priya Nair",
+      "role": "Frontend Developer · Frontend Development"
+    },
+    {
+      "phone": "+91-XXXXX-0033",
+      "consent": true,
+      "name": "Arjun Rao",
+      "role": "QA Engineer · QA & Testing"
+    },
+    {
+      "phone": "+91-XXXXX-0034",
+      "consent": false,
+      "name": "Farah Khan",
+      "role": "QA Engineer · QA & Testing",
+      "note": "New hire: has not given calling consent yet, so Standly must refuse to call her."
     }
   ],
   "updates": [
@@ -1388,6 +1445,90 @@
       "uncertain_dependencies": [],
       "expected_date": "2026-12-24",
       "notes": "TEAM-05 | TASK-030 | Latest synthetic Scrum update; completion is employee-reported, not independently verified."
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Rahul Mehta",
+      "yesterday_update": "Finished the user API endpoints.",
+      "previous_commitment_status": "completed",
+      "today_plan": "Complete the authentication API.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-17",
+      "notes": null
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Priya Nair",
+      "yesterday_update": "Built the login form UI.",
+      "previous_commitment_status": "completed",
+      "today_plan": "Finish the frontend authentication integration.",
+      "blockers": [],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": "2026-12-17",
+      "notes": null
+    },
+    {
+      "date": "2026-12-16",
+      "employee": "Arjun Rao",
+      "yesterday_update": "Wrote the payment integration test plan.",
+      "previous_commitment_status": "completed",
+      "today_plan": "Run the payment integration tests.",
+      "blockers": [
+        "Waiting for test credentials for the payment sandbox."
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": null
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Rahul Mehta",
+      "yesterday_update": "Couldn't complete the authentication API.",
+      "previous_commitment_status": "not_completed",
+      "today_plan": "Write the login rate-limit middleware.",
+      "blockers": [
+        "I need the frontend API requirements from Priya Nair before I can finish the authentication API."
+      ],
+      "dependencies": [
+        "Priya Nair - frontend API requirements"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": null
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Priya Nair",
+      "yesterday_update": "Couldn't continue the frontend authentication integration.",
+      "previous_commitment_status": "not_completed",
+      "today_plan": "Polish the signup form validation.",
+      "blockers": [
+        "Waiting for the backend API documentation from Rahul Mehta."
+      ],
+      "dependencies": [
+        "Rahul Mehta - backend API documentation"
+      ],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": null
+    },
+    {
+      "date": "2026-12-17",
+      "employee": "Arjun Rao",
+      "yesterday_update": "Couldn't run the payment integration tests.",
+      "previous_commitment_status": "not_completed",
+      "today_plan": null,
+      "blockers": [
+        "Test credentials for the payment sandbox are still pending."
+      ],
+      "dependencies": [],
+      "uncertain_dependencies": [],
+      "expected_date": null,
+      "notes": null
     }
   ]
 }

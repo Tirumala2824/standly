@@ -1,13 +1,17 @@
+"""Team and engineer management (FR-01). Consent changes are audit-logged (rule 6)."""
+from __future__ import annotations
+
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from ..config import today_ist
 from ..db import get_conn
 from ..schemas import EmployeeIn, EmployeePatch
-from ..services import rbac
+from ..services import privacy, rbac, reports
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
-EDITABLE = {"name", "phone", "role", "consent", "calling_window_start", "calling_window_end"}
+EDITABLE = {"name", "phone", "role", "consent", "calling_window_start", "calling_window_end", "timezone", "language", "skip_date"}
 
 
 def _row(conn: sqlite3.Connection, emp_id: int) -> dict:
@@ -16,32 +20,34 @@ def _row(conn: sqlite3.Connection, emp_id: int) -> dict:
         raise HTTPException(404, "employee not found")
     d = dict(row)
     d["consent"] = bool(d["consent"])
+    d["team"] = reports.team_of(d["role"])
+    d["skipping_today"] = d["skip_date"] == today_ist()
+    last = conn.execute("SELECT status, call_date, source FROM calls WHERE employee_id = ? ORDER BY id DESC LIMIT 1",
+                        (emp_id,)).fetchone()
+    d["last_call"] = dict(last) if last else None
     return d
+
+
+def _in_scope(conn: sqlite3.Connection, user: dict, emp_id: int) -> None:
+    if emp_id not in rbac.build_directory(conn, user)["allowedBackendIds"]:
+        raise HTTPException(404, "employee not found")
 
 
 @router.post("", status_code=201)
 def create_employee(
     body: EmployeeIn,
-    _: dict = Depends(rbac.require_permission("team:manage")),
+    user: dict = Depends(rbac.require_permission("team:manage")),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    try:
-        cur = conn.execute(
-            """INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (
-                body.team_id,
-                body.name,
-                body.phone,
-                body.role,
-                int(body.consent),
-                body.calling_window_start,
-                body.calling_window_end,
-            ),
-        )
-    except sqlite3.IntegrityError as exc:
-        raise HTTPException(409, "phone already registered") from exc
+    cur = conn.execute(
+        """INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end,
+                                  timezone, language, consent_updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+        (body.team_id, body.name, body.phone, body.role, int(body.consent), body.calling_window_start,
+         body.calling_window_end, body.timezone, body.language),
+    )
     conn.commit()
+    privacy.audit(conn, user["name"], "consent_set" if body.consent else "consent_not_given", "employee", cur.lastrowid)
     return _row(conn, int(cur.lastrowid))
 
 
@@ -50,27 +56,54 @@ def list_employees(
     user: dict = Depends(rbac.require_session),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    directory = rbac.build_directory(conn, user)
-    allowed_ids = directory["allowedBackendIds"]
-    rows = conn.execute("SELECT * FROM employees ORDER BY id").fetchall()
-    return [dict(r, consent=bool(r["consent"])) for r in rows if int(r["id"]) in allowed_ids]
+    allowed_ids = rbac.build_directory(conn, user)["allowedBackendIds"]
+    rows = conn.execute("SELECT id FROM employees ORDER BY id").fetchall()
+    return [_row(conn, int(r["id"])) for r in rows if int(r["id"]) in allowed_ids]
+
+
+@router.get("/{emp_id}/calls")
+def employee_calls(emp_id: int, user: dict = Depends(rbac.require_session),
+                   conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+    _in_scope(conn, user, emp_id)
+    rows = conn.execute(
+        "SELECT id, execution_id, status, source, call_date, duration_seconds, processing_status FROM calls "
+        "WHERE employee_id = ? ORDER BY id DESC", (emp_id,)
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 @router.patch("/{emp_id}")
 def edit_employee(
     emp_id: int,
     body: EmployeePatch,
-    _: dict = Depends(rbac.require_permission("team:manage")),
+    user: dict = Depends(rbac.require_permission("team:manage")),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    _row(conn, emp_id)
+    before = _row(conn, emp_id)
     changes = {
         k: (int(v) if isinstance(v, bool) else v)
-        for k, v in body.model_dump(exclude_none=True).items()
-        if k in EDITABLE
+        for k, v in body.model_dump(exclude_unset=True).items()
+        if k in EDITABLE and (v is not None or k == "skip_date")
     }
     if changes:
-        assignments = ", ".join(f"{k} = ?" for k in changes)
-        conn.execute(f"UPDATE employees SET {assignments} WHERE id = ?", (*changes.values(), emp_id))
+        if "consent" in changes:
+            changes["consent_updated_at"] = "now"
+        assignments = ", ".join(f"{k} = datetime('now')" if k == "consent_updated_at" else f"{k} = ?" for k in changes)
+        values = [v for k, v in changes.items() if k != "consent_updated_at"]
+        conn.execute(f"UPDATE employees SET {assignments} WHERE id = ?", (*values, emp_id))
         conn.commit()
+        if "consent" in changes and bool(changes["consent"]) != before["consent"]:
+            privacy.audit(conn, user["name"], "consent_granted" if changes["consent"] else "consent_withdrawn", "employee", emp_id)
+    return _row(conn, emp_id)
+
+
+@router.post("/{emp_id}/skip-today")
+def skip_today(emp_id: int, user: dict = Depends(rbac.require_permission("calls:initiate")),
+               conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """Mark today as skipped: no call is placed and the person is not counted as missing."""
+    _in_scope(conn, user, emp_id)
+    _row(conn, emp_id)
+    conn.execute("UPDATE employees SET skip_date = ? WHERE id = ?", (today_ist(), emp_id))
+    conn.commit()
+    privacy.audit(conn, user["name"], "skip_today", "employee", emp_id)
     return _row(conn, emp_id)

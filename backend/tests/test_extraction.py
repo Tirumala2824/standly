@@ -8,7 +8,7 @@ def test_rahul_blocked_on_priya_becomes_dependency():
     ext = extract_rules(t, "Rahul Mehta", NAMES)
     assert ext.previous_commitment_status == "not_completed"
     assert ext.blockers and "Priya" in ext.blockers[0]
-    assert ext.dependencies == ["Priya - frontend API requirements"]
+    assert ext.dependencies == ["Priya Nair - frontend API requirements"]  # canonical full name
 
 
 def test_mention_without_blocking_context_is_uncertain_not_dependency():
@@ -62,7 +62,7 @@ def test_need_to_do_something_is_a_plan_not_a_blocker():
 def test_needing_a_thing_from_someone_is_still_a_blocker():
     ext = extract_rules("user: I need the API credentials from Priya.", "Rahul Mehta", NAMES)
     assert ext.blockers == ["I need the API credentials from Priya."]
-    assert ext.dependencies == ["Priya - API credentials"]
+    assert ext.dependencies == ["Priya Nair - API credentials"]
 
 
 # --- P0: Bolna post-call extraction is the LLM source; it is validated, then rules fall back --
@@ -86,7 +86,7 @@ def test_bolna_extraction_is_used_when_valid():
     assert method == "bolna"
     assert ext.previous_commitment_status == "completed"
     assert ext.blockers == ["Waiting for frontend requirements from Priya"]
-    assert ext.dependencies == ["Priya - frontend requirements"]
+    assert ext.dependencies == ["Priya Nair - frontend requirements"]
 
 
 def test_bolna_extraction_reads_subjective_and_splits_lists():
