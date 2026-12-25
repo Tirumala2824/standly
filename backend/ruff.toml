@@ -1,0 +1,5 @@
+target-version = "py312"
+
+[lint]
+# FastAPI routes use Depends(...) / Query(...) / Header(...) in parameter defaults.
+ignore = ["B008"]

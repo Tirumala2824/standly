@@ -1,8 +1,10 @@
 // The one fetch helper module.
-// Server components call the Rust API directly with the incoming session cookie forwarded.
-// Client components use relative /api paths (rewritten to the Rust API by next.config.mjs) with credentials.
+// Server components call the backend API directly with the incoming session cookie forwarded.
+// Client components use relative /api paths (proxied to the backend at runtime by app/api/[...path]/route.ts) with credentials.
 // No API key or secret ever reaches the browser: credentials live only in the backend.
-const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
+function getApiUrl(): string {
+  return (process.env.STANDLY_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -24,7 +26,7 @@ export function readCsrfToken(): string | null {
 export async function getJSON<T>(path: string, cookieHeader?: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (cookieHeader) headers.cookie = cookieHeader;
-  const res = await fetch(`${API}${path}`, { cache: "no-store", headers });
+  const res = await fetch(`${getApiUrl()}${path}`, { cache: "no-store", headers });
   if (!res.ok) throw new ApiError(res.status, `GET ${path} failed: ${res.status}`);
   return (await res.json()) as T;
 }

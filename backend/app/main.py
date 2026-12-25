@@ -98,7 +98,7 @@ async def _transcript_purge_loop(interval_seconds: float) -> None:
             await asyncio.to_thread(_run_transcript_purge)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - transient DB errors must not terminate the retention loop
+        except Exception:  # transient DB errors must not terminate the retention loop
             log.exception("periodic transcript purge failed")
 
 
