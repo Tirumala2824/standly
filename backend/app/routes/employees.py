@@ -34,6 +34,8 @@ def create_employee(
     user: dict = Depends(rbac.require_permission("team:manage")),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
+    if conn.execute("SELECT 1 FROM teams WHERE id = ?", (body.team_id,)).fetchone() is None:
+        raise HTTPException(422, "team not found")
     cur = conn.execute(
         """INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end,
                                   timezone, language, consent_updated_at)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import date as Date
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -38,7 +39,7 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
 @router.get("/updates")
 def updates(
     employee_id: int | None = None,
-    date: str | None = None,
+    date: Date | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
@@ -56,7 +57,7 @@ def updates(
         params.append(employee_id)
     if date is not None:
         sql += " AND u.update_date = ?"
-        params.append(date)
+        params.append(date.isoformat())
     sql += " ORDER BY u.update_date DESC, u.id DESC"
     return [_decode(r) for r in conn.execute(sql, params).fetchall() if int(r["employee_id"]) in allowed_ids]
 
@@ -106,7 +107,7 @@ def update_corrections(
 
 @router.get("/commitments")
 def commitments(
-    as_of: str | None = None,
+    as_of: Date | None = None,
     employee_id: int | None = None,
     include_events: bool = False,
     user: dict = Depends(rbac.require_session),
@@ -116,7 +117,8 @@ def commitments(
     allowed_ids = scope["allowedBackendIds"]
     if employee_id is not None and employee_id not in allowed_ids:
         raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view commitments for employee {employee_id}')
-    rows = [c for c in commit_svc.list_commitments(conn, as_of or today_ist(), employee_id)
+    day = as_of.isoformat() if as_of is not None else today_ist()
+    rows = [c for c in commit_svc.list_commitments(conn, day, employee_id)
             if int(c["employee_id"]) in allowed_ids]
     if include_events:
         for c in rows:
@@ -169,13 +171,14 @@ def correct_commitment(
 
 @router.get("/insights")
 def insights(
-    as_of: str | None = None,
+    as_of: Date | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
+    day = as_of.isoformat() if as_of is not None else today_ist()
     return [
-        i for i in reports.build_insights(conn, as_of or today_ist())
+        i for i in reports.build_insights(conn, day)
         if rbac.is_insight_visible(i["employees"], scope["allowedNames"])
     ]
 
@@ -183,12 +186,12 @@ def insights(
 @router.get("/insights/{insight_id}")
 def insight_detail(
     insight_id: str,
-    as_of: str | None = None,
+    as_of: Date | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    day = as_of or today_ist()
+    day = as_of.isoformat() if as_of is not None else today_ist()
     found = next((i for i in reports.build_insights(conn, day) if i["id"] == insight_id), None)
     if found is None or not rbac.is_insight_visible(found["employees"], scope["allowedNames"]):
         raise HTTPException(404, "insight not found for that date")
@@ -271,13 +274,14 @@ def decide_action(
 
 @router.get("/promises")
 def promises(
-    as_of: str | None = None,
+    as_of: Date | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
     ids = scope["allowedBackendIds"]
-    rows = broker.list_promises(conn, as_of or today_ist(), now_ist())
+    day = as_of.isoformat() if as_of is not None else today_ist()
+    rows = broker.list_promises(conn, day, now_ist())
     return [p for p in rows if int(p["owner_id"]) in ids or int(p["beneficiary_id"]) in ids]
 
 
@@ -303,13 +307,14 @@ def promise_state(
 
 @router.get("/dependencies/graph")
 def dependency_graph(
-    as_of: str | None = None,
+    as_of: Date | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
     """Stored dependency edges only: each edge cites the update that states it."""
-    day = as_of or today_ist()
+    day_date = as_of or Date.fromisoformat(today_ist())
+    day = day_date.isoformat()
     allowed_ids = scope["allowedBackendIds"]
     g = dep_svc.graph(reports.load_updates(conn, day), broker.names(conn), day, aliases=people.load_aliases(conn))
     g["edges"] = [e for e in g["edges"] if e["from_id"] in allowed_ids or e["to_id"] in allowed_ids]
@@ -318,7 +323,7 @@ def dependency_graph(
     team_of = {int(r["id"]): reports.team_of(r["role"]) for r in conn.execute("SELECT id, role FROM employees")}
     for n in g["nodes"]:
         n["team"] = team_of.get(n["id"], "")
-    g["promises"] = [p for p in promises(day, user, scope, conn) if p["state"] == "open"]
+    g["promises"] = [p for p in promises(day_date, user, scope, conn) if p["state"] == "open"]
     return g
 
 
@@ -367,13 +372,14 @@ def quality(
 
 @router.get("/timeline")
 def timeline(
-    date: str | None = None,
+    date: Date | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
     """Important events of one day: updates with blockers, commitment changes, promises, decisions."""
-    day = date or today_ist()
+    day_date = date or Date.fromisoformat(today_ist())
+    day = day_date.isoformat()
     ids = scope["allowedBackendIds"]
     events: list[dict] = []
     for u in conn.execute(
@@ -396,7 +402,7 @@ def timeline(
             events.append({"type": "commitment", "at": ev["created_at"], "employee": ev["name"],
                            "update_id": ev["source_update_id"], "commitment_id": ev["commitment_id"],
                            "text": f"{ev['description']} → {ev['status'].replace('_', ' ')}"})
-    for p in promises(day, user, scope, conn):
+    for p in promises(day_date, user, scope, conn):
         if p["created_date"] == day:
             events.append({"type": "promise", "at": p["created_at"], "employee": p["owner_name"], "update_id": p["source_update_id"],
                            "text": f"Promised {p['beneficiary_name']}: {p['subject']} by {p['due_time'] or p['due_date']}"})
@@ -405,13 +411,13 @@ def timeline(
 
 @router.get("/reports/daily")
 def daily_report(
-    date: str | None = None,
+    date: Date | None = None,
     team: str | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    report_date = date or today_ist()
+    report_date = date.isoformat() if date is not None else today_ist()
     full = reports.build_daily_report(conn, report_date, employee_ids=scope["allowedBackendIds"], team=team)
     full["insights"] = [i for i in full["insights"] if rbac.is_insight_visible(i["employees"], scope["allowedNames"])]
     full["summary"]["insight_count"] = len(full["insights"])
@@ -420,7 +426,7 @@ def daily_report(
 
 @router.get("/reports/daily.md", response_class=PlainTextResponse)
 def daily_brief_markdown(
-    date: str | None = None,
+    date: Date | None = None,
     team: str | None = None,
     user: dict = Depends(rbac.require_session),
     scope: dict = Depends(rbac.require_scope),

@@ -49,6 +49,8 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
   const perms = new Set(user?.permissions ?? []);
   const canSeeExec = perms.has("executive:view");
   const canManageRoles = perms.has("roles:manage");
+  const canManageAccounts = perms.has("accounts:manage") || canManageRoles;
+  const canSeeIntegrations = perms.has("connectors:manage") || perms.has("skills:run");
   const canSeeCalls = perms.has("calls:read_all") || perms.has("calls:read_own");
 
   const tabs: { href: string; label: string; count?: number; active: boolean; show: boolean }[] = [
@@ -62,6 +64,8 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
     { href: "/ask", label: "Ask", active: pathname.startsWith("/ask"), show: perms.has("voice:use") },
     { href: "/me", label: "Me", active: pathname.startsWith("/me"), show: true },
     { href: "/executive", label: "Exec", active: pathname.startsWith("/executive"), show: canSeeExec },
+    { href: "/integrations", label: "Integrations", active: pathname.startsWith("/integrations"), show: canSeeIntegrations },
+    { href: "/accounts", label: "Accounts", active: pathname.startsWith("/accounts"), show: canManageAccounts },
     { href: "/access", label: "Roles", active: pathname.startsWith("/access"), show: canManageRoles },
   ];
 
