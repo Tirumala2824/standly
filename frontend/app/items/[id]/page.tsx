@@ -11,7 +11,7 @@ import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate } from "@/lib/server";
-import type { Commitment, Insight, UpdateRow } from "@/lib/types";
+import type { Commitment, Insight } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -42,12 +42,8 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
     }
     throw err;
   }
-  const [updates, commitments] = await Promise.all([
-    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
-    getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}`, cookieHeader, []),
-  ]);
+  const commitments = await getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}`, cookieHeader, []);
   const canReview = hasPermission(session.permissions, "commitments:verify");
-  const callByUpdate = new Map(updates.map((u) => [u.id, u.call_id]));
   const related = commitments.filter((c) => item.employees.includes(c.employee_name) && c.effective_status !== "reported_done").slice(0, 8);
 
   return (
@@ -74,7 +70,7 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
               <h2>Evidence</h2>
               <span className="count">{item.evidence.length} source update{item.evidence.length === 1 ? "" : "s"}</span>
             </div>
-            <EvidenceQuotes evidence={item.evidence} callByUpdate={callByUpdate} />
+            <EvidenceQuotes evidence={item.evidence} />
             {item.candidates?.length ? (
               <p className="explain">Candidates sharing the name: {item.candidates.join(", ")}. A lead can record which one was meant as an alias.</p>
             ) : null}

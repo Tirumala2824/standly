@@ -56,6 +56,7 @@ def edges(
             for m in people.resolve(item, names, emp_id, aliases):
                 ev = {
                     "update_id": u["id"],
+                    "call_id": u.get("call_id"),
                     "employee": names[emp_id],
                     "update_date": u["update_date"],
                     "quote": item,

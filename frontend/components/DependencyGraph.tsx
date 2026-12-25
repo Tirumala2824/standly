@@ -147,7 +147,7 @@ export default function DependencyGraph({
             </p>
             <ul className="quote-list">
               {active.evidence.map((ev) => {
-                const callId = callByUpdate?.[ev.update_id];
+                const callId = ev.call_id ?? callByUpdate?.[ev.update_id];
                 return (
                   <li key={ev.update_id}>
                     <span className="quote-meta">

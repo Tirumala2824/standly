@@ -38,7 +38,7 @@ type Props = {
   voiceLine?: string;
   report: DailyReport;
   employees: Employee[];
-  allUpdates: UpdateRow[];
+  totalUpdatesCount: number;
   dayUpdates: UpdateRow[];
   commitments: Commitment[];
   previewState?: AgentState;
@@ -54,7 +54,7 @@ export default function AgentStage({
   voiceLine,
   report,
   employees,
-  allUpdates,
+  totalUpdatesCount,
   dayUpdates,
   commitments,
   previewState,
@@ -91,7 +91,7 @@ export default function AgentStage({
       return summarizeForSpeech(dedupedInsights[0]);
     }
     if (previewState === "thinking") {
-      return `Checking ${allUpdates.length} updates for ${formatShortDate(date)}`;
+      return `Checking ${totalUpdatesCount} updates for ${formatShortDate(date)}`;
     }
     if (previewState === "listening") {
       return suggestedPrompts[0] ?? `${dayUpdates.length} updates ready`;
