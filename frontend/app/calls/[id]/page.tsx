@@ -1,130 +1,218 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
-import { getJSON } from "@/lib/api";
+import { Tag, callTone } from "@/components/Tags";
+import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
+import { ApiError, getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
-import { Tag, callTone } from "@/components/Tags";
-import type { CallRecord, UpdateRow } from "@/lib/types";
+import { SOURCE_LABEL } from "@/lib/labels";
+import { hasPermission } from "@/lib/rbac";
+import type { CallDetail } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-type Props = { params: { id: string } };
+const METHOD: Record<string, string> = {
+  bolna: "Bolna post-call extraction, validated against the schema and rule 2",
+  llm: "LLM extraction, validated against the schema and rule 2",
+  rules: "Deterministic rules (offline fallback)",
+  seed: "Seeded demo history",
+};
 
-export default async function CallViewPage({ params }: Props) {
+function Turns({ transcript }: { transcript: string }) {
+  const turns = transcript.split("\n").filter((l) => l.trim());
+  return (
+    <div className="transcript">
+      {turns.map((line, i) => {
+        const m = line.match(/^\s*(assistant|user|agent|employee)\s*:\s*(.*)$/i);
+        const speaker = m ? (m[1].toLowerCase() === "user" || m[1].toLowerCase() === "employee" ? "user" : "assistant") : "user";
+        return (
+          <p key={i} data-speaker={speaker}>
+            <span className="who">{speaker === "user" ? "Engineer" : "Standly agent"}</span>
+            {m ? m[2] : line}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+function List({ items, tone }: { items: string[]; tone?: "neg" | "warn" }) {
+  if (items.length === 0) return <span className="cell-muted">None</span>;
+  return (
+    <span className="chips">
+      {items.map((t, i) => (
+        <span key={i} className="chip" data-tone={tone}>{t}</span>
+      ))}
+    </span>
+  );
+}
+
+export default async function ConversationPage({ params }: { params: { id: string } }) {
   const { session, cookieHeader } = await requireSession(`/calls/${params.id}`);
   const callId = Number(params.id);
   if (!Number.isFinite(callId)) notFound();
 
-  let call: CallRecord;
+  let call: CallDetail;
   try {
-    call = await getJSON<CallRecord>(`/api/calls/${callId}`, cookieHeader);
+    call = await getJSON<CallDetail>(`/api/calls/${callId}`, cookieHeader);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("403")) {
-      return (
-        <AccessRestricted
-          roleLabel={session.roleLabel}
-          missingPermission="calls:read_all"
-          resource={`Call #${callId}`}
-        />
-      );
+    if (err instanceof ApiError && err.status === 403) {
+      return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all" resource={`Call #${callId}`} />;
     }
     notFound();
   }
-
-  const updates = await getJSON<UpdateRow[]>("/api/updates", cookieHeader).catch(() => [] as UpdateRow[]);
-  const extracted = updates.find((u) => u.call_id === call.id) ?? null;
+  const u = call.update;
+  const own = call.employee_name.toLowerCase() === session.name.toLowerCase();
+  const canCorrect = own || hasPermission(session.permissions, "commitments:verify");
 
   return (
     <div className="stack-lg">
       <div>
-        <Link href="/calls" className="back-pill">
-          ← All calls
-        </Link>
+        <Link href="/calls" className="back-pill">← All calls</Link>
       </div>
 
-      <header className="hero-panel">
-        <div className="page-meta">
-          <span className="mono">Call #{call.id}</span>
-          <Tag tone={callTone(call.status)}>{formatLabel(call.status)}</Tag>
-          <span className="mono">{formatStamp(call.created_at)}</span>
+      <header className="page-head">
+        <div>
+          <span className="eyebrow">
+            Call #{call.id} · {formatShortDate(call.call_date)} · <span className="source-badge" data-source={call.source}>{SOURCE_LABEL[call.source]}</span>
+          </span>
+          <h1>{call.employee_name}</h1>
+          <p className="lede">
+            {call.source === "simulated"
+              ? "Simulated call: an illustrative script sent through the real signed-webhook pipeline. No phone was dialled."
+              : call.source === "seed"
+              ? "Seeded history: a structured update loaded from the demo seed. There is no recording or transcript."
+              : "Live call placed through Bolna."}
+          </p>
         </div>
-        <h1>{call.employee_name}</h1>
-        {call.execution_id ? <div className="cell-sub">Bolna execution {call.execution_id}</div> : null}
       </header>
 
+      <section className="panel">
+        <dl className="field-grid">
+          <dt>Status</dt>
+          <dd><Tag tone={callTone(call.status)}>{formatLabel(call.status)}</Tag> <span className="cell-muted">provider: {call.provider_status ?? "–"}</span></dd>
+          <dt>Execution id</dt>
+          <dd className="mono">{call.execution_id}</dd>
+          <dt>Duration</dt>
+          <dd className="mono">{call.duration_seconds != null ? `${Math.round(call.duration_seconds)} s` : "–"}</dd>
+          <dt>Processing</dt>
+          <dd>{formatLabel(call.processing_status)}{call.processing_error ? ` · ${call.processing_error}` : ""}</dd>
+          <dt>Webhook events</dt>
+          <dd>
+            {call.webhook_events.length === 0 ? (
+              <span className="cell-muted">None received{call.last_synced_at ? ` · last synced ${formatStamp(call.last_synced_at)}` : ""}</span>
+            ) : (
+              <span className="chips">
+                {call.webhook_events.map((w) => (
+                  <span key={w.event_id} className="chip mono">{w.provider_status} → {w.result ?? "pending"}</span>
+                ))}
+              </span>
+            )}
+          </dd>
+        </dl>
+      </section>
+
       <div className="call-split">
-        <section className="panel">
-          <h2>Transcript</h2>
+        <section className="panel" aria-labelledby="tr-h">
+          <div className="panel-head">
+            <h2 id="tr-h">Transcript</h2>
+            <span className="count">redacted · access logged</span>
+          </div>
           {call.transcript ? (
-            <pre className="transcript-pre">{call.transcript}</pre>
+            <Turns transcript={call.transcript} />
           ) : (
             <div className="callout-dashed">
-              <strong>No transcript stored for this call</strong>
-              {extracted ? (
-                <p style={{ margin: "8px 0 0" }}>
-                  The structured update #{extracted.id} from {formatShortDate(extracted.update_date)} is shown beside this panel.
-                </p>
-              ) : null}
+              {call.transcript_purged_at
+                ? `Transcript deleted on ${formatStamp(call.transcript_purged_at)} under the retention policy. The structured update is kept.`
+                : "No transcript stored for this call."}
             </div>
           )}
         </section>
 
-        <section className="panel">
-          <h2>Extracted update</h2>
-          {!extracted ? (
-            <div className="empty-box">No update linked to call #{call.id}</div>
+        <section className="panel" aria-labelledby="ex-h">
+          <div className="panel-head">
+            <h2 id="ex-h">Structured update</h2>
+            {u ? <span className="count">#{u.id}{u.corrected ? " · corrected" : ""}</span> : null}
+          </div>
+          {!u ? (
+            <div className="empty-box">No update: nobody spoke, or the call did not complete.</div>
           ) : (
-            <dl className="kv-list">
-              <div>
-                <dt>Update</dt>
-                <dd className="mono">
-                  #{extracted.id} · {formatShortDate(extracted.update_date)}
-                </dd>
-              </div>
-              {extracted.yesterday_update && (
-                <div>
-                  <dt>Yesterday</dt>
-                  <dd>{extracted.yesterday_update}</dd>
-                </div>
-              )}
-              <div>
-                <dt>Commitment status</dt>
-                <dd>
-                  <Tag>{formatLabel(extracted.previous_commitment_status)}</Tag>
-                </dd>
-              </div>
-              {extracted.today_plan && (
-                <div>
-                  <dt>Today</dt>
-                  <dd>{extracted.today_plan}</dd>
-                </div>
-              )}
-              <div>
+            <>
+              <dl className="field-grid">
+                <dt>Yesterday</dt>
+                <dd>{u.yesterday_update ?? <span className="cell-muted">Not stated</span>}</dd>
+                <dt>Follow-up (overall)</dt>
+                <dd><Tag>{formatLabel(u.previous_commitment_status)}</Tag></dd>
+                <dt>Today</dt>
+                <dd>{u.today_plan ?? <span className="cell-muted">Not stated</span>}</dd>
                 <dt>Blockers</dt>
-                <dd>{extracted.blockers.length > 0 ? extracted.blockers.join("; ") : "None"}</dd>
-              </div>
-              {extracted.dependencies.length > 0 && (
-                <div>
-                  <dt>Dependencies</dt>
-                  <dd>{extracted.dependencies.join("; ")}</dd>
-                </div>
-              )}
-              {extracted.uncertain_dependencies.length > 0 && (
-                <div>
-                  <dt>Uncertain</dt>
-                  <dd>{extracted.uncertain_dependencies.join("; ")}</dd>
-                </div>
-              )}
-              <div>
-                <dt>Method</dt>
-                <dd>{formatLabel(extracted.extraction_method)}</dd>
-              </div>
-            </dl>
+                <dd><List items={u.blockers} tone="neg" /></dd>
+                <dt>Dependencies</dt>
+                <dd><List items={u.dependencies} tone="warn" /></dd>
+                <dt>Uncertain links</dt>
+                <dd><List items={u.uncertain_dependencies} /></dd>
+                <dt>Expected date</dt>
+                <dd>{u.expected_date ? formatShortDate(u.expected_date) : <span className="cell-muted">None</span>}</dd>
+                <dt>Extraction</dt>
+                <dd>{METHOD[u.extraction_method] ?? u.extraction_method}</dd>
+                {u.notes ? (
+                  <>
+                    <dt>Review notes</dt>
+                    <dd>{u.notes}</dd>
+                  </>
+                ) : null}
+              </dl>
+              {canCorrect ? <div style={{ marginTop: 16 }}><UpdateCorrectionForm update={u} /></div> : null}
+            </>
           )}
         </section>
       </div>
+
+      {u ? (
+        <div className="call-split">
+          <section className="panel">
+            <div className="panel-head"><h2>Commitments this call changed</h2><span className="count">{call.commitment_events?.length ?? 0}</span></div>
+            {call.commitment_events?.length ? (
+              <ul className="side-list">
+                {call.commitment_events.map((e) => (
+                  <li key={e.id}>
+                    <span className="side-title">{e.description}</span>
+                    <span className="side-sub">{formatLabel(e.status)} · {e.note}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="empty-box">No commitment changed.</div>
+            )}
+          </section>
+          <section className="panel">
+            <div className="panel-head"><h2>Promises recorded</h2><span className="count">{call.promises?.length ?? 0}</span></div>
+            {call.promises?.length ? (
+              <ul className="side-list">
+                {call.promises.map((p) => (
+                  <li key={p.id}>
+                    <span className="side-title">To {p.beneficiary_name}: {p.subject}</span>
+                    <span className="side-sub">due {p.due_time ? `${p.due_time}, ` : ""}{formatShortDate(p.due_date)} · {p.state}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="empty-box">No ETA given to a teammate on this call.</div>
+            )}
+            {call.corrections?.length ? (
+              <>
+                <h3 style={{ fontSize: 14, margin: "16px 0 8px" }}>Corrections</h3>
+                <ul className="history-list">
+                  {call.corrections.map((c, i) => (
+                    <li key={i}><strong>{c.field}</strong> by {c.corrected_by} · {formatStamp(c.created_at)}</li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

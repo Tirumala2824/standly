@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import LoginForm from "@/components/LoginForm";
-import { getJSON } from "@/lib/api";
+import { getJSONOr } from "@/lib/api";
 import { getSessionFromBackend } from "@/lib/auth";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
 
@@ -17,6 +17,7 @@ type AccountsPayload = {
     roleLabel: string;
     roleGroup: string;
     roleTone: string;
+    demoPasscode?: string | null;
   }[];
   roles: ResolvedRole[];
   permissions: PermissionDef[];
@@ -28,7 +29,8 @@ export default async function LoginPage({ searchParams }: { searchParams: { next
     redirect(searchParams.next?.startsWith("/") ? searchParams.next : "/");
   }
 
-  const data = await getJSON<AccountsPayload>("/api/auth/accounts");
+  // The account picker exists only in demo mode; elsewhere the backend returns 404 and a plain form is shown.
+  const data = await getJSONOr<AccountsPayload>("/api/auth/accounts", "", { accounts: [], roles: [], permissions: [] });
 
   return (
     <LoginForm
