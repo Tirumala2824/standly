@@ -1,0 +1,1 @@
+"""Standly AI & Skills Microservice."""

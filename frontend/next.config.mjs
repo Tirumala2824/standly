@@ -1,4 +1,4 @@
-// Proxy: every /api/* browser request forwards directly to FastAPI (single source of truth).
+// Proxy: every /api/* browser request forwards directly to the Rust primary API.
 const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
 const isProd = process.env.NODE_ENV === "production";
 
@@ -30,6 +30,7 @@ const securityHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },
