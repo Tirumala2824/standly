@@ -652,6 +652,25 @@ def require_employee_in_scope(
         raise HTTPException(404, "employee not found")
 
 
+def require_role_update_in_scope(
+    conn: sqlite3.Connection,
+    user: dict[str, Any],
+    role_text: str | None,
+    employee_name: str,
+) -> None:
+    """Ensure a target employee role string remains within the caller's RBAC visibility and scope."""
+    matched = classify_employee_role(conn, role_text)
+    target = {
+        "name": employee_name,
+        "team": parse_team(role_text),
+        "roleId": matched["id"],
+        "roleLabel": matched["label"],
+    }
+    allowed, reason = evaluate_visibility(user, target)
+    if not allowed:
+        raise HTTPException(403, reason or "Forbidden: target role is outside your RBAC scope")
+
+
 def require_commitment_in_scope(
     conn: sqlite3.Connection,
     user: dict[str, Any],

@@ -91,6 +91,13 @@ def edit_employee(
         if k in EDITABLE and (v is not None or k == "skip_date")
     }
     if changes:
+        if "role" in changes:
+            rbac.require_role_update_in_scope(
+                conn,
+                user,
+                body.role,
+                str(changes.get("name", before["name"])),
+            )
         if "consent" in changes:
             changes["consent_updated_at"] = "now"
         assignments = ", ".join(f"{k} = datetime('now')" if k == "consent_updated_at" else f"{k} = ?" for k in changes)

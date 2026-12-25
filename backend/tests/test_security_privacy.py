@@ -438,3 +438,115 @@ def test_cors_preflight_enforces_explicit_methods_and_headers(tmp_path, monkeypa
         },
     )
     assert disallowed_header.status_code == 400
+
+
+def test_edit_employee_enforces_rbac_scope_and_role_visibility(tmp_path, monkeypatch):
+    tc, db_path = _seeded_client(tmp_path, monkeypatch)
+
+    # Seed one Backend Development employee and one Frontend Development employee.
+    c = connect(db_path)
+    be_emp_id = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role, calling_window_start) "
+            "VALUES (1, 'Kiran Patel', '+91-90000-0101', 1, 'Backend Engineer · Backend Development', '10:00')"
+        ).lastrowid
+    )
+    fe_emp_id = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role, calling_window_start) "
+            "VALUES (1, 'Sneha Iyer', '+91-90000-0102', 1, 'Senior React Developer · Frontend Development', '10:00')"
+        ).lastrowid
+    )
+    c.commit()
+    c.close()
+
+    # Create a custom team-scoped role with team:manage via POST /api/rbac/roles.
+    assert tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"}).status_code == 200
+    role_resp = tc.post(
+        "/api/rbac/roles",
+        json={
+            "id": "be_team_mgr",
+            "label": "Backend Team Manager",
+            "group": "custom",
+            "tier": 50,
+            "inherits": ["team_lead"],
+            "scope": "team",
+            "visibleRoleIds": ["be_team_mgr", "team_lead", "team"],
+            "permissions": ["team:manage"],
+        },
+    )
+    assert role_resp.status_code == 201
+
+    c = connect(db_path)
+    c.execute(
+        """INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, source)
+           VALUES ('org-be-mgr', 'Ananya Verma', 'be.mgr@technova.example', 'Backend Team Manager',
+                   'Backend Development', 'be_team_mgr', ?, 'policy_directory')""",
+        (rbac.hash_secret("be-mgr-pass"),),
+    )
+    c.commit()
+    c.close()
+
+    # Log in as the team-scoped Backend Development manager.
+    mgr = TestClient(create_app())
+    assert mgr.post("/api/auth/login", json={"email": "be.mgr@technova.example", "passcode": "be-mgr-pass"}).status_code == 200
+
+    # Out-of-scope Frontend employee must return 404 and leave the database unmodified.
+    out_of_scope = mgr.patch(
+        f"/api/employees/{fe_emp_id}",
+        json={"calling_window_start": "09:30", "consent": False},
+    )
+    assert out_of_scope.status_code == 404
+    c = connect(db_path)
+    fe_row = c.execute("SELECT calling_window_start, consent FROM employees WHERE id = ?", (fe_emp_id,)).fetchone()
+    assert fe_row["calling_window_start"] == "10:00"
+    assert bool(fe_row["consent"]) is True
+    c.close()
+
+    # In-scope Backend employee update (including an in-scope role) succeeds with 200.
+    in_scope = mgr.patch(
+        f"/api/employees/{be_emp_id}",
+        json={"calling_window_start": "09:30", "role": "Senior Backend Engineer · Backend Development"},
+    )
+    assert in_scope.status_code == 200
+    assert in_scope.json()["calling_window_start"] == "09:30"
+    assert in_scope.json()["role"] == "Senior Backend Engineer · Backend Development"
+
+    # Reclassifying an in-scope employee into a hidden role tier must be rejected with 403.
+    hidden_tier = mgr.patch(
+        f"/api/employees/{be_emp_id}",
+        json={"role": "VP of Engineering · Backend Development"},
+    )
+    assert hidden_tier.status_code == 403
+
+    # Reclassifying an in-scope employee into another team must be rejected with 403.
+    other_team = mgr.patch(
+        f"/api/employees/{be_emp_id}",
+        json={"role": "Backend Engineer · Frontend Development"},
+    )
+    assert other_team.status_code == 403
+
+    # Dropping the team suffix (leaving the employee unassigned) must also be rejected with 403.
+    no_team = mgr.patch(
+        f"/api/employees/{be_emp_id}",
+        json={"role": "Backend Engineer"},
+    )
+    assert no_team.status_code == 403
+
+    c = connect(db_path)
+    be_row = c.execute("SELECT role FROM employees WHERE id = ?", (be_emp_id,)).fetchone()
+    assert be_row["role"] == "Senior Backend Engineer · Backend Development"
+    c.close()
+
+    # Default director (scope=all, visibleRoleIds=['*']) retains full update capability.
+    director = TestClient(create_app())
+    assert director.post(
+        "/api/auth/login",
+        json={"email": "director.platform@technova.example", "passcode": "exec-dir"},
+    ).status_code == 200
+    dir_patch = director.patch(
+        f"/api/employees/{fe_emp_id}",
+        json={"role": "VP of Engineering · Frontend Development"},
+    )
+    assert dir_patch.status_code == 200
+    assert dir_patch.json()["role"] == "VP of Engineering · Frontend Development"
