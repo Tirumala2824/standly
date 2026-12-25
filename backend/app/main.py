@@ -9,7 +9,13 @@ from . import config
 from .db import connect, init_db
 from .routes import auth, calls, data, demo, employees, me, rbac, voice, webhooks
 from .services import privacy
-from .services.rbac import check_production_secrets, seed_rbac_defaults
+from .services.rbac import (
+    check_production_secrets,
+    cleanup_expired_login_attempts,
+    cleanup_expired_sessions,
+    seed_rbac_defaults,
+    validate_production_cors,
+)
 
 
 def _configure_logging() -> None:
@@ -26,6 +32,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     conn = connect(config.settings.db_path)
     init_db(conn)
     seed_rbac_defaults(conn)
+    cleanup_expired_sessions(conn)
+    cleanup_expired_login_attempts(conn)
     privacy.purge_transcripts(conn, config.today_ist(), config.settings.transcript_retention_days)
     conn.close()
     logging.getLogger("standly").info(
@@ -37,6 +45,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     _configure_logging()
+    if config.settings.is_production:
+        validate_production_cors(config.settings.cors_origins)
     app = FastAPI(title="Standly API", version="3.0.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,

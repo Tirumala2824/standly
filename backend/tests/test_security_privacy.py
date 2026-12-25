@@ -141,3 +141,248 @@ def test_engineer_self_service_view_correct_skip_export_and_withdraw(client):
 def test_reading_role_policy_requires_a_session(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "settings", config.Settings(db_path=tmp_path / "r.db"))
     assert TestClient(create_app()).get("/api/rbac/roles").status_code == 401
+
+
+def test_invalid_standly_mode_fails_closed_and_seeds_nothing(monkeypatch, tmp_path):
+    monkeypatch.setenv("STANDLY_MODE", "prod")
+    with pytest.raises(rbac.InsecureConfiguration):
+        config.Settings(db_path=tmp_path / "bad.db")
+    with pytest.raises(rbac.InsecureConfiguration):
+        config.Settings(db_path=tmp_path / "bad.db", mode="prod")
+    assert not (tmp_path / "bad.db").exists()
+
+
+@pytest.mark.parametrize(
+    "session_secret,webhook_secret,cors_origins",
+    [
+        ("x", "w" * 32, ("https://standly.example.com",)),
+        ("s" * 32, "y", ("https://standly.example.com",)),
+        ("s" * 31, "w" * 32, ("https://standly.example.com",)),
+        (" " * 32, "w" * 32, ("https://standly.example.com",)),
+        ("s" * 32, "w" * 32, ("*",)),
+        ("s" * 32, "w" * 32, ()),
+        ("s" * 32, "w" * 32, ("http://standly.example.com",)),
+        ("s" * 32, "w" * 32, ("https://localhost:3000",)),
+        ("s" * 32, "w" * 32, ("https://127.0.0.1:3000",)),
+        ("s" * 32, "w" * 32, ("https://standly.example.com/subpath",)),
+    ],
+)
+def test_production_rejects_weak_secrets_and_insecure_cors(
+    monkeypatch, tmp_path, session_secret, webhook_secret, cors_origins
+):
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(
+            db_path=tmp_path / "prod.db",
+            mode="production",
+            session_secret=session_secret,
+            bolna_webhook_secret=webhook_secret,
+            cors_origins=cors_origins,
+        ),
+    )
+    with pytest.raises(rbac.InsecureConfiguration):
+        rbac.check_production_secrets()
+
+
+def test_production_create_app_rejects_wildcard_cors_and_accepts_valid_https(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(
+            db_path=tmp_path / "prod.db",
+            mode="production",
+            session_secret="s" * 32,
+            bolna_webhook_secret="w" * 32,
+            cors_origins=("*",),
+        ),
+    )
+    with pytest.raises(rbac.InsecureConfiguration):
+        create_app()
+
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(
+            db_path=tmp_path / "prod.db",
+            mode="production",
+            session_secret="s" * 32,
+            bolna_webhook_secret="w" * 32,
+            cors_origins=("https://standly.example.com",),
+        ),
+    )
+    rbac.check_production_secrets()
+    assert create_app() is not None
+
+
+def _seeded_client(tmp_path, monkeypatch, proxy_hops: int = 0) -> tuple[TestClient, Path]:
+    db_path = tmp_path / "auth.db"
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(db_path=db_path, mode="local", bolna_api_key=None, proxy_hops=proxy_hops),
+    )
+    c = connect(db_path)
+    init_db(c)
+    rbac.seed_rbac_defaults(c)
+    c.close()
+    return TestClient(create_app()), db_path
+
+
+def test_sessions_store_sha256_hash_and_cleanup_expired_rows(tmp_path, monkeypatch):
+    tc, db_path = _seeded_client(tmp_path, monkeypatch)
+    res = tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"})
+    assert res.status_code == 200
+    raw_token = res.cookies.get(rbac.SESSION_COOKIE)
+    assert raw_token
+
+    c = connect(db_path)
+    rows = c.execute("SELECT token_hash, account_id, expires_at, revoked_at FROM auth_sessions").fetchall()
+    assert len(rows) == 1
+    assert rows[0]["token_hash"] == rbac.hash_session_token(raw_token)
+    assert rows[0]["token_hash"] != raw_token
+    assert rows[0]["revoked_at"] is None
+
+    expired_token = rbac.create_session(c, "org-exec-01", ttl_seconds=-10)
+    c.close()
+    assert TestClient(create_app()).get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {expired_token}"}
+    ).status_code == 401
+
+    c = connect(db_path)
+    assert rbac.cleanup_expired_sessions(c) == 1
+    assert c.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == 1
+    c.close()
+
+
+def test_demoted_account_loses_permissions_on_next_request(tmp_path, monkeypatch):
+    tc, db_path = _seeded_client(tmp_path, monkeypatch)
+    assert tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"}).status_code == 200
+    before = tc.get("/api/auth/me")
+    assert before.status_code == 200
+    assert before.json()["roleId"] == "c_level"
+    assert "roles:manage" in before.json()["permissions"]
+
+    c = connect(db_path)
+    c.execute("UPDATE auth_accounts SET role_id = 'team' WHERE email = 'cto@technova.example'")
+    c.commit()
+    c.close()
+
+    after = tc.get("/api/auth/me")
+    assert after.status_code == 200
+    assert after.json()["roleId"] == "team"
+    assert "roles:manage" not in after.json()["permissions"]
+
+
+def test_logout_and_account_deletion_revoke_cookie_and_bearer(tmp_path, monkeypatch):
+    tc, db_path = _seeded_client(tmp_path, monkeypatch)
+    res = tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"})
+    assert res.status_code == 200
+    token = res.cookies.get(rbac.SESSION_COOKIE)
+    assert token
+
+    fresh = TestClient(create_app())
+    assert fresh.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert tc.post("/api/auth/logout").status_code == 200
+    assert fresh.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    fresh.cookies.set(rbac.SESSION_COOKIE, token)
+    assert fresh.get("/api/auth/me").status_code == 401
+    fresh.cookies.clear()
+
+    res2 = tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"})
+    assert res2.status_code == 200
+    token2 = res2.cookies.get(rbac.SESSION_COOKIE)
+    assert token2
+
+    c = connect(db_path)
+    c.execute("DELETE FROM auth_accounts WHERE email = 'cto@technova.example'")
+    c.commit()
+    c.close()
+
+    assert tc.get("/api/auth/me").status_code == 401
+    assert fresh.get("/api/auth/me", headers={"Authorization": f"Bearer {token2}"}).status_code == 401
+
+
+def test_cookie_flags_are_proxy_gated_on_login_and_logout(tmp_path, monkeypatch):
+    tc0, _ = _seeded_client(tmp_path / "h0", monkeypatch, proxy_hops=0)
+    login0 = tc0.post(
+        "/api/auth/login",
+        json={"email": "cto@technova.example", "passcode": "exec-cto"},
+        headers={"x-forwarded-proto": "https"},
+    )
+    assert login0.status_code == 200
+    login0_cookie = login0.headers.get("set-cookie", "")
+    assert "httponly" in login0_cookie.lower()
+    assert "samesite=lax" in login0_cookie.lower()
+    assert "secure" not in login0_cookie.lower()
+
+    logout0 = tc0.post("/api/auth/logout", headers={"x-forwarded-proto": "https"})
+    assert logout0.status_code == 200
+    logout0_cookie = logout0.headers.get("set-cookie", "")
+    assert "httponly" in logout0_cookie.lower()
+    assert "samesite=lax" in logout0_cookie.lower()
+    assert "secure" not in logout0_cookie.lower()
+
+    tc1, _ = _seeded_client(tmp_path / "h1", monkeypatch, proxy_hops=1)
+    login1 = tc1.post(
+        "/api/auth/login",
+        json={"email": "cto@technova.example", "passcode": "exec-cto"},
+        headers={"x-forwarded-proto": "https"},
+    )
+    assert login1.status_code == 200
+    login1_cookie = login1.headers.get("set-cookie", "")
+    assert "httponly" in login1_cookie.lower()
+    assert "secure" in login1_cookie.lower()
+
+    logout1 = tc1.post("/api/auth/logout", headers={"x-forwarded-proto": "https"})
+    assert logout1.status_code == 200
+    logout1_cookie = logout1.headers.get("set-cookie", "")
+    assert "httponly" in logout1_cookie.lower()
+    assert "secure" in logout1_cookie.lower()
+
+
+def test_login_throttling_returns_429_with_retry_after_and_respects_proxy_hops(tmp_path, monkeypatch):
+    tc, _ = _seeded_client(tmp_path / "email", monkeypatch, proxy_hops=0)
+    statuses = []
+    retry_after = None
+    for _ in range(10):
+        resp = tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "wrong"})
+        statuses.append(resp.status_code)
+        if resp.status_code == 429:
+            retry_after = resp.headers.get("retry-after")
+            break
+    assert 429 in statuses and len(statuses) < 10
+    assert retry_after is not None and int(retry_after) >= 1
+
+    # Rotating X-Forwarded-For with proxy_hops=0 must not bypass per-IP throttling.
+    tc_ip, _ = _seeded_client(tmp_path / "ip", monkeypatch, proxy_hops=0)
+    ip_statuses = []
+    for i in range(10):
+        resp = tc_ip.post(
+            "/api/auth/login",
+            json={"email": f"user{i}@technova.example", "passcode": "wrong"},
+            headers={"x-forwarded-for": f"203.0.113.{i + 1}"},
+        )
+        ip_statuses.append(resp.status_code)
+        if resp.status_code == 429:
+            assert int(resp.headers["retry-after"]) >= 1
+            break
+    assert 429 in ip_statuses and len(ip_statuses) < 10
+
+
+def test_unknown_email_login_runs_constant_time_scrypt(tmp_path, monkeypatch):
+    tc, _ = _seeded_client(tmp_path, monkeypatch, proxy_hops=0)
+    calls: list[str] = []
+    real_verify = rbac.verify_secret
+
+    def _spy(secret: str, stored: str) -> bool:
+        calls.append(stored)
+        return real_verify(secret, stored)
+
+    monkeypatch.setattr(rbac, "verify_secret", _spy)
+    r_known = tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "wrong"})
+    r_unknown = tc.post("/api/auth/login", json={"email": "nobody@technova.example", "passcode": "wrong"})
+    assert r_known.status_code == 401 and r_unknown.status_code == 401
+    assert len(calls) == 2
+    assert calls[1] == rbac.DUMMY_PASSCODE_HASH
+
