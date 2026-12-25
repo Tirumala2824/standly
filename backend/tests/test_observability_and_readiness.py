@@ -109,7 +109,7 @@ def test_webhook_newline_event_key_produces_single_escaped_json_log_line(tmp_pat
             db_path=tmp_path / "webhook_logs.db",
             mode="local",
             bolna_api_key=None,
-            bolna_webhook_secret="test-secret",
+            bolna_webhook_secret="test",
         ),
     )
     handler, stream = _capture_json_logs()
@@ -122,7 +122,7 @@ def test_webhook_newline_event_key_produces_single_escaped_json_log_line(tmp_pat
                 "/api/webhooks/bolna",
                 json=payload,
                 headers={
-                    "X-Standly-Webhook-Secret": "test-secret",
+                    "X-Standly-Webhook-Secret": "test",
                     "X-Request-ID": "wh-corr-999",
                 },
             )

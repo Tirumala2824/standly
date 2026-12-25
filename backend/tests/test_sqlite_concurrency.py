@@ -324,7 +324,7 @@ def test_webhook_and_correction_materialize_insights_before_next_read(tmp_path, 
     c.execute("INSERT INTO calls (employee_id, execution_id, status, call_date) VALUES (?, 'ex-p', 'queued', '2026-12-18')", (priya,))
     c.commit()
 
-    secret = "test-secret"
+    secret = "test"
     p1 = json.dumps({
         "id": "ex-r",
         "status": "completed",
@@ -413,7 +413,7 @@ def test_parallel_dashboard_reads_and_concurrent_webhook_writes(tmp_path, monkey
     def run_webhook(idx: int) -> str:
         c = db.connect(db_path)
         try:
-            secret = "par-secret"
+            secret = "test"
             payload = json.dumps({
                 "id": f"par-ex-{idx}",
                 "status": "completed",
