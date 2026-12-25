@@ -88,7 +88,8 @@ def load_into(conn: sqlite3.Connection, seed_file: Path = SEED_FILE) -> dict[str
 
     # Materialise insights day by day so first-seen dates do not depend on what was viewed first.
     for day in sorted({e["date"] for e in entries} | ({data["demo_date"]} if data.get("demo_date") else set())):
-        reports.build_insights(conn, day)
+        reports.sync_insights(conn, day)
+    conn.commit()
     return {"employees": len(ids), "updates": len(entries)}
 
 
@@ -112,8 +113,10 @@ def main() -> None:
     parser.add_argument("--reset", action="store_true", help="delete the existing database first")
     args = parser.parse_args()
     db = config.settings.db_path
-    if args.reset and db.exists():
-        db.unlink()
+    if args.reset:
+        for sidecar in (db, Path(f"{db}-wal"), Path(f"{db}-shm")):
+            if sidecar.exists():
+                sidecar.unlink()
     result = load(db_path=db)
     print(f"Seeded {result['employees']} employees and {result['updates']} updates into {db}")
 

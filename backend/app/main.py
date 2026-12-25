@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import config
 from .db import connect, init_db
 from .routes import auth, calls, data, demo, employees, me, rbac, voice, webhooks
-from .services import privacy
+from .services import privacy, reports
 from .services.rbac import check_production_secrets, seed_rbac_defaults
 
 
@@ -27,6 +27,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     init_db(conn)
     seed_rbac_defaults(conn)
     privacy.purge_transcripts(conn, config.today_ist(), config.settings.transcript_retention_days)
+    reports.sync_insights(conn, config.today_ist())
+    conn.commit()
     conn.close()
     logging.getLogger("standly").info(
         "started mode=%s bolna_live=%s clock=%s", config.settings.mode, config.settings.bolna_live,

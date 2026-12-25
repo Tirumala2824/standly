@@ -62,8 +62,8 @@ def my_consent(body: ConsentIn, user: dict = Depends(rbac.require_session),
     emp = _employee(conn, user)
     conn.execute("UPDATE employees SET consent = ?, consent_updated_at = datetime('now') WHERE id = ?",
                  (int(body.consent), emp["id"]))
-    conn.commit()
     privacy.audit(conn, user["name"], "consent_granted" if body.consent else "consent_withdrawn", "employee", emp["id"], "self-service")
+    conn.commit()
     return {"consent": body.consent}
 
 
@@ -71,8 +71,8 @@ def my_consent(body: ConsentIn, user: dict = Depends(rbac.require_session),
 def my_skip_today(user: dict = Depends(rbac.require_session), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     emp = _employee(conn, user)
     conn.execute("UPDATE employees SET skip_date = ? WHERE id = ?", (today_ist(), emp["id"]))
-    conn.commit()
     privacy.audit(conn, user["name"], "skip_today", "employee", emp["id"], "self-service")
+    conn.commit()
     return {"skip_date": today_ist()}
 
 
@@ -80,6 +80,7 @@ def my_skip_today(user: dict = Depends(rbac.require_session), conn: sqlite3.Conn
 def my_export(user: dict = Depends(rbac.require_session), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     emp = _employee(conn, user)
     privacy.audit(conn, user["name"], "data_exported", "employee", emp["id"], "self-service")
+    conn.commit()
     return {"exported_at": now_ist().isoformat(), **_record(conn, emp)}
 
 
@@ -87,4 +88,5 @@ def my_export(user: dict = Depends(rbac.require_session), conn: sqlite3.Connecti
 def my_deletion_request(user: dict = Depends(rbac.require_session), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     emp = _employee(conn, user)
     privacy.audit(conn, user["name"], "deletion_requested", "employee", emp["id"], "self-service")
+    conn.commit()
     return {"status": "requested", "detail": "An administrator will action this request. Nothing has been deleted yet."}

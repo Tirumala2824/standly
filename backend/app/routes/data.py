@@ -44,6 +44,15 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
     return d
 
 
+def _sync_insight_days(conn: sqlite3.Connection, *dates: str | None) -> None:
+    days = {d for d in dates if d}
+    latest = conn.execute("SELECT MAX(update_date) FROM updates").fetchone()[0]
+    if latest:
+        days.add(latest)
+    for day in sorted(days):
+        reports.sync_insights(conn, day)
+
+
 @router.get("/updates")
 def updates(
     employee_id: int | None = None,
@@ -94,7 +103,9 @@ def correct_update(
             (update_id, field, row[field], stored, user["name"]),
         )
         conn.execute(f"UPDATE updates SET {field} = ?, corrected = 1 WHERE id = ?", (stored, update_id))
+    _sync_insight_days(conn, row["update_date"])
     privacy.audit(conn, user["name"], "update_corrected", "update", update_id, body.note)
+    conn.commit()
     return _decode(conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone())
 
 
@@ -150,10 +161,11 @@ def verify_commitment(
     _commitment_in_scope(conn, user, commitment_id)
     try:
         commit_svc.verify(conn, commitment_id, note=f"verified by {user['name']}", verified_by=user["name"],
-                          event_date=today_ist())
+                          event_date=today_ist(), commit=False)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     privacy.audit(conn, user["name"], "commitment_verified", "commitment", commitment_id)
+    conn.commit()
     return {"id": commitment_id, "verified": True, "verification_method": "lead", "verified_by": user["name"]}
 
 
@@ -166,7 +178,9 @@ def correct_commitment(
 ) -> dict:
     """Fix a wrong commitment match. Stored as a labelled correction."""
     _commitment_in_scope(conn, user, commitment_id)
-    commit_svc.correct_status(conn, commitment_id, body.status, user["name"], body.note, today_ist())
+    commit_svc.correct_status(conn, commitment_id, body.status, user["name"], body.note, today_ist(), commit=False)
+    _sync_insight_days(conn, today_ist())
+    conn.commit()
     return {"id": commitment_id, "status": body.status}
 
 
@@ -205,13 +219,13 @@ def review_insight(
     call, because the lead's request is itself the approval.
     """
     scope = _scope(conn, user)
-    insight = next((i for i in reports.build_insights(conn, body.as_of) if i["id"] == insight_id), None)
+    insight = next((i for i in reports.sync_insights(conn, body.as_of) if i["id"] == insight_id), None)
     if insight is None or not _visible_insight(insight, scope):
         raise HTTPException(404, "insight not found for that date")
     try:
         saved = reviews.record_review(
             conn, insight, body.decision, reviewer_id=user["accountId"], reviewer_name=user["name"],
-            reason=body.reason, note=body.note, edited_summary=body.edited_summary,
+            reason=body.reason, note=body.note, edited_summary=body.edited_summary, commit=False,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -222,7 +236,8 @@ def review_insight(
                                      insight_id=insight_id, target_employee_id=int(emp_id),
                                      payload={"question": question}, created_date=body.as_of)
             if aid is not None and action_svc.get(conn, aid)["state"] == "proposed":
-                action_svc.decide(conn, aid, "approved", user["name"], "requested by the reviewing lead")
+                action_svc.decide(conn, aid, "approved", user["name"], "requested by the reviewing lead", commit=False)
+    conn.commit()
     return saved
 
 
@@ -296,13 +311,16 @@ def add_alias(body: AliasIn, user: dict = Depends(rbac.require_permission(LEAD))
     """Glossary entry from a lead correction ("by 'Sneha' Naveen means Sneha Rao")."""
     if body.employee_id not in _scope(conn, user)["ids"]:
         raise HTTPException(404, "employee not found")
+    alias = body.alias.strip()
     conn.execute(
         "INSERT INTO person_aliases (alias, employee_id, speaker_id, source) VALUES (?, ?, ?, 'lead') "
-        "ON CONFLICT (alias, speaker_id) DO UPDATE SET employee_id = excluded.employee_id",
-        (body.alias.strip(), body.employee_id, body.speaker_id),
+        "ON CONFLICT (alias, COALESCE(speaker_id, -1)) DO UPDATE SET employee_id = excluded.employee_id",
+        (alias, body.employee_id, body.speaker_id),
     )
-    privacy.audit(conn, user["name"], "alias_added", "employee", body.employee_id, body.alias)
-    return {"alias": body.alias.strip(), "employee_id": body.employee_id, "speaker_id": body.speaker_id}
+    _sync_insight_days(conn, today_ist())
+    privacy.audit(conn, user["name"], "alias_added", "employee", body.employee_id, alias)
+    conn.commit()
+    return {"alias": alias, "employee_id": body.employee_id, "speaker_id": body.speaker_id}
 
 
 @router.get("/quality")

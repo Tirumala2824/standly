@@ -35,7 +35,6 @@ def audit(conn: sqlite3.Connection, actor: str, action: str, target_type: str, t
         "INSERT INTO audit_log (actor, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?)",
         (actor, action, target_type, None if target_id is None else str(target_id), detail),
     )
-    conn.commit()
 
 
 def transcript_views(conn: sqlite3.Connection, employee_id: int) -> list[dict]:

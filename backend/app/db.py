@@ -150,8 +150,7 @@ CREATE TABLE IF NOT EXISTS actions (
     decision_note TEXT,
     delivered_call_id INTEGER,
     created_date TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (kind, insight_id, promise_id, target_employee_id)
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 -- Promise graph: who promised what to whom, by when, with the call that recorded it.
 CREATE TABLE IF NOT EXISTS promises (
@@ -175,8 +174,7 @@ CREATE TABLE IF NOT EXISTS person_aliases (
     employee_id INTEGER NOT NULL REFERENCES employees(id),
     speaker_id INTEGER REFERENCES employees(id),   -- NULL = applies to everyone
     source TEXT NOT NULL DEFAULT 'lead',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (alias, speaker_id)
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 -- Human corrections of extracted fields (labelled data for extraction quality).
 CREATE TABLE IF NOT EXISTS corrections (
@@ -290,6 +288,34 @@ def _migrate(conn: sqlite3.Connection) -> None:
         )
         conn.execute("DROP TABLE insight_reviews_v2")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_date ON calls(call_date, employee_id)")
+    # Deduplicate existing NULL-keyed rows before enforcing normalized unique indexes.
+    conn.execute(
+        """DELETE FROM actions
+           WHERE id NOT IN (
+               SELECT MIN(id)
+               FROM actions
+               GROUP BY kind, COALESCE(insight_id, ''), COALESCE(promise_id, -1), COALESCE(target_employee_id, -1)
+           )"""
+    )
+    conn.execute(
+        """CREATE UNIQUE INDEX IF NOT EXISTS uq_actions_logical_key
+           ON actions (kind, COALESCE(insight_id, ''), COALESCE(promise_id, -1), COALESCE(target_employee_id, -1))"""
+    )
+    conn.execute(
+        """DELETE FROM person_aliases
+           WHERE id NOT IN (
+               SELECT MAX(id)
+               FROM person_aliases
+               GROUP BY alias, COALESCE(speaker_id, -1)
+           )"""
+    )
+    conn.execute(
+        """CREATE UNIQUE INDEX IF NOT EXISTS uq_person_aliases_logical_key
+           ON person_aliases (alias, COALESCE(speaker_id, -1))"""
+    )
+
+
+BUSY_TIMEOUT_MS = 5000
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -297,6 +323,9 @@ def connect(path: str | Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -312,5 +341,8 @@ def get_conn() -> Iterator[sqlite3.Connection]:
     conn = connect(config.settings.db_path)
     try:
         yield conn
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
         conn.close()

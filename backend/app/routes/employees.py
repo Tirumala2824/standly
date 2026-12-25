@@ -46,8 +46,8 @@ def create_employee(
         (body.team_id, body.name, body.phone, body.role, int(body.consent), body.calling_window_start,
          body.calling_window_end, body.timezone, body.language),
     )
-    conn.commit()
     privacy.audit(conn, user["name"], "consent_set" if body.consent else "consent_not_given", "employee", cur.lastrowid)
+    conn.commit()
     return _row(conn, int(cur.lastrowid))
 
 
@@ -91,9 +91,9 @@ def edit_employee(
         assignments = ", ".join(f"{k} = datetime('now')" if k == "consent_updated_at" else f"{k} = ?" for k in changes)
         values = [v for k, v in changes.items() if k != "consent_updated_at"]
         conn.execute(f"UPDATE employees SET {assignments} WHERE id = ?", (*values, emp_id))
-        conn.commit()
         if "consent" in changes and bool(changes["consent"]) != before["consent"]:
             privacy.audit(conn, user["name"], "consent_granted" if changes["consent"] else "consent_withdrawn", "employee", emp_id)
+        conn.commit()
     return _row(conn, emp_id)
 
 
@@ -104,6 +104,6 @@ def skip_today(emp_id: int, user: dict = Depends(rbac.require_permission("calls:
     _in_scope(conn, user, emp_id)
     _row(conn, emp_id)
     conn.execute("UPDATE employees SET skip_date = ? WHERE id = ?", (today_ist(), emp_id))
-    conn.commit()
     privacy.audit(conn, user["name"], "skip_today", "employee", emp_id)
+    conn.commit()
     return _row(conn, emp_id)
