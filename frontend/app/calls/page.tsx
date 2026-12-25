@@ -16,7 +16,8 @@ export const dynamic = "force-dynamic";
 
 const SOURCES = ["all", "live", "simulated", "seed"] as const;
 
-export default async function CallsPage({ searchParams }: { searchParams: { source?: string; status?: string } }) {
+export default async function CallsPage({ searchParams }: { searchParams: Promise<{ source?: string; status?: string }> }) {
+  const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/calls");
   const canAll = hasPermission(session.permissions, "calls:read_all");
   const canOwn = hasPermission(session.permissions, "calls:read_own");
@@ -28,8 +29,8 @@ export default async function CallsPage({ searchParams }: { searchParams: { sour
     getJSON<CallRecord[]>("/api/calls", cookieHeader),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);
-  const source = (SOURCES as readonly string[]).includes(searchParams.source ?? "") ? searchParams.source! : "all";
-  const shown = calls.filter((c) => (source === "all" || c.source === source) && (!searchParams.status || c.status === searchParams.status));
+  const source = (SOURCES as readonly string[]).includes(sp.source ?? "") ? sp.source! : "all";
+  const shown = calls.filter((c) => (source === "all" || c.source === source) && (!sp.status || c.status === sp.status));
   const bySource = new Map<string, number>();
   for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
   const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));

@@ -250,6 +250,7 @@ def verify(
     *,
     verified_by: str = "Tech Lead",
     event_date: str | None = None,
+    commit: bool = True,
 ) -> bool:
     """Lead verification (rule 4). Only a reported-done commitment can be verified."""
     row = conn.execute("SELECT status FROM commitments WHERE id = ?", (commitment_id,)).fetchone()
@@ -263,7 +264,8 @@ def verify(
         (verified_by, commitment_id),
     )
     _event(conn, commitment_id, "verified", note, None, event_date, actor=verified_by)
-    conn.commit()
+    if commit:
+        conn.commit()
     return True
 
 
@@ -274,6 +276,8 @@ def correct_status(
     actor: str,
     note: str | None = None,
     event_date: str | None = None,
+    *,
+    commit: bool = True,
 ) -> bool:
     """A lead fixes a wrong match (feedback loop, MVP M4). Stored as an event and a correction label."""
     if status not in ("open", "in_progress", "reported_done"):
@@ -292,7 +296,8 @@ def correct_status(
             "INSERT INTO corrections (update_id, field, old_value, new_value, corrected_by) VALUES (?, ?, ?, ?, ?)",
             (row["source_update_id"], f"commitment:{commitment_id}:status", row["status"], status, actor),
         )
-    conn.commit()
+    if commit:
+        conn.commit()
     return True
 
 

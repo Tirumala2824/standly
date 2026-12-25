@@ -30,6 +30,9 @@ const securityHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  images: {
+    unoptimized: true,
+  },
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];

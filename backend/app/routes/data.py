@@ -28,15 +28,6 @@ router = APIRouter(prefix="/api", tags=["data"])
 LEAD = "commitments:verify"  # the "lead decisions" permission: review, approve, verify, correct
 
 
-def _scope(conn: sqlite3.Connection, user: dict) -> dict[str, Any]:
-    d = rbac.build_directory(conn, user)
-    return {"ids": d["allowedBackendIds"], "names": d["allowedNames"]}
-
-
-def _visible_insight(ins: dict[str, Any], scope: dict[str, Any]) -> bool:
-    return any(e.lower() in scope["names"] for e in ins["employees"])
-
-
 def _decode(row: sqlite3.Row) -> dict[str, Any]:
     d = dict(row)
     for key in ("blockers", "dependencies", "uncertain_dependencies"):
@@ -45,14 +36,24 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
     return d
 
 
+def _sync_insight_days(conn: sqlite3.Connection, *dates: str | None) -> None:
+    days = {d for d in dates if d}
+    latest = conn.execute("SELECT MAX(update_date) FROM updates").fetchone()[0]
+    if latest:
+        days.add(latest)
+    for day in sorted(days):
+        reports.sync_insights(conn, day)
+
+
 @router.get("/updates")
 def updates(
     employee_id: int | None = None,
     date: Date | None = None,
     user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    allowed_ids = _scope(conn, user)["ids"]
+    allowed_ids = scope["allowedBackendIds"]
     sql = (
         "SELECT u.*, e.name AS employee_name, c.source AS call_source FROM updates u "
         "JOIN employees e ON e.id = u.employee_id LEFT JOIN calls c ON c.id = u.call_id WHERE 1=1"
@@ -75,6 +76,7 @@ def correct_update(
     update_id: int,
     body: UpdateCorrectionIn,
     user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
     """Human correction of extracted fields. Leads may correct anyone in scope; engineers their own."""
@@ -83,7 +85,7 @@ def correct_update(
     if row is None:
         raise HTTPException(404, "update not found")
     own = row["employee_name"].lower() == user["name"].lower()
-    if not own and not (rbac.has_permission(user, LEAD) and int(row["employee_id"]) in _scope(conn, user)["ids"]):
+    if not own and not (rbac.has_permission(user, LEAD) and int(row["employee_id"]) in scope["allowedBackendIds"]):
         raise HTTPException(403, "Only the engineer or a Tech Lead in scope can correct this update")
     changes = body.model_dump(exclude_none=True, exclude={"note"})
     if not changes:
@@ -95,15 +97,21 @@ def correct_update(
             (update_id, field, row[field], stored, user["name"]),
         )
         conn.execute(f"UPDATE updates SET {field} = ?, corrected = 1 WHERE id = ?", (stored, update_id))
+    _sync_insight_days(conn, row["update_date"])
     privacy.audit(conn, user["name"], "update_corrected", "update", update_id, body.note)
+    conn.commit()
     return _decode(conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone())
 
 
 @router.get("/updates/{update_id}/corrections")
-def update_corrections(update_id: int, user: dict = Depends(rbac.require_session),
-                       conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+def update_corrections(
+    update_id: int,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[dict]:
     row = conn.execute("SELECT employee_id FROM updates WHERE id = ?", (update_id,)).fetchone()
-    if row is None or int(row["employee_id"]) not in _scope(conn, user)["ids"]:
+    if row is None or int(row["employee_id"]) not in scope["allowedBackendIds"]:
         raise HTTPException(404, "update not found")
     return [dict(r) for r in conn.execute("SELECT * FROM corrections WHERE update_id = ? ORDER BY id", (update_id,))]
 
@@ -114,9 +122,10 @@ def commitments(
     employee_id: int | None = None,
     include_events: bool = False,
     user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    allowed_ids = _scope(conn, user)["ids"]
+    allowed_ids = scope["allowedBackendIds"]
     if employee_id is not None and employee_id not in allowed_ids:
         raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view commitments for employee {employee_id}')
     day = as_of.isoformat() if as_of is not None else today_ist()
@@ -128,17 +137,14 @@ def commitments(
     return rows
 
 
-def _commitment_in_scope(conn: sqlite3.Connection, user: dict, commitment_id: int) -> sqlite3.Row:
-    row = conn.execute("SELECT employee_id, status FROM commitments WHERE id = ?", (commitment_id,)).fetchone()
-    if row is None or int(row["employee_id"]) not in _scope(conn, user)["ids"]:
-        raise HTTPException(404, "commitment not found")
-    return row
-
-
 @router.get("/commitments/{commitment_id}/events")
-def commitment_events(commitment_id: int, user: dict = Depends(rbac.require_session),
-                      conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
-    _commitment_in_scope(conn, user, commitment_id)
+def commitment_events(
+    commitment_id: int,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[dict]:
+    rbac.require_commitment_in_scope(conn, user, commitment_id, scope=scope)
     return commit_svc.events(conn, commitment_id)
 
 
@@ -146,16 +152,18 @@ def commitment_events(commitment_id: int, user: dict = Depends(rbac.require_sess
 def verify_commitment(
     commitment_id: int,
     user: dict = Depends(rbac.require_permission(LEAD)),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
     """Lead verification. Reported completion is never verified by a voice model or by itself."""
-    _commitment_in_scope(conn, user, commitment_id)
+    rbac.require_commitment_in_scope(conn, user, commitment_id, scope=scope)
     try:
         commit_svc.verify(conn, commitment_id, note=f"verified by {user['name']}", verified_by=user["name"],
-                          event_date=today_ist())
+                          event_date=today_ist(), commit=False)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     privacy.audit(conn, user["name"], "commitment_verified", "commitment", commitment_id)
+    conn.commit()
     return {"id": commitment_id, "verified": True, "verification_method": "lead", "verified_by": user["name"]}
 
 
@@ -164,11 +172,14 @@ def correct_commitment(
     commitment_id: int,
     body: CommitmentStatusIn,
     user: dict = Depends(rbac.require_permission(LEAD)),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
     """Fix a wrong commitment match. Stored as a labelled correction."""
-    _commitment_in_scope(conn, user, commitment_id)
-    commit_svc.correct_status(conn, commitment_id, body.status, user["name"], body.note, today_ist())
+    rbac.require_commitment_in_scope(conn, user, commitment_id, scope=scope)
+    commit_svc.correct_status(conn, commitment_id, body.status, user["name"], body.note, today_ist(), commit=False)
+    _sync_insight_days(conn, today_ist())
+    conn.commit()
     return {"id": commitment_id, "status": body.status}
 
 
@@ -176,20 +187,27 @@ def correct_commitment(
 def insights(
     as_of: Date | None = None,
     user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    scope = _scope(conn, user)
     day = as_of.isoformat() if as_of is not None else today_ist()
-    return [i for i in reports.build_insights(conn, day) if _visible_insight(i, scope)]
+    return [
+        i for i in reports.build_insights(conn, day)
+        if rbac.is_insight_visible(i["employees"], scope["allowedNames"])
+    ]
 
 
 @router.get("/insights/{insight_id}")
-def insight_detail(insight_id: str, as_of: Date | None = None, user: dict = Depends(rbac.require_session),
-                   conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    scope = _scope(conn, user)
+def insight_detail(
+    insight_id: str,
+    as_of: Date | None = None,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
     day = as_of.isoformat() if as_of is not None else today_ist()
     found = next((i for i in reports.build_insights(conn, day) if i["id"] == insight_id), None)
-    if found is None or not _visible_insight(found, scope):
+    if found is None or not rbac.is_insight_visible(found["employees"], scope["allowedNames"]):
         raise HTTPException(404, "insight not found for that date")
     found["actions"] = [a for a in action_svc.list_actions(conn) if a["insight_id"] == insight_id]
     return found
@@ -200,6 +218,7 @@ def review_insight(
     insight_id: str,
     body: InsightReviewIn,
     user: dict = Depends(rbac.require_permission(LEAD)),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
     """Record a lead's decision. Advisory only: nothing is sent to anyone (rule 5).
@@ -207,14 +226,13 @@ def review_insight(
     `clarification_requested` also queues an *approved* follow-up question for the engineer's next
     call, because the lead's request is itself the approval.
     """
-    scope = _scope(conn, user)
-    insight = next((i for i in reports.build_insights(conn, body.as_of) if i["id"] == insight_id), None)
-    if insight is None or not _visible_insight(insight, scope):
+    insight = next((i for i in reports.sync_insights(conn, body.as_of) if i["id"] == insight_id), None)
+    if insight is None or not rbac.is_insight_visible(insight["employees"], scope["allowedNames"]):
         raise HTTPException(404, "insight not found for that date")
     try:
         saved = reviews.record_review(
             conn, insight, body.decision, reviewer_id=user["accountId"], reviewer_name=user["name"],
-            reason=body.reason, note=body.note, edited_summary=body.edited_summary,
+            reason=body.reason, note=body.note, edited_summary=body.edited_summary, commit=False,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -225,23 +243,27 @@ def review_insight(
                                      insight_id=insight_id, target_employee_id=int(emp_id),
                                      payload={"question": question}, created_date=body.as_of)
             if aid is not None and action_svc.get(conn, aid)["state"] == "proposed":
-                action_svc.decide(conn, aid, "approved", user["name"], "requested by the reviewing lead")
+                action_svc.decide(conn, aid, "approved", user["name"], "requested by the reviewing lead", commit=False)
+    conn.commit()
     return saved
 
 
 @router.get("/actions")
-def list_actions(state: str | None = None, user: dict = Depends(rbac.require_session),
-                 conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
-    scope = _scope(conn, user)
+def list_actions(
+    state: str | None = None,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[dict]:
     names = broker.names(conn)
     out = []
     for a in action_svc.list_actions(conn, state):
         people_ids = [a["target_employee_id"]] if a["target_employee_id"] else []
         if a["insight_id"]:
             row = conn.execute("SELECT employees FROM insights WHERE id = ?", (a["insight_id"],)).fetchone()
-            visible = row is not None and any(n.lower() in scope["names"] for n in json.loads(row["employees"]))
+            visible = row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
         else:
-            visible = any(int(i) in scope["ids"] for i in people_ids)
+            visible = any(int(i) in scope["allowedBackendIds"] for i in people_ids)
         if visible:
             a["target_name"] = names.get(a["target_employee_id"]) if a["target_employee_id"] else None
             out.append(a)
@@ -249,9 +271,14 @@ def list_actions(state: str | None = None, user: dict = Depends(rbac.require_ses
 
 
 @router.post("/actions/{action_id}/decision")
-def decide_action(action_id: int, body: ActionDecisionIn, user: dict = Depends(rbac.require_permission(LEAD)),
-                  conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    visible = {a["id"] for a in list_actions(None, user, conn)}
+def decide_action(
+    action_id: int,
+    body: ActionDecisionIn,
+    user: dict = Depends(rbac.require_permission(LEAD)),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    visible = {a["id"] for a in list_actions(None, user, scope, conn)}
     if action_id not in visible:
         raise HTTPException(404, "action not found")
     try:
@@ -261,72 +288,117 @@ def decide_action(action_id: int, body: ActionDecisionIn, user: dict = Depends(r
 
 
 @router.get("/promises")
-def promises(as_of: Date | None = None, user: dict = Depends(rbac.require_session),
-             conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
-    ids = _scope(conn, user)["ids"]
+def promises(
+    as_of: Date | None = None,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[dict]:
+    ids = scope["allowedBackendIds"]
     day = as_of.isoformat() if as_of is not None else today_ist()
     rows = broker.list_promises(conn, day, now_ist())
     return [p for p in rows if int(p["owner_id"]) in ids or int(p["beneficiary_id"]) in ids]
 
 
 @router.post("/promises/{promise_id}/state")
-def promise_state(promise_id: int, body: PromiseStateIn, user: dict = Depends(rbac.require_permission(LEAD)),
-                  conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    if not broker.set_promise_state(conn, promise_id, body.state, user["name"]):
+def promise_state(
+    promise_id: int,
+    body: PromiseStateIn,
+    user: dict = Depends(rbac.require_permission(LEAD)),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    rbac.require_promise_in_scope(conn, user, promise_id, scope=scope)
+    if not broker.set_promise_state(
+        conn,
+        promise_id,
+        body.state,
+        user["name"],
+        allowed_employee_ids=scope["allowedBackendIds"],
+    ):
         raise HTTPException(404, "promise not found")
     return {"id": promise_id, "state": body.state}
 
 
 @router.get("/dependencies/graph")
-def dependency_graph(as_of: Date | None = None, user: dict = Depends(rbac.require_session),
-                     conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+def dependency_graph(
+    as_of: Date | None = None,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
     """Stored dependency edges only: each edge cites the update that states it."""
     day_date = as_of or Date.fromisoformat(today_ist())
     day = day_date.isoformat()
-    scope = _scope(conn, user)
+    allowed_ids = scope["allowedBackendIds"]
     g = dep_svc.graph(reports.load_updates(conn, day), broker.names(conn), day, aliases=people.load_aliases(conn))
-    g["edges"] = [e for e in g["edges"] if e["from_id"] in scope["ids"] or e["to_id"] in scope["ids"]]
+    g["edges"] = [e for e in g["edges"] if e["from_id"] in allowed_ids or e["to_id"] in allowed_ids]
     keep = {e["from_id"] for e in g["edges"]} | {e["to_id"] for e in g["edges"]}
     g["nodes"] = [n for n in g["nodes"] if n["id"] in keep]
     team_of = {int(r["id"]): reports.team_of(r["role"]) for r in conn.execute("SELECT id, role FROM employees")}
     for n in g["nodes"]:
         n["team"] = team_of.get(n["id"], "")
-    g["promises"] = [p for p in promises(day_date, user, conn) if p["state"] == "open"]
+    g["promises"] = [p for p in promises(day_date, user, scope, conn) if p["state"] == "open"]
     return g
 
 
 @router.post("/aliases", status_code=201)
-def add_alias(body: AliasIn, user: dict = Depends(rbac.require_permission(LEAD)),
-              conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+def add_alias(
+    body: AliasIn,
+    user: dict = Depends(rbac.require_permission(LEAD)),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
     """Glossary entry from a lead correction ("by 'Sneha' Naveen means Sneha Rao")."""
-    scope_ids = _scope(conn, user)["ids"]
-    if body.employee_id not in scope_ids:
-        raise HTTPException(404, "employee not found")
-    if body.speaker_id is not None and body.speaker_id not in scope_ids:
-        raise HTTPException(404, "speaker not found")
+    rbac.require_alias_in_scope(conn, user, body.employee_id, body.speaker_id, scope=scope)
+    alias = body.alias.strip()
     conn.execute(
         "INSERT INTO person_aliases (alias, employee_id, speaker_id, source) VALUES (?, ?, ?, 'lead') "
-        "ON CONFLICT (alias, speaker_id) DO UPDATE SET employee_id = excluded.employee_id",
-        (body.alias.strip(), body.employee_id, body.speaker_id),
+        "ON CONFLICT (alias, COALESCE(speaker_id, -1)) DO UPDATE SET employee_id = excluded.employee_id",
+        (alias, body.employee_id, body.speaker_id),
     )
-    privacy.audit(conn, user["name"], "alias_added", "employee", body.employee_id, body.alias)
-    return {"alias": body.alias.strip(), "employee_id": body.employee_id, "speaker_id": body.speaker_id}
+    _sync_insight_days(conn, today_ist())
+    privacy.audit(conn, user["name"], "alias_added", "employee", body.employee_id, alias)
+    conn.commit()
+    return {"alias": alias, "employee_id": body.employee_id, "speaker_id": body.speaker_id}
 
 
 @router.get("/quality")
-def quality(user: dict = Depends(rbac.require_permission(LEAD)), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+def quality(
+    user: dict = Depends(rbac.require_permission(LEAD)),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
     """Review outcomes per insight kind. A measurement of labelled decisions, not a benchmark."""
-    corrections = conn.execute("SELECT field, COUNT(*) AS n FROM corrections GROUP BY field ORDER BY n DESC").fetchall()
-    return {"by_kind": reviews.quality(conn), "corrections": [dict(r) for r in corrections]}
+    allowed_ids = sorted(scope["allowedBackendIds"])
+    if allowed_ids:
+        placeholders = ",".join("?" for _ in allowed_ids)
+        corrections = conn.execute(
+            f"SELECT c.field, COUNT(*) AS n FROM corrections c "
+            f"JOIN updates u ON u.id = c.update_id "
+            f"WHERE u.employee_id IN ({placeholders}) "
+            f"GROUP BY c.field ORDER BY n DESC",
+            allowed_ids,
+        ).fetchall()
+    else:
+        corrections = []
+    return {
+        "by_kind": reviews.quality(conn, allowed_names=scope["allowedNames"]),
+        "corrections": [dict(r) for r in corrections],
+    }
 
 
 @router.get("/timeline")
-def timeline(date: Date | None = None, user: dict = Depends(rbac.require_session),
-             conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+def timeline(
+    date: Date | None = None,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[dict]:
     """Important events of one day: updates with blockers, commitment changes, promises, decisions."""
     day_date = date or Date.fromisoformat(today_ist())
     day = day_date.isoformat()
-    ids = _scope(conn, user)["ids"]
+    ids = scope["allowedBackendIds"]
     events: list[dict] = []
     for u in conn.execute(
         "SELECT u.id, u.employee_id, e.name, u.blockers, u.call_id, c.source, u.created_at FROM updates u "
@@ -348,7 +420,7 @@ def timeline(date: Date | None = None, user: dict = Depends(rbac.require_session
             events.append({"type": "commitment", "at": ev["created_at"], "employee": ev["name"],
                            "update_id": ev["source_update_id"], "commitment_id": ev["commitment_id"],
                            "text": f"{ev['description']} → {ev['status'].replace('_', ' ')}"})
-    for p in promises(day_date, user, conn):
+    for p in promises(day_date, user, scope, conn):
         if p["created_date"] == day:
             events.append({"type": "promise", "at": p["created_at"], "employee": p["owner_name"], "update_id": p["source_update_id"],
                            "text": f"Promised {p['beneficiary_name']}: {p['subject']} by {p['due_time'] or p['due_date']}"})
@@ -360,21 +432,26 @@ def daily_report(
     date: Date | None = None,
     team: str | None = None,
     user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
     report_date = date.isoformat() if date is not None else today_ist()
-    scope = _scope(conn, user)
-    full = reports.build_daily_report(conn, report_date, employee_ids=scope["ids"], team=team)
-    full["insights"] = [i for i in full["insights"] if _visible_insight(i, scope)]
+    full = reports.build_daily_report(conn, report_date, employee_ids=scope["allowedBackendIds"], team=team)
+    full["insights"] = [i for i in full["insights"] if rbac.is_insight_visible(i["employees"], scope["allowedNames"])]
     full["summary"]["insight_count"] = len(full["insights"])
     return full
 
 
 @router.get("/reports/daily.md", response_class=PlainTextResponse)
-def daily_brief_markdown(date: Date | None = None, team: str | None = None, user: dict = Depends(rbac.require_session),
-                         conn: sqlite3.Connection = Depends(get_conn)) -> str:
+def daily_brief_markdown(
+    date: Date | None = None,
+    team: str | None = None,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> str:
     """Shareable brief. Cites update ids and quotes work content only; no phone numbers or transcripts."""
-    r = daily_report(date, team, user, conn)
+    r = daily_report(date, team, user, scope, conn)
     s = r["summary"]
     lines = [
         f"# Standly daily brief · {r['date']}" + (f" · {r['team_filter']}" if r.get("team_filter") else ""),

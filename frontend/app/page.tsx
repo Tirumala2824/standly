@@ -14,17 +14,18 @@ import type { Action, DailyReport, DependencyGraphData, Employee, TimelineEvent,
 
 export const dynamic = "force-dynamic";
 
-type Props = { searchParams: { date?: string; team?: string } };
+type Props = { searchParams: Promise<{ date?: string; team?: string }> };
 
 function pct(n: number, d: number) {
   return d > 0 ? `${Math.round((n / d) * 100)}%` : "0%";
 }
 
 export default async function DashboardPage({ searchParams }: Props) {
+  const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/");
   const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
-  const team = searchParams.team?.trim() || "";
+  const date = isIsoDate(sp.date) ? sp.date : today;
+  const team = sp.team?.trim() || "";
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
   const [report, actions, graph, timeline, updates, employees] = await Promise.all([

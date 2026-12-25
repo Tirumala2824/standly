@@ -48,9 +48,10 @@ function List({ items, tone }: { items: string[]; tone?: "neg" | "warn" }) {
   );
 }
 
-export default async function ConversationPage({ params }: { params: { id: string } }) {
-  const { session, cookieHeader } = await requireSession(`/calls/${params.id}`);
-  const callId = Number(params.id);
+export default async function ConversationPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { session, cookieHeader } = await requireSession(`/calls/${id}`);
+  const callId = Number(id);
   if (!Number.isFinite(callId)) notFound();
 
   let call: CallDetail;
