@@ -18,14 +18,21 @@ import sqlite3
 import time
 from collections.abc import Iterable
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import Depends, HTTPException, Request
 
 from .. import config
+from ..config import InsecureConfiguration
 from ..db import get_conn
 
 SESSION_COOKIE = "standly_session"
 SESSION_TTL_SECONDS = 60 * 60 * 12
+MIN_PRODUCTION_SECRET_LENGTH = 32
+LOGIN_WINDOW_SECONDS = 300
+LOGIN_MAX_FAILURES_PER_EMAIL = 5
+LOGIN_MAX_FAILURES_PER_IP = 8
+_LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
 DEFAULT_PERMISSIONS = [
     ("dashboard:view", "View dashboard"),
@@ -107,18 +114,45 @@ DEFAULT_ACCOUNTS = [
 _EPHEMERAL_SECRET = secrets.token_hex(32)
 
 
-class InsecureConfiguration(RuntimeError):
-    """Raised at startup when production mode lacks a required secret."""
+def validate_production_cors(origins: tuple[str, ...]) -> None:
+    if not origins:
+        raise InsecureConfiguration("production mode requires explicit HTTPS CORS_ORIGINS")
+    for origin in origins:
+        if not origin or "*" in origin:
+            raise InsecureConfiguration("production mode does not allow wildcard or empty CORS_ORIGINS")
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not host:
+            raise InsecureConfiguration(f"production CORS origin must use https: {origin!r}")
+        if host in _LOCALHOST_HOSTS or host.endswith(".localhost"):
+            raise InsecureConfiguration(f"production CORS origin cannot be localhost: {origin!r}")
+        if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+            raise InsecureConfiguration(f"production CORS origin must not include path, query, or fragment: {origin!r}")
 
 
 def check_production_secrets() -> None:
     s = config.settings
+    if s.mode not in config.MODES:
+        raise InsecureConfiguration(f"Invalid STANDLY_MODE={s.mode!r}; expected one of {', '.join(config.MODES)}")
     if not s.is_production:
         return
-    missing = [name for name, value in (("STANDLY_SESSION_SECRET", s.session_secret),
-                                        ("BOLNA_WEBHOOK_SECRET", s.bolna_webhook_secret)) if not value]
+    missing: list[str] = []
+    too_short: list[str] = []
+    for name, value in (
+        ("STANDLY_SESSION_SECRET", s.session_secret),
+        ("BOLNA_WEBHOOK_SECRET", s.bolna_webhook_secret),
+    ):
+        if not value or not value.strip():
+            missing.append(name)
+        elif len(value.strip()) < MIN_PRODUCTION_SECRET_LENGTH:
+            too_short.append(name)
     if missing:
         raise InsecureConfiguration(f"production mode requires {', '.join(missing)}")
+    if too_short:
+        raise InsecureConfiguration(
+            f"production mode requires at least {MIN_PRODUCTION_SECRET_LENGTH} characters for {', '.join(too_short)}"
+        )
+    validate_production_cors(s.cors_origins)
 
 
 def _secret() -> bytes:
@@ -141,6 +175,10 @@ def verify_secret(secret: str, stored: str) -> bool:
     return hmac.compare_digest(digest, expected)
 
 
+# Precomputed dummy scrypt hash used when an email is unknown so login runs constant-time scrypt.
+DUMMY_PASSCODE_HASH = hash_secret(secrets.token_hex(16))
+
+
 def seed_rbac_defaults(conn: sqlite3.Connection) -> None:
     """Idempotently populate baseline RBAC permissions, roles, rules, and scrypt-hashed accounts."""
     for key, label in DEFAULT_PERMISSIONS:
@@ -158,8 +196,8 @@ def seed_rbac_defaults(conn: sqlite3.Connection) -> None:
                 "INSERT INTO role_rules (role_id, match_terms, priority) VALUES (?, ?, ?)",
                 (rid, json.dumps(terms), prio),
             )
-    # The demo accounts have published passcodes; they never exist in production mode.
-    accounts = () if config.settings.is_production else DEFAULT_ACCOUNTS
+    # The demo accounts have published passcodes; seed them only in explicit local or demo modes.
+    accounts = DEFAULT_ACCOUNTS if config.settings.mode in ("local", "demo") else ()
     for aid, name, email, title, team, rid, raw_passcode in accounts:
         exists = conn.execute("SELECT 1 FROM auth_accounts WHERE email = ?", (email,)).fetchone()
         if not exists:
@@ -194,6 +232,111 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
     if not isinstance(data, dict) or data.get("exp", 0) < int(time.time()):
         return None
     return data
+
+
+def hash_session_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def cleanup_expired_sessions(conn: sqlite3.Connection, now: int | None = None) -> int:
+    cutoff = int(time.time()) if now is None else now
+    cur = conn.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (cutoff,))
+    conn.commit()
+    return cur.rowcount
+
+
+def create_session(
+    conn: sqlite3.Connection,
+    account_id: str,
+    ttl_seconds: int = SESSION_TTL_SECONDS,
+    now: int | None = None,
+) -> str:
+    ts = int(time.time()) if now is None else now
+    token = secrets.token_urlsafe(32)
+    token_hash = hash_session_token(token)
+    conn.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (ts,))
+    conn.execute(
+        """INSERT INTO auth_sessions (token_hash, account_id, created_at, expires_at, revoked_at)
+           VALUES (?, ?, ?, ?, NULL)""",
+        (token_hash, account_id, ts, ts + ttl_seconds),
+    )
+    conn.commit()
+    return token
+
+
+def revoke_session(conn: sqlite3.Connection, token: str | None, now: int | None = None) -> bool:
+    if not token:
+        return False
+    ts = int(time.time()) if now is None else now
+    token_hash = hash_session_token(token)
+    cur = conn.execute(
+        "UPDATE auth_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+        (ts, token_hash),
+    )
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def extract_session_token(request: Request) -> str | None:
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            token = auth[7:].strip()
+    return token or None
+
+
+def cleanup_expired_login_attempts(conn: sqlite3.Connection, now: int | None = None) -> int:
+    ts = int(time.time()) if now is None else now
+    cutoff = ts - LOGIN_WINDOW_SECONDS
+    cur = conn.execute("DELETE FROM login_attempts WHERE attempted_at <= ?", (cutoff,))
+    conn.commit()
+    return cur.rowcount
+
+
+def check_login_throttle(
+    conn: sqlite3.Connection,
+    ip: str,
+    email: str,
+    now: int | None = None,
+) -> int | None:
+    ts = int(time.time()) if now is None else now
+    window_start = ts - LOGIN_WINDOW_SECONDS
+    email_row = conn.execute(
+        "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM login_attempts WHERE email = ? AND attempted_at > ?",
+        (email, window_start),
+    ).fetchone()
+    ip_row = conn.execute(
+        "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM login_attempts WHERE client_ip = ? AND attempted_at > ?",
+        (ip, window_start),
+    ).fetchone()
+    retry_after: int | None = None
+    if email_row and int(email_row["cnt"]) >= LOGIN_MAX_FAILURES_PER_EMAIL and email_row["oldest"] is not None:
+        retry_after = max(1, int(email_row["oldest"]) + LOGIN_WINDOW_SECONDS - ts)
+    if ip_row and int(ip_row["cnt"]) >= LOGIN_MAX_FAILURES_PER_IP and ip_row["oldest"] is not None:
+        ip_retry = max(1, int(ip_row["oldest"]) + LOGIN_WINDOW_SECONDS - ts)
+        retry_after = max(retry_after or 0, ip_retry)
+    return retry_after
+
+
+def record_failed_login(
+    conn: sqlite3.Connection,
+    ip: str,
+    email: str,
+    now: int | None = None,
+) -> None:
+    ts = int(time.time()) if now is None else now
+    conn.execute("DELETE FROM login_attempts WHERE attempted_at <= ?", (ts - LOGIN_WINDOW_SECONDS,))
+    conn.execute(
+        "INSERT INTO login_attempts (client_ip, email, attempted_at) VALUES (?, ?, ?)",
+        (ip, email, ts),
+    )
+    conn.commit()
+
+
+def clear_login_failures(conn: sqlite3.Connection, ip: str, email: str) -> None:
+    conn.execute("DELETE FROM login_attempts WHERE client_ip = ? AND email = ?", (ip, email))
+    conn.commit()
 
 
 def _raw_roles(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
@@ -274,18 +417,31 @@ def has_permission(user: dict[str, Any], permission: str) -> bool:
 
 
 def require_session(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
-    token = request.cookies.get(SESSION_COOKIE)
+    token = extract_session_token(request)
     if not token:
-        auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
-            token = auth[7:].strip()
-    payload = verify_session_token(token)
-    if payload is None:
         raise HTTPException(401, "Authentication required")
-    role = resolve_role(conn, str(payload.get("roleId", "")))
+    now = int(time.time())
+    row = conn.execute(
+        """SELECT a.id AS account_id, a.email, a.name, a.title, a.team, a.role_id
+           FROM auth_sessions s
+           JOIN auth_accounts a ON a.id = s.account_id
+           WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?""",
+        (hash_session_token(token), now),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(401, "Authentication required")
+    role = resolve_role(conn, str(row["role_id"]))
     if role is None:
         raise HTTPException(401, "Role no longer exists")
-    return {**payload, "role": role}
+    return {
+        "accountId": row["account_id"],
+        "email": row["email"],
+        "name": row["name"],
+        "title": row["title"],
+        "team": row["team"],
+        "roleId": role["id"],
+        "role": role,
+    }
 
 
 def require_permission(permission: str):
