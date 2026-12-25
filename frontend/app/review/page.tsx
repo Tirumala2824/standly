@@ -16,11 +16,12 @@ const FILTERS: (InsightState | "all")[] = ["open", "clarification_requested", "a
 
 type Quality = { by_kind: { kind: string; reviewed: number; accepted: number; dismissed: number; acceptance: number | null }[] };
 
-export default async function ReviewPage({ searchParams }: { searchParams: { date?: string; state?: string } }) {
+export default async function ReviewPage({ searchParams }: { searchParams: Promise<{ date?: string; state?: string }> }) {
+  const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/review");
   const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
-  const filter = (FILTERS as string[]).includes(searchParams.state ?? "") ? (searchParams.state as InsightState | "all") : "open";
+  const date = isIsoDate(sp.date) ? sp.date : today;
+  const filter = (FILTERS as string[]).includes(sp.state ?? "") ? (sp.state as InsightState | "all") : "open";
   const canReview = hasPermission(session.permissions, "commitments:verify");
 
   const [insights, actions, updates, quality] = await Promise.all([

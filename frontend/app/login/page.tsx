@@ -23,10 +23,11 @@ type AccountsPayload = {
   permissions: PermissionDef[];
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: { next?: string } }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+  const sp = await searchParams;
   const existing = await getSessionFromBackend();
   if (existing) {
-    redirect(searchParams.next?.startsWith("/") ? searchParams.next : "/");
+    redirect(sp.next?.startsWith("/") ? sp.next : "/");
   }
 
   // The account picker exists only in demo mode; elsewhere the backend returns 404 and a plain form is shown.
@@ -44,7 +45,7 @@ export default async function LoginPage({ searchParams }: { searchParams: { next
         scope: r.scope,
         effectivePermissions: r.effectivePermissions,
       }))}
-      nextPath={searchParams.next ?? "/"}
+      nextPath={sp.next ?? "/"}
     />
   );
 }

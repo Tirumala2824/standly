@@ -8,13 +8,14 @@ within a few days.
 
 ## Supported versions
 
-Only the `main` branch is maintained. Standly is a prototype and has not had an external security review.
+Only the `main` branch is maintained. The frontend baseline is **Next.js 16** (App Router) with React 19 and the Next.js Image Optimization endpoint disabled (`images: { unoptimized: true }`). Standly is a prototype and has not had an external security review.
 
 ## Current posture
 
 | Area | What Standly does | Known limits |
 |---|---|---|
 | Secrets | Environment variables only; `.env` is git-ignored; CI scans for committed credentials | |
+| Dependencies | CI runs `npm audit --audit-level=high` against `frontend/package-lock.json` and `pip-audit` against `backend/requirements.txt` on every push and pull request; Dependabot runs weekly security and version checks for `/frontend` (`npm`) and `/backend` (`pip`) | Low/moderate npm advisories do not fail CI unless upgraded to high/critical |
 | Sessions | HMAC-signed HttpOnly cookie (SameSite=Lax, Secure over HTTPS), 12 h expiry. No hard-coded key; production refuses to start without `STANDLY_SESSION_SECRET` | No SSO, MFA, lockout, revocation list or CSRF token. **Prototype-grade: do not expose publicly** |
 | Passcodes | scrypt with a per-account salt | Demo accounts have published passcodes and are never created in production mode |
 | Authorization | Data-driven RBAC with role scope (all, team, self) on every read; lead-only decisions | Scope is matched by name and team text |
