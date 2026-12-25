@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ActionQueue from "@/components/ActionQueue";
 import CallControls from "@/components/CallControls";
+import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
@@ -294,34 +295,30 @@ export default async function DashboardPage({ searchParams }: Props) {
             <h2 id="recurring-h">Blockers that keep coming back</h2>
             <span className="count">{recurring.length}</span>
           </div>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Engineer</th>
-                  <th>Blocker, latest wording</th>
-                  <th>Days</th>
-                  <th>Since</th>
-                  <th>Decision</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recurring.map((i) => (
-                  <tr key={i.id}>
-                    <td className="cell-name">{i.employees[0]}</td>
-                    <td>
-                      <Link href={`/items/${i.id}?date=${date}`}>“{i.evidence[i.evidence.length - 1]?.quote}”</Link>
-                    </td>
-                    <td className="mono">{i.days_reported}</td>
-                    <td className="mono">{formatShortDate(i.first_seen ?? null)}</td>
-                    <td>
-                      <StateChip state={i.state} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTableContainer
+            labelledBy="recurring-h"
+            columns={[
+              { label: "Engineer" },
+              { label: "Blocker, latest wording" },
+              { label: "Days" },
+              { label: "Since" },
+              { label: "Decision" },
+            ]}
+          >
+            {recurring.map((i) => (
+              <tr key={i.id}>
+                <td className="cell-name">{i.employees[0]}</td>
+                <td>
+                  <Link href={`/items/${i.id}?date=${date}`}>“{i.evidence[i.evidence.length - 1]?.quote}”</Link>
+                </td>
+                <td className="mono">{i.days_reported}</td>
+                <td className="mono">{formatShortDate(i.first_seen ?? null)}</td>
+                <td>
+                  <StateChip state={i.state} />
+                </td>
+              </tr>
+            ))}
+          </DataTableContainer>
         </section>
       ) : null}
     </>

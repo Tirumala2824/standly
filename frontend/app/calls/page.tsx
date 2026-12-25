@@ -1,5 +1,6 @@
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
+import DataTableContainer from "@/components/DataTableContainer";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
@@ -66,46 +67,42 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             {shown.length === 0 ? (
               <div className="empty-box">No calls here yet.</div>
             ) : (
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Call</th>
-                      <th>Engineer</th>
-                      <th>Source</th>
-                      <th>Status</th>
-                      <th>Processing</th>
-                      <th>Duration</th>
-                      <th>Day</th>
-                      <th>Execution id</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {shown.slice(0, 120).map((c) => (
-                      <tr key={c.id}>
-                        <td className="mono"><Link href={`/calls/${c.id}`}>#{c.id}</Link></td>
-                        <td className="cell-name">{c.employee_name}</td>
-                        <td><span className="source-badge" data-source={c.source}>{SOURCE_LABEL[c.source] ?? c.source}</span></td>
-                        <td>
-                          <Tag tone={callTone(c.status)}>{formatLabel(c.status)}</Tag>
-                          {c.retry_eligible ? <span className="explain">retry eligible</span> : null}
-                          {c.error ? <span className="explain">{c.error}</span> : null}
-                        </td>
-                        <td>
-                          {c.processing_status === "failed" ? <Tag tone="neg">Failed</Tag> : <span className="cell-muted">{formatLabel(c.processing_status)}</span>}
-                          {c.update_id ? <span className="explain">update #{c.update_id}</span> : null}
-                          {c.processing_error ? <span className="explain">{c.processing_error}</span> : null}
-                        </td>
-                        <td className="mono">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
-                        <td className="mono">{formatShortDate(c.call_date)}</td>
-                        <td className="mono cell-muted" title={c.last_synced_at ? `last synced ${formatStamp(c.last_synced_at)}` : undefined}>
-                          {c.execution_id}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTableContainer
+                label="Standup calls"
+                columns={[
+                  { label: "Call" },
+                  { label: "Engineer" },
+                  { label: "Source" },
+                  { label: "Status" },
+                  { label: "Processing" },
+                  { label: "Duration" },
+                  { label: "Day" },
+                  { label: "Execution id" },
+                ]}
+              >
+                {shown.slice(0, 120).map((c) => (
+                  <tr key={c.id}>
+                    <td className="mono"><Link href={`/calls/${c.id}`}>#{c.id}</Link></td>
+                    <td className="cell-name">{c.employee_name}</td>
+                    <td><span className="source-badge" data-source={c.source}>{SOURCE_LABEL[c.source] ?? c.source}</span></td>
+                    <td>
+                      <Tag tone={callTone(c.status)}>{formatLabel(c.status)}</Tag>
+                      {c.retry_eligible ? <span className="explain">retry eligible</span> : null}
+                      {c.error ? <span className="explain">{c.error}</span> : null}
+                    </td>
+                    <td>
+                      {c.processing_status === "failed" ? <Tag tone="neg">Failed</Tag> : <span className="cell-muted">{formatLabel(c.processing_status)}</span>}
+                      {c.update_id ? <span className="explain">update #{c.update_id}</span> : null}
+                      {c.processing_error ? <span className="explain">{c.processing_error}</span> : null}
+                    </td>
+                    <td className="mono">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
+                    <td className="mono">{formatShortDate(c.call_date)}</td>
+                    <td className="mono cell-muted" title={c.last_synced_at ? `last synced ${formatStamp(c.last_synced_at)}` : undefined}>
+                      {c.execution_id}
+                    </td>
+                  </tr>
+                ))}
+              </DataTableContainer>
             )}
           </section>
         </div>
