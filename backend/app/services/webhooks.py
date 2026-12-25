@@ -203,7 +203,8 @@ def apply_execution(
     if conn.execute("SELECT 1 FROM updates WHERE call_id = ?", (call["id"],)).fetchone():
         return "already_processed"
     day = update_date or call["call_date"] or today_ist()
-    process_transcript(conn, call, transcript, update_date=day, llm=llm, extracted_data=event["extracted_data"])
+    extracted_data = privacy.redact_extracted_data(event.get("extracted_data"))
+    process_transcript(conn, call, transcript, update_date=day, llm=llm, extracted_data=extracted_data)
     conn.execute("UPDATE calls SET processing_status = 'processed', processing_error = NULL WHERE id = ?", (call["id"],))
     return "processed"
 
