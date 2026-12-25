@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
+import ActionLink from "@/components/ActionLink";
 import { Tag, callTone } from "@/components/Tags";
 import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
 import { ApiError, getJSON } from "@/lib/api";
@@ -73,7 +73,9 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
   return (
     <div className="stack-lg">
       <div>
-        <Link href="/calls" className="back-pill">← All calls</Link>
+        <ActionLink href="/calls" variant="pill" arrow="left" selfDescribing>
+          All calls
+        </ActionLink>
       </div>
 
       <header className="page-head">

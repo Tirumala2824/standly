@@ -1,4 +1,4 @@
-import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import SelfService from "@/components/SelfService";
 import SessionManager from "@/components/SessionManager";
 import { Tag, commitmentTone } from "@/components/Tags";
@@ -127,7 +127,16 @@ export default async function MyStandlyPage() {
                     <span className="side-sub">{u.yesterday_update ?? ""} {u.today_plan ? `Plan: ${u.today_plan}` : ""}</span>
                     {u.blockers.length ? <span className="side-sub">Blockers: {u.blockers.join("; ")}</span> : null}
                   </div>
-                  {u.call_id ? <Link className="cell-muted" href={`/calls/${u.call_id}`}>Call →</Link> : null}
+                  {u.call_id ? (
+                    <ActionLink
+                      variant="muted"
+                      arrow="right"
+                      href={`/calls/${u.call_id}`}
+                      srContext={`for update #${u.id} on ${formatShortDate(u.update_date)}`}
+                    >
+                      Call
+                    </ActionLink>
+                  ) : null}
                 </div>
                 <div style={{ marginTop: 8 }}><UpdateCorrectionForm update={u} /></div>
               </li>

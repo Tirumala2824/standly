@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import DependencyGraph from "@/components/DependencyGraph";
 import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
@@ -119,7 +120,11 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
                         “{b}”
                       </span>
                     ))}
-                    {u.call_id ? <Link className="explain" href={`/calls/${u.call_id}`}>Update #{u.id} →</Link> : null}
+                    {u.call_id ? (
+                      <ActionLink variant="explain" arrow="right" href={`/calls/${u.call_id}`} srContext={`from ${u.employee_name}`}>
+                        Update #{u.id}
+                      </ActionLink>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -137,7 +142,14 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
               <ul className="side-list">
                 {ambiguous.map((i) => (
                   <li key={i.id}>
-                    <Link href={`/items/${i.id}?date=${date}`} className="side-title">{i.employees[0]}</Link>
+                    <ActionLink
+                      href={`/items/${i.id}?date=${date}`}
+                      variant="meta"
+                      className="side-title"
+                      srContext="ambiguous dependency"
+                    >
+                      {i.employees[0]}
+                    </ActionLink>
                     <span className="side-sub">Could be {i.candidates?.join(" or ")}</span>
                   </li>
                 ))}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import AccessRestricted from "@/components/AccessRestricted";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
@@ -83,7 +84,15 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                   <tbody>
                     {shown.slice(0, 120).map((c) => (
                       <tr key={c.id}>
-                        <td className="mono"><Link href={`/calls/${c.id}`}>#{c.id}</Link></td>
+                        <td className="mono">
+                          <ActionLink
+                            variant="meta"
+                            href={`/calls/${c.id}`}
+                            srContext={`call with ${c.employee_name} on ${formatShortDate(c.call_date)}`}
+                          >
+                            #{c.id}
+                          </ActionLink>
+                        </td>
                         <td className="cell-name">{c.employee_name}</td>
                         <td><span className="source-badge" data-source={c.source}>{SOURCE_LABEL[c.source] ?? c.source}</span></td>
                         <td>
@@ -130,7 +139,9 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <ul className="side-list">
                 {attention.slice(0, 10).map((c) => (
                   <li key={c.id}>
-                    <Link href={`/calls/${c.id}`} className="side-title">#{c.id} · {c.employee_name}</Link>
+                    <ActionLink href={`/calls/${c.id}`} variant="meta" className="side-title" selfDescribing>
+                      #{c.id} · {c.employee_name}
+                    </ActionLink>
                     <span className="side-sub">{formatLabel(c.status)} · {formatLabel(c.processing_status)}{c.retry_eligible ? " · retry eligible" : ""}</span>
                   </li>
                 ))}
