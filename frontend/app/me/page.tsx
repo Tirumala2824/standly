@@ -1,11 +1,12 @@
 import Link from "next/link";
 import SelfService from "@/components/SelfService";
+import SessionManager from "@/components/SessionManager";
 import { Tag, commitmentTone } from "@/components/Tags";
 import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
-import { ApiError, getJSON } from "@/lib/api";
+import { ApiError, getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
-import type { Commitment, PromiseRow, UpdateRow } from "@/lib/types";
+import type { Commitment, PromiseRow, SessionView, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -23,14 +24,27 @@ type MyRecord = {
 
 export default async function MyStandlyPage() {
   const { cookieHeader } = await requireSession("/me");
+  const sessionsData = await getJSONOr<{ sessions: SessionView[] }>("/api/auth/sessions", cookieHeader, {
+    sessions: [],
+  });
   let rec: MyRecord;
   try {
     rec = await getJSON<MyRecord>("/api/me", cookieHeader);
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {
       return (
-        <div className="callout-dashed">
-          This account is not linked to an engineer record, so there is nothing to show. Sign in as an engineer (for example Divya Rao) to see the self-service view.
+        <div className="stack-lg">
+          <header className="page-head">
+            <div>
+              <span className="eyebrow">My Standly</span>
+              <h1>Account & security</h1>
+              <p className="lede">
+                This account is not linked to an engineer standup record. You can still manage your active sessions and
+                passcode below.
+              </p>
+            </div>
+          </header>
+          <SessionManager sessions={sessionsData.sessions} />
         </div>
       );
     }
@@ -121,6 +135,8 @@ export default async function MyStandlyPage() {
           </ul>
         )}
       </section>
+
+      <SessionManager sessions={sessionsData.sessions} />
     </div>
   );
 }
