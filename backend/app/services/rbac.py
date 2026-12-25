@@ -693,11 +693,21 @@ def require_alias_in_scope(
     *,
     scope: dict[str, set] | None = None,
 ) -> None:
-    """Ensure both target employee_id and optional speaker_id exist and are within the caller's RBAC scope."""
+    """Ensure target employee_id and speaker_id are authorized for the caller's RBAC scope.
+
+    Global aliases (``speaker_id is None``) apply across all teams and require an org-wide role
+    (``scope == "all"``).
+    """
     allowed_ids = (scope if scope is not None else get_scope(conn, user))["allowedBackendIds"]
     if employee_id not in allowed_ids or not conn.execute("SELECT 1 FROM employees WHERE id = ?", (employee_id,)).fetchone():
         raise HTTPException(404, "employee not found")
-    if speaker_id is not None and (
+    if speaker_id is None:
+        if user["role"]["scope"] != "all":
+            raise HTTPException(
+                403,
+                f'Forbidden: role "{user["role"]["label"]}" cannot create global aliases',
+            )
+    elif (
         speaker_id not in allowed_ids or not conn.execute("SELECT 1 FROM employees WHERE id = ?", (speaker_id,)).fetchone()
     ):
         raise HTTPException(404, "speaker not found")
