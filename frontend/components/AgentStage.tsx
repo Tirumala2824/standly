@@ -111,24 +111,70 @@ export default function AgentStage({
     },
   });
 
+  const {
+    state: voiceState,
+    setState: setVoiceState,
+    recognitionSupported,
+    notice: voiceNotice,
+    interimTranscript,
+    getLevel,
+    subscribeLevel,
+    toggleListening,
+    speak,
+    interrupt,
+    clearNotice,
+  } = voice;
+
+  const voiceStateRef = useRef<AgentState>(voiceState);
+  useEffect(() => {
+    voiceStateRef.current = voiceState;
+  }, [voiceState]);
+
+  const queryAbortRef = useRef<AbortController | null>(null);
+  const querySeqRef = useRef(0);
+
+  const abortActiveQuery = useCallback(() => {
+    querySeqRef.current += 1;
+    queryAbortRef.current?.abort();
+    queryAbortRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortActiveQuery();
+    };
+  }, [abortActiveQuery]);
+
   const runQuery = useCallback(
     (raw: string, shouldSpeak: boolean) => {
       const cleaned = raw.trim();
       if (!cleaned) return;
-      voice.interrupt();
-      voice.clearNotice();
+      abortActiveQuery();
+      const seq = querySeqRef.current;
+      const controller = new AbortController();
+      queryAbortRef.current = controller;
+
+      interrupt();
+      clearNotice();
       setLastHeard(cleaned);
       setQuestion("");
-      voice.setState("thinking");
+      setVoiceState("thinking");
       setAgentCaption(`Checking ${dayUpdates.length} updates for “${cleaned}”`);
 
       void (async () => {
         let startedSpeaking = false;
         try {
-          const res = await postJSON<AgentReply>("/api/voice/query", {
-            question: cleaned,
-            date,
-          });
+          const res = await postJSON<AgentReply>(
+            "/api/voice/query",
+            {
+              question: cleaned,
+              date,
+            },
+            { signal: controller.signal }
+          );
+          if (controller.signal.aborted || querySeqRef.current !== seq) {
+            return;
+          }
           if (!res.ok) {
             setAgentCaption(errorText(res.data, `Voice query failed (${res.status})`));
             return;
@@ -139,18 +185,26 @@ export default function AgentStage({
           setAgentCaption(result.spoken);
           if (shouldSpeak) {
             startedSpeaking = true;
-            voice.speak(result.spoken, () => setActiveItemId(null));
+            speak(result.spoken, () => setActiveItemId(null));
           }
-        } catch {
+        } catch (err) {
+          const isAbort =
+            controller.signal.aborted ||
+            querySeqRef.current !== seq ||
+            (err instanceof Error && err.name === "AbortError");
+          if (isAbort) return;
           setAgentCaption("Could not reach the voice service. Please try again.");
         } finally {
-          if (!startedSpeaking) {
-            voice.setState("idle");
+          if (queryAbortRef.current === controller) {
+            queryAbortRef.current = null;
+          }
+          if (!startedSpeaking && !controller.signal.aborted && querySeqRef.current === seq) {
+            setVoiceState("idle");
           }
         }
       })();
     },
-    [date, dayUpdates.length, voice]
+    [abortActiveQuery, clearNotice, date, dayUpdates.length, interrupt, setVoiceState, speak]
   );
 
   useEffect(() => {
@@ -158,8 +212,9 @@ export default function AgentStage({
   }, [runQuery]);
 
   const readBriefAloud = useCallback(() => {
-    if (voice.state === "speaking") {
-      voice.interrupt();
+    abortActiveQuery();
+    if (voiceStateRef.current === "speaking") {
+      interrupt();
       setActiveItemId(null);
       return;
     }
@@ -169,17 +224,18 @@ export default function AgentStage({
         : `${openingFull} Top ${Math.min(4, dedupedInsights.length)} items are highlighted on screen.`;
     setActiveItemId(dedupedInsights[0]?.id ?? null);
     setAgentCaption(lead);
-    voice.speak(lead, () => setActiveItemId(null));
-  }, [dedupedInsights, openingFull, voice]);
+    speak(lead, () => setActiveItemId(null));
+  }, [abortActiveQuery, dedupedInsights, interrupt, openingFull, speak]);
 
   const readSingleItem = useCallback(
     (item: Insight) => {
+      abortActiveQuery();
       const text = summarizeForSpeech(item);
       setActiveItemId(item.id);
       setAgentCaption(text);
-      voice.speak(text, () => setActiveItemId(null));
+      speak(text, () => setActiveItemId(null));
     },
-    [voice]
+    [abortActiveQuery, speak]
   );
 
   // Keyboard shortcuts
@@ -188,14 +244,15 @@ export default function AgentStage({
       const tag = (ev.target as HTMLElement | null)?.tagName;
       const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
       if (ev.key === "Escape") {
-        voice.interrupt();
+        abortActiveQuery();
+        interrupt();
         setActiveItemId(null);
         return;
       }
       if (inField) return;
       if (ev.code === "Space") {
         ev.preventDefault();
-        void voice.toggleListening();
+        void toggleListening();
       } else if (ev.key === "/") {
         ev.preventDefault();
         inputRef.current?.focus();
@@ -206,7 +263,7 @@ export default function AgentStage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readBriefAloud, voice]);
+  }, [abortActiveQuery, interrupt, readBriefAloud, toggleListening]);
 
   // Dynamically derive filter options strictly from today's live insights & employees
   const availableTeams = useMemo(() => {
@@ -279,11 +336,11 @@ export default function AgentStage({
   const hiddenCount = filteredInsights.length - visibleInsights.length;
 
   const speakerTag =
-    voice.state === "listening"
+    voiceState === "listening"
       ? "You"
-      : voice.state === "thinking"
+      : voiceState === "thinking"
       ? "Checking"
-      : voice.state === "speaking"
+      : voiceState === "speaking"
       ? "Standly"
       : reply
       ? "Answer"
@@ -292,14 +349,14 @@ export default function AgentStage({
       : "Ready";
 
   const deckCaption =
-    voice.state === "listening"
-      ? voice.interimTranscript || agentCaption
+    voiceState === "listening"
+      ? interimTranscript || agentCaption
       : agentCaption;
 
   const pttText =
-    voice.state === "listening"
+    voiceState === "listening"
       ? "Stop listening"
-      : voice.state === "speaking"
+      : voiceState === "speaking"
       ? "Interrupt"
       : "Push to talk";
 
@@ -342,11 +399,11 @@ export default function AgentStage({
             <button
               type="button"
               className="ptt-btn"
-              data-mode={voice.state}
+              data-mode={voiceState}
               onClick={() => {
-                void voice.toggleListening();
+                void toggleListening();
               }}
-              aria-pressed={voice.state === "listening"}
+              aria-pressed={voiceState === "listening"}
             >
               <span className="ptt-dot" aria-hidden="true" />
               {pttText}
@@ -370,18 +427,19 @@ export default function AgentStage({
             <span><kbd>/</kbd>type</span>
             <span><kbd>R</kbd>read</span>
             <span><kbd>Esc</kbd>stop</span>
-            {!voice.recognitionSupported && (
+            {!recognitionSupported && (
               <span>Typing only, no microphone in this browser</span>
             )}
           </div>
         </div>
 
         <VoiceDeck
-          state={voice.state}
-          level={voice.level}
+          state={voiceState}
+          getLevel={getLevel}
+          subscribeLevel={subscribeLevel}
           speakerTag={speakerTag}
           caption={deckCaption}
-          notice={voice.notice}
+          notice={voiceNotice}
           line={voiceLine}
           onReadToggle={readBriefAloud}
         />
@@ -548,8 +606,8 @@ export default function AgentStage({
       ) : (
         <div className="brief-grid">
           {visibleInsights.map((item, idx) => {
-            const isReading = activeItemId === item.id && voice.state === "speaking";
-            const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voice.state === "speaking";
+            const isReading = activeItemId === item.id && voiceState === "speaking";
+            const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voiceState === "speaking";
             const teamLabel = item.employees.map((n) => empMeta[n]?.team).find(Boolean);
             const firstQuote = item.evidence[0]?.quote;
             const href = `/items/${item.id}?date=${encodeURIComponent(date)}`;
