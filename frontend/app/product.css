@@ -6,22 +6,12 @@
    ===================================================================== */
 
 :root {
-  /* Slightly darker than globals.css so muted text passes 4.5:1 on --raised as well as white. */
-  --muted: #66666e;
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 24px;
   --sp-6: 32px;
-  --neg-wash: rgba(220, 38, 38, 0.07);
-  --warn-wash: rgba(217, 119, 6, 0.08);
-  --pos-wash: rgba(22, 163, 74, 0.08);
-  --lime-wash: rgba(200, 255, 62, 0.35);
-  /* Text-safe semantic colours: >= 4.5:1 on white and on --raised (WCAG AA). */
-  --warn-text: #a14f05;
-  --pos-text: #15803d;
-  --neg-text: #c81e1e;
 }
 
 /* ---- Mode banner -------------------------------------------------- */
@@ -52,7 +42,7 @@
   font: 500 11px/18px var(--f-mono);
   letter-spacing: 0.02em;
 }
-.mode-banner[data-mode="live"] .mode-pill { background: var(--pos); }
+.mode-banner[data-mode="live"] .mode-pill { background: var(--pos-text); }
 
 /* ---- Page header -------------------------------------------------- */
 .page-head {
@@ -262,7 +252,7 @@
 .g-node text { font: 500 12px var(--f-body); fill: var(--ink); }
 .g-node[data-hot="true"] rect { stroke: var(--neg); stroke-width: 1.5; }
 .g-col-label { font: 500 11px var(--f-mono); fill: var(--muted); }
-.g-edge { fill: none; stroke: var(--ink-2); stroke-width: 1.25; opacity: 0.55; cursor: pointer; }
+.g-edge { fill: none; stroke: var(--ink-2); stroke-width: 1.25; cursor: pointer; }
 .g-edge[data-mutual="true"] { stroke: var(--neg); stroke-width: 2; opacity: 0.95; }
 .g-edge[data-active="true"] { opacity: 1; stroke-width: 2.5; }
 .g-edge-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
@@ -314,7 +304,9 @@
 .transcript p { margin: 0; padding: 8px 12px; border-radius: var(--r-control); max-width: 88%; }
 .transcript p[data-speaker="assistant"] { background: var(--raised); color: var(--ink-2); }
 .transcript p[data-speaker="user"] { justify-self: end; background: var(--deck); color: var(--deck-text); }
-.transcript .who { display: block; font: 500 10px/14px var(--f-mono); opacity: 0.7; margin-bottom: 2px; }
+.transcript .who { display: block; font: 500 10px/14px var(--f-mono); margin-bottom: 2px; }
+.transcript p[data-speaker="assistant"] .who { color: var(--muted); }
+.transcript p[data-speaker="user"] .who { color: var(--deck-text-2); }
 
 /* ---- Brief -------------------------------------------------------- */
 .brief-doc { max-width: 860px; }

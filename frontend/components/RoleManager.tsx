@@ -147,7 +147,7 @@ export default function RoleManager({
         <h2>
           Roles and permissions <span className="mono">{roles.length}</span>
         </h2>
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Roles and permissions">
           <table>
             <thead>
               <tr>
