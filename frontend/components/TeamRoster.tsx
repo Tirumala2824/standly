@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import CallButton from "./CallButton";
+import FilterPillGroup from "./FilterPillGroup";
 import { RoleTag } from "./Tags";
 import type { DirectoryUser, HiddenRoleReport, RoleCoverageItem } from "@/lib/rbac";
 
@@ -50,29 +51,29 @@ export default function TeamRoster({
     <div className="stack-lg">
       {/* Dynamic Role Coverage Pills — EVERY permitted role appears, zero hardcoded filters */}
       <div className="filter-bar">
-        <div className="filter-pills">
-          <button
-            type="button"
-            className={`filter-pill${roleFilter === "all" && teamFilter === "all" ? " active" : ""}`}
-            onClick={() => {
-              setRoleFilter("all");
-              setTeamFilter("all");
-            }}
-          >
-            All roles <span className="filter-count">{users.length}</span>
-          </button>
-          {visibleRoleTabs.map((r) => (
-            <button
-              key={r.roleId}
-              type="button"
-              className={`filter-pill${roleFilter === r.roleId ? " active" : ""}`}
-              onClick={() => setRoleFilter(roleFilter === r.roleId ? "all" : r.roleId)}
-            >
-              <span className="role-dot" style={{ background: r.roleTone }} aria-hidden="true" />
-              {r.roleLabel} <span className="filter-count">{r.visibleCount}</span>
-            </button>
-          ))}
-        </div>
+        <FilterPillGroup
+          label="Filter by role"
+          items={[
+            {
+              id: "all",
+              label: "All roles",
+              count: users.length,
+              pressed: roleFilter === "all" && teamFilter === "all",
+              onToggle: () => {
+                setRoleFilter("all");
+                setTeamFilter("all");
+              },
+            },
+            ...visibleRoleTabs.map((r) => ({
+              id: r.roleId,
+              label: r.roleLabel,
+              count: r.visibleCount,
+              leading: <span className="role-dot" style={{ background: r.roleTone }} aria-hidden="true" />,
+              pressed: roleFilter === r.roleId,
+              onToggle: () => setRoleFilter(roleFilter === r.roleId ? "all" : r.roleId),
+            })),
+          ]}
+        />
 
         <input
           type="search"
@@ -85,18 +86,16 @@ export default function TeamRoster({
       </div>
 
       {teams.length > 1 && (
-        <div className="filter-pills">
-          {teams.map(([name, count]) => (
-            <button
-              key={name}
-              type="button"
-              className={`filter-pill${teamFilter === name ? " active" : ""}`}
-              onClick={() => setTeamFilter(teamFilter === name ? "all" : name)}
-            >
-              {name} <span className="filter-count">{count}</span>
-            </button>
-          ))}
-        </div>
+        <FilterPillGroup
+          label="Filter by team"
+          items={teams.map(([name, count]) => ({
+            id: name,
+            label: name,
+            count,
+            pressed: teamFilter === name,
+            onToggle: () => setTeamFilter(teamFilter === name ? "all" : name),
+          }))}
+        />
       )}
 
       <section className="panel">

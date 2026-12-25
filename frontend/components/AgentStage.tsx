@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import FilterPillGroup from "./FilterPillGroup";
 import VoiceDeck from "./VoiceDeck";
 import { Tag, severityTone } from "./Tags";
 import {
@@ -497,37 +498,43 @@ export default function AgentStage({
 
       <div className="filter-bar">
         <div className="filter-pills">
-          <button
-            type="button"
-            className={`filter-pill${selectedTeam === "all" && selectedKind === "all" ? " active" : ""}`}
-            onClick={() => {
-              setSelectedTeam("all");
-              setSelectedKind("all");
-            }}
-          >
-            All <span className="filter-count">{dedupedInsights.length}</span>
-          </button>
-          {availableKinds.map(({ kind, count }) => (
-            <button
-              key={kind}
-              type="button"
-              className={`filter-pill${selectedKind === kind ? " active" : ""}`}
-              onClick={() => setSelectedKind(selectedKind === kind ? "all" : kind)}
-            >
-              {formatLabel(kind)} <span className="filter-count">{count}</span>
-            </button>
-          ))}
-          {availableTeams.length > 0 && <span className="filter-sep" aria-hidden="true" />}
-          {availableTeams.map(({ name, count }) => (
-            <button
-              key={name}
-              type="button"
-              className={`filter-pill${selectedTeam === name ? " active" : ""}`}
-              onClick={() => setSelectedTeam(selectedTeam === name ? "all" : name)}
-            >
-              {name} <span className="filter-count">{count}</span>
-            </button>
-          ))}
+          <FilterPillGroup
+            label="Filter by kind"
+            items={[
+              {
+                id: "all",
+                label: "All",
+                count: dedupedInsights.length,
+                pressed: selectedTeam === "all" && selectedKind === "all",
+                onToggle: () => {
+                  setSelectedTeam("all");
+                  setSelectedKind("all");
+                },
+              },
+              ...availableKinds.map(({ kind, count }) => ({
+                id: kind,
+                label: formatLabel(kind),
+                count,
+                pressed: selectedKind === kind,
+                onToggle: () => setSelectedKind(selectedKind === kind ? "all" : kind),
+              })),
+            ]}
+          />
+          {availableTeams.length > 0 && (
+            <>
+              <span className="filter-sep" aria-hidden="true" />
+              <FilterPillGroup
+                label="Filter by team"
+                items={availableTeams.map(({ name, count }) => ({
+                  id: name,
+                  label: name,
+                  count,
+                  pressed: selectedTeam === name,
+                  onToggle: () => setSelectedTeam(selectedTeam === name ? "all" : name),
+                }))}
+              />
+            </>
+          )}
         </div>
 
         <input

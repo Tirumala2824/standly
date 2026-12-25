@@ -1,5 +1,6 @@
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
+import FilterLinkTabs from "@/components/FilterLinkTabs";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
@@ -55,13 +56,16 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
 
       <div className="dash-grid">
         <div className="dash-col">
-          <nav className="tabs-row" aria-label="Filter by source">
-            {SOURCES.map((s) => (
-              <Link key={s} href={`/calls?source=${s}`} className={`filter-pill${s === source ? " active" : ""}`}>
-                {s === "all" ? "All" : SOURCE_LABEL[s]} <span className="filter-count">{s === "all" ? calls.length : bySource.get(s) ?? 0}</span>
-              </Link>
-            ))}
-          </nav>
+          <FilterLinkTabs
+            label="Filter by source"
+            items={SOURCES.map((s) => ({
+              id: s,
+              href: `/calls?source=${s}`,
+              label: s === "all" ? "All" : SOURCE_LABEL[s],
+              count: s === "all" ? calls.length : bySource.get(s) ?? 0,
+              active: s === source,
+            }))}
+          />
           <section className="panel">
             {shown.length === 0 ? (
               <div className="empty-box">No calls here yet.</div>

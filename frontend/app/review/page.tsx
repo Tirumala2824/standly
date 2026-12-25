@@ -1,5 +1,5 @@
-import Link from "next/link";
 import ActionQueue from "@/components/ActionQueue";
+import FilterLinkTabs from "@/components/FilterLinkTabs";
 import InsightCard from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import { getJSON, getJSONOr } from "@/lib/api";
@@ -50,13 +50,16 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         </div>
       </header>
 
-      <nav className="tabs-row" aria-label="Filter by decision">
-        {FILTERS.map((f) => (
-          <Link key={f} href={`/review?date=${date}&state=${f}`} className={`filter-pill${f === filter ? " active" : ""}`}>
-            {f === "all" ? "All" : STATE_LABEL[f]} <span className="filter-count">{f === "all" ? insights.length : counts.get(f) ?? 0}</span>
-          </Link>
-        ))}
-      </nav>
+      <FilterLinkTabs
+        label="Filter by decision"
+        items={FILTERS.map((f) => ({
+          id: f,
+          href: `/review?date=${date}&state=${f}`,
+          label: f === "all" ? "All" : STATE_LABEL[f],
+          count: f === "all" ? insights.length : counts.get(f) ?? 0,
+          active: f === filter,
+        }))}
+      />
 
       <div className="dash-grid">
         <div className="dash-col">

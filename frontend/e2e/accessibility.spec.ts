@@ -1,8 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-/** Automated WCAG 2.1 A/AA scan of the main screens. Fails on serious or critical violations. */
-const PAGES = ["/", "/review", "/dependencies", "/commitments", "/calls", "/brief", "/team"];
+/** Automated WCAG 2.1/2.2 A/AA scan of the main screens. Fails on serious or critical violations. */
+const PAGES = ["/", "/review", "/dependencies", "/commitments", "/calls", "/brief", "/team", "/ask"];
 
 test.describe("accessibility", () => {
   test.beforeEach(async ({ page }) => {
@@ -18,6 +18,123 @@ test.describe("accessibility", () => {
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
       const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
       expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+    });
+  }
+
+  test("FilterPillGroup exposes aria-pressed and named groups on /ask", async ({ page }) => {
+    await page.goto("/ask");
+    const kindGroup = page.getByRole("group", { name: "Filter by kind" });
+    await expect(kindGroup).toBeVisible();
+
+    const kindButtons = kindGroup.locator("button.filter-pill");
+    const count = await kindButtons.count();
+    expect(count).toBeGreaterThan(1);
+
+    const allBtn = kindButtons.first();
+    await expect(allBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(allBtn).toHaveClass(/\bactive\b/);
+
+    const secondBtn = kindButtons.nth(1);
+    await expect(secondBtn).toHaveAttribute("aria-pressed", "false");
+    await secondBtn.click();
+    await expect(secondBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(secondBtn).toHaveClass(/\bactive\b/);
+    await expect(allBtn).toHaveAttribute("aria-pressed", "false");
+
+    const teamGroup = page.getByRole("group", { name: "Filter by team" });
+    if ((await teamGroup.count()) > 0) {
+      const teamBtn = teamGroup.locator("button.filter-pill").first();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "false");
+      await teamBtn.click();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "true");
+      await expect(teamBtn).toHaveClass(/\bactive\b/);
+    }
+  });
+
+  test("FilterPillGroup exposes aria-pressed and named groups on /team", async ({ page }) => {
+    await page.goto("/team");
+    const roleGroup = page.getByRole("group", { name: "Filter by role" });
+    await expect(roleGroup).toBeVisible();
+
+    const roleButtons = roleGroup.locator("button.filter-pill");
+    expect(await roleButtons.count()).toBeGreaterThan(1);
+    await expect(roleButtons.first()).toHaveAttribute("aria-pressed", "true");
+
+    const nextRole = roleButtons.nth(1);
+    await expect(nextRole).toHaveAttribute("aria-pressed", "false");
+    await nextRole.click();
+    await expect(nextRole).toHaveAttribute("aria-pressed", "true");
+    await expect(nextRole).toHaveClass(/\bactive\b/);
+    await expect(roleButtons.first()).toHaveAttribute("aria-pressed", "false");
+
+    const teamGroup = page.getByRole("group", { name: "Filter by team" });
+    if ((await teamGroup.count()) > 0) {
+      const teamBtn = teamGroup.locator("button.filter-pill").first();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "false");
+      await teamBtn.click();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "true");
+    }
+  });
+
+  test("FilterPillGroup uses fieldset/legend, aria-pressed, and passes axe on /access", async ({ page }) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.waitForURL((u) => u.pathname.startsWith("/login"));
+    await page.getByRole("button", { name: /Meenakshi Rao/ }).click();
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+
+    await page.goto("/access");
+
+    const result = await new AxeBuilder({ page }).include("form").withTags(["wcag2a", "wcag2aa"]).analyze();
+    const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+
+    const permsFieldset = page.locator("fieldset.field-group", { has: page.locator("legend.field-group-label", { hasText: /^Permissions/ }) });
+    await expect(permsFieldset).toBeVisible();
+    const permButtons = permsFieldset.locator("button.filter-pill");
+    expect(await permButtons.count()).toBeGreaterThan(0);
+
+    const firstPerm = permButtons.first();
+    const initialPressed = await firstPerm.getAttribute("aria-pressed");
+    expect(["true", "false"]).toContain(initialPressed);
+    await firstPerm.click();
+    await expect(firstPerm).toHaveAttribute("aria-pressed", initialPressed === "true" ? "false" : "true");
+
+    const canSeeFieldset = page.locator("fieldset.field-group", { has: page.locator("legend.field-group-label", { hasText: /^Can see/ }) });
+    await expect(canSeeFieldset).toBeVisible();
+    const allRolesBtn = canSeeFieldset.getByRole("button", { name: "All roles" });
+    await expect(allRolesBtn).toHaveAttribute("aria-pressed", "false");
+    await allRolesBtn.click();
+    await expect(allRolesBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(allRolesBtn).toHaveClass(/\bactive\b/);
+  });
+
+  for (const { path, navName } of [
+    { path: "/calls", navName: "Filter by source" },
+    { path: "/commitments", navName: "Commitment view" },
+    { path: "/review", navName: "Filter by decision" },
+  ]) {
+    test(`FilterLinkTabs exposes aria-current="page" on ${path}`, async ({ page }) => {
+      await page.goto(path);
+      const nav = page.getByRole("navigation", { name: navName });
+      await expect(nav).toBeVisible();
+
+      const activeLinks = nav.locator('a.filter-pill[aria-current="page"]');
+      await expect(activeLinks).toHaveCount(1);
+      await expect(activeLinks.first()).toHaveClass(/\bactive\b/);
+
+      const inactiveLinks = nav.locator('a.filter-pill:not([aria-current="page"])');
+      const inactiveCount = await inactiveLinks.count();
+      expect(inactiveCount).toBeGreaterThan(0);
+      for (let i = 0; i < inactiveCount; i++) {
+        await expect(inactiveLinks.nth(i)).not.toHaveAttribute("aria-current");
+        await expect(inactiveLinks.nth(i)).not.toHaveClass(/\bactive\b/);
+      }
+
+      const targetLink = inactiveLinks.first();
+      const targetHref = await targetLink.getAttribute("href");
+      await targetLink.click();
+      await expect(nav.locator(`a.filter-pill[href="${targetHref}"]`)).toHaveAttribute("aria-current", "page");
     });
   }
 });

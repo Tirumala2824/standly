@@ -1,5 +1,5 @@
-import Link from "next/link";
 import CommitmentActions from "@/components/CommitmentActions";
+import FilterLinkTabs from "@/components/FilterLinkTabs";
 import ModeBanner from "@/components/ModeBanner";
 import { Tag, commitmentTone } from "@/components/Tags";
 import { getJSON } from "@/lib/api";
@@ -63,13 +63,16 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
         </form>
       </header>
 
-      <nav className="tabs-row" aria-label="Commitment view">
-        {VIEWS.map((v) => (
-          <Link key={v} href={`/commitments?date=${date}&view=${v}`} className={`filter-pill${v === view ? " active" : ""}`}>
-            {v === "active" ? "Open" : v === "awaiting" ? "Reported done, not verified" : "All"} <span className="filter-count">{counts[v]}</span>
-          </Link>
-        ))}
-      </nav>
+      <FilterLinkTabs
+        label="Commitment view"
+        items={VIEWS.map((v) => ({
+          id: v,
+          href: `/commitments?date=${date}&view=${v}`,
+          label: v === "active" ? "Open" : v === "awaiting" ? "Reported done, not verified" : "All",
+          count: counts[v],
+          active: v === view,
+        }))}
+      />
 
       <section className="panel">
         {filtered.length === 0 ? (
