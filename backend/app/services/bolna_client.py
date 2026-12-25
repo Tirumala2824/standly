@@ -1,14 +1,16 @@
 """Outbound calling through Bolna (FR-02).
 
 Guard rails run before any HTTP request:
-  * employee must have given consent
-  * current time (IST) must fall inside the employee's calling window
+  * the employee must have given consent (rule 6)
+  * the employee must not have chosen "skip today"
+  * current time, in the employee's timezone (IST by default), must fall inside their calling window
 
-Without BOLNA_API_KEY the client runs in dry-run mode: a call row is created with
-status 'dry_run', so the full pipeline can be demonstrated offline.
+Without a live Bolna configuration (no BOLNA_API_KEY, or STANDLY_MODE=demo) the client never contacts
+Bolna: a call row is created with status 'dry_run' and source 'simulated', so the pipeline can be
+demonstrated offline and nobody mistakes it for a real call.
 
-The endpoint path and payload follow Bolna's public call API shape. Confirm both against
-Bolna's current docs during M1 (see docs/WORKFLOW.md).
+Endpoints follow Bolna's public API: POST /call (agent_id, recipient_phone_number, user_data) and
+GET /executions/{id} (docs.bolna.ai, checked Dec 2026).
 """
 from __future__ import annotations
 
@@ -22,7 +24,9 @@ from typing import Any
 import httpx
 
 from .. import config
-from ..config import IST_TZ, now_ist
+from ..config import IST_TZ, _tz, now_ist
+from . import actions as action_svc
+from . import broker
 from . import commitments as commit_svc
 
 SCRUM_QUESTIONS = [
@@ -31,10 +35,11 @@ SCRUM_QUESTIONS = [
     "Are you facing any blockers?",
 ]
 OPEN_STATES = ("open", "in_progress", "delayed")
+PENDING_STATUSES = ("queued", "scheduled", "rescheduled", "initiated", "ringing", "in_progress", "disconnected")
 
 
 class CallNotAllowed(Exception):
-    """Consent, calling-window, or non-dialable placeholder rule blocked the call."""
+    """Consent, skip-today, calling-window, or non-dialable placeholder rule blocked the call."""
 
 
 class BolnaRequestError(Exception):
@@ -45,24 +50,32 @@ def is_dialable_phone(phone: str) -> bool:
     return bool(re.fullmatch(r"\+\d{6,15}", phone.strip()))
 
 
-def within_window(now: datetime, start: str, end: str) -> bool:
-    local = now.astimezone(IST_TZ) if now.tzinfo else now.replace(tzinfo=IST_TZ)
+def within_window(now: datetime, start: str, end: str, tz_name: str = config.TIMEZONE) -> bool:
+    tz = _tz(tz_name) if tz_name else IST_TZ
+    local = now.astimezone(tz) if now.tzinfo else now.replace(tzinfo=IST_TZ).astimezone(tz)
     t = local.time()
     return time.fromisoformat(start) <= t <= time.fromisoformat(end)
 
 
 def build_context(conn: sqlite3.Connection, employee_id: int, as_of: str) -> dict[str, Any]:
-    emp = conn.execute("SELECT name, role FROM employees WHERE id = ?", (employee_id,)).fetchone()
+    """Dynamic per-employee context passed to the Bolna agent as `user_data`.
+
+    Only work content: open commitments, last blockers, what teammates are waiting on (a short
+    subject, never a quote), approved follow-up questions and approved relays.
+    """
+    emp = conn.execute("SELECT name, role, language FROM employees WHERE id = ?", (employee_id,)).fetchone()
     open_items = [
         c for c in commit_svc.list_commitments(conn, as_of, employee_id) if c["effective_status"] in OPEN_STATES
     ]
     last = conn.execute(
-        "SELECT blockers FROM updates WHERE employee_id = ? ORDER BY update_date DESC, id DESC LIMIT 1",
-        (employee_id,),
+        "SELECT blockers FROM updates WHERE employee_id = ? AND update_date <= ? ORDER BY update_date DESC, id DESC LIMIT 1",
+        (employee_id, as_of),
     ).fetchone()
+    additions = broker.call_context_additions(conn, employee_id, as_of)
     return {
         "employee_name": emp["name"],
         "role": emp["role"],
+        "language": emp["language"],
         "previous_commitments": [
             {
                 "description": c["description"],
@@ -74,7 +87,21 @@ def build_context(conn: sqlite3.Connection, employee_id: int, as_of: str) -> dic
         ],
         "last_reported_blockers": json.loads(last["blockers"]) if last else [],
         "scrum_questions": SCRUM_QUESTIONS,
+        **{k: v for k, v in additions.items() if not k.startswith("_")},
+        "_action_ids": additions["_action_ids"],
     }
+
+
+def check_allowed(emp: sqlite3.Row, now: datetime) -> None:
+    if not emp["consent"]:
+        raise CallNotAllowed("employee has not given consent to be called")
+    if emp["skip_date"] and emp["skip_date"] == now.astimezone(IST_TZ).date().isoformat():
+        raise CallNotAllowed("employee asked to skip today's call")
+    tz_name = emp["timezone"] or config.TIMEZONE
+    if not within_window(now, emp["calling_window_start"], emp["calling_window_end"], tz_name):
+        raise CallNotAllowed(
+            f"outside calling window {emp['calling_window_start']}-{emp['calling_window_end']} ({tz_name})"
+        )
 
 
 def initiate_call(
@@ -86,20 +113,16 @@ def initiate_call(
     emp = conn.execute("SELECT * FROM employees WHERE id = ?", (employee_id,)).fetchone()
     if emp is None:
         raise LookupError(f"employee {employee_id} not found")
-    if not emp["consent"]:
-        raise CallNotAllowed("employee has not given consent to be called")
-
     now = now or now_ist()
-    if not within_window(now, emp["calling_window_start"], emp["calling_window_end"]):
-        raise CallNotAllowed(
-            f"outside calling window {emp['calling_window_start']}-{emp['calling_window_end']} IST"
-        )
+    check_allowed(emp, now)
 
-    context = build_context(conn, employee_id, now.date().isoformat())
+    call_date = now.astimezone(IST_TZ).date().isoformat()
+    context = build_context(conn, employee_id, call_date)
+    action_ids = context.pop("_action_ids", [])
 
-    if not config.settings.bolna_api_key:
+    if not config.settings.bolna_live:
         execution_id = f"dry-{uuid.uuid4().hex[:12]}"
-        status = "dry_run"
+        status, source = "dry_run", "simulated"
     else:
         if not is_dialable_phone(emp["phone"]):
             raise CallNotAllowed(
@@ -131,23 +154,23 @@ def initiate_call(
             if owns_client:
                 http.close()
         execution_id = str(body.get("execution_id") or body.get("id"))
-        status = "queued"
+        status, source = "queued", "live"
 
     cur = conn.execute(
-        "INSERT INTO calls (employee_id, execution_id, status) VALUES (?, ?, ?)",
-        (employee_id, execution_id, status),
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, datetime('now'))",
+        (employee_id, execution_id, status, source, call_date),
     )
+    call_id = int(cur.lastrowid)
+    action_svc.mark_delivered(conn, action_ids, call_id)
     conn.commit()
-    return {"call_id": cur.lastrowid, "execution_id": execution_id, "status": status, "context": context}
-
-
-PENDING_STATUSES = ("queued", "ringing", "in_progress")
+    return {"call_id": call_id, "execution_id": execution_id, "status": status, "source": source, "context": context}
 
 
 def fetch_execution(execution_id: str, client: httpx.Client | None = None) -> dict[str, Any] | None:
     """Authoritative execution record from Bolna's Get Execution API. None if unknown to Bolna
     (or not a live execution). Raises BolnaRequestError / httpx.HTTPError on API failure."""
-    if not config.settings.bolna_api_key or not execution_id or str(execution_id).startswith(("seed-", "dry-")):
+    if not config.settings.bolna_live or not execution_id or str(execution_id).startswith(("seed-", "dry-", "sim-")):
         return None
     headers = {"Authorization": f"Bearer {config.settings.bolna_api_key}"}
     url = f"{config.settings.bolna_base_url.rstrip('/')}/executions/{execution_id}"
@@ -171,22 +194,22 @@ def sync_call(
     call_row: sqlite3.Row,
     client: httpx.Client | None = None,
 ) -> dict[str, Any]:
-    """Pull status & transcript for one call directly from Bolna (works on localhost without webhooks)."""
+    """Pull status & transcript for one call directly from Bolna (recovers missed webhooks)."""
     exec_id = call_row["execution_id"]
     unchanged = {"call_id": call_row["id"], "status": call_row["status"], "updated": False}
-    if not config.settings.bolna_api_key or not exec_id or str(exec_id).startswith(("seed-", "dry-")):
+    if not config.settings.bolna_live or not exec_id or call_row["source"] != "live":
         return unchanged
 
     from . import webhooks as webhook_svc
 
     payload = fetch_execution(str(exec_id), client=client)
+    conn.execute("UPDATE calls SET last_synced_at = datetime('now') WHERE id = ?", (call_row["id"],))
     if payload is None:
+        conn.commit()
         return unchanged
 
     event = webhook_svc.normalize_bolna_event(payload)
-    created_at = str(payload.get("created_at") or "")
-    update_date = created_at[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", created_at[:10]) else None
-    result = webhook_svc.apply_execution(conn, call_row, event, update_date=update_date)
+    result = webhook_svc.apply_execution(conn, call_row, event, update_date=call_row["call_date"])
     conn.commit()
     new_status = conn.execute("SELECT status FROM calls WHERE id = ?", (call_row["id"],)).fetchone()["status"]
     transcript = event["transcript"]
@@ -206,16 +229,15 @@ def sync_pending_calls(
     allowed_employee_ids: set[int] | None = None,
     client: httpx.Client | None = None,
 ) -> dict[str, Any]:
-    """Sync all queued/pending calls (or any completed call missing transcript/update) from Bolna."""
-    if not config.settings.bolna_api_key:
-        return {"synced": 0, "updated": 0, "results": []}
+    """Sync every live call that is still pending or lacks a processed update."""
+    if not config.settings.bolna_live:
+        return {"synced": 0, "updated": 0, "results": [], "mode": "simulated"}
 
     rows = conn.execute(
         """SELECT * FROM calls
-           WHERE execution_id IS NOT NULL
-             AND execution_id NOT LIKE 'seed-%'
-             AND execution_id NOT LIKE 'dry-%'
-             AND (status IN ('queued', 'ringing', 'in_progress') OR transcript IS NULL)
+           WHERE execution_id IS NOT NULL AND source = 'live'
+             AND (status IN ('queued', 'scheduled', 'rescheduled', 'initiated', 'ringing', 'in_progress', 'disconnected')
+                  OR (status = 'completed' AND processing_status IN ('pending', 'failed')))
            ORDER BY id DESC"""
     ).fetchall()
     if allowed_employee_ids is not None:
@@ -230,5 +252,7 @@ def sync_pending_calls(
             if res.get("updated"):
                 updated += 1
         except (BolnaRequestError, httpx.HTTPError) as exc:
+            conn.execute("UPDATE calls SET processing_error = ? WHERE id = ?", (str(exc)[:200], r["id"]))
+            conn.commit()
             results.append({"call_id": r["id"], "execution_id": r["execution_id"], "error": str(exc), "updated": False})
-    return {"synced": len(results), "updated": updated, "results": results}
+    return {"synced": len(results), "updated": updated, "results": results, "mode": "live"}

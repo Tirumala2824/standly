@@ -5,6 +5,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from .. import config
 from ..db import get_conn
 from ..schemas import LoginIn
 from ..services import rbac
@@ -14,7 +15,13 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 @router.get("/accounts")
 def list_accounts(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    """Public non-secret account metadata for the sign-in screen (never exposes hashes)."""
+    """Demo account picker for the sign-in screen (never exposes hashes).
+
+    Only in STANDLY_MODE=demo: listing every email and role publicly is an information leak, so in
+    local and production modes this returns 404 and the sign-in screen shows a plain form.
+    """
+    if not config.settings.is_demo:
+        raise HTTPException(404, "account listing is only available in demo mode")
     roles = rbac.resolve_all_roles(conn)
     role_map = {r["id"]: r for r in roles}
     rows = conn.execute("SELECT id, name, email, title, team, role_id FROM auth_accounts ORDER BY rowid").fetchall()

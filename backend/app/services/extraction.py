@@ -1,15 +1,21 @@
 """Transcript -> structured update (FR-04).
 
-Rules run first and always work offline. An optional LLM callable may be supplied;
-its JSON output is validated against ExtractedUpdate and falls back to rules on any failure.
+Pipeline, in order (each step validated against ExtractedUpdate; any failure falls through):
+  1. Deterministic preprocessing: keep the engineer's turns, drop agent questions, redact PII.
+  2. Bolna post-call `extracted_data`, when the agent has the `standup` extraction category.
+  3. An optional LLM callable (JSON out).
+  4. Rules. Always available offline; also the fallback for 2 and 3.
+Model output is held to rule 2: a dependency on a teammate must be backed by a blocker naming them.
 """
 from __future__ import annotations
 
 import json
 import re
 from collections.abc import Callable
+from datetime import date, timedelta
 
 from ..schemas import ExtractedUpdate
+from . import people
 from .text import dedupe
 
 COMPLETE = re.compile(r"\b(completed|finished|done|wrapped up|shipped|merged)\b", re.I)
@@ -23,14 +29,35 @@ BLOCKER = re.compile(
     r"\b(blocked|blocker|waiting|wait for|pending|can'?t|cannot|unable|need(?:s|ing)?(?!\s+to\b)|missing|stuck|depend\w*)\b",
     re.I,
 )
-PLAN = re.compile(r"\b(plan|planning|will|going to|next|working on|i'?ll|needs? to|ha(?:ve|s) to|must)\b", re.I)
+# Spans that *deny* a blocker. They are removed before BLOCKER is tested, so "I'm not blocked on
+# anything" or "nothing is pending from my side" is not stored as a blocker. Commas end a span,
+# so "not ready, waiting for credentials" still counts.
+NEGATED = re.compile(
+    r"\b(?:no|not|nothing|none|never|zero|without any|don'?t have any|do not have any|isn'?t|aren'?t)\s+"
+    r"(?:\w+\s+){0,2}?(?:blocked|blockers?|blocking|pending|stuck|waiting|dependenc(?:y|ies)|issues?)\b"
+    r"|\bcan'?t wait to\b",
+    re.I,
+)
+PLAN = re.compile(
+    r"\b(plan|planning|will|going to|next|working on|i'?ll|needs? to|ha(?:ve|s) to|must|i can(?!'?t|not))\b"
+    r"|\bby\s+(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|noon|today|tomorrow|eod|end of (?:the )?day)\b",
+    re.I,
+)
+# Handing something to a teammate: a promise, not a dependency of the speaker on them.
+HANDOFF = re.compile(r"\b(share|send|give|deliver|provide|hand over|publish|walk \w+ through)\b", re.I)
 DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+RELATIVE_DUE = re.compile(r"\bby\s+(today|tonight|eod|end of (?:the )?day|tomorrow)\b", re.I)
 SPLIT = re.compile(r"(?<=[.!?])\s+|[\n;]+")
 LABEL = re.compile(r"^\s*(user|employee|engineer)\s*:\s*", re.I)
 ASSISTANT = re.compile(r"^\s*(assistant|agent|standly|ai)\s*:", re.I)
 # Strips the lead-in so the remainder reads as the dependency's subject, e.g. "frontend API requirements".
 LEAD = re.compile(
     r"^(i'?m |i am |i |we'?re |we are |we )?(still )?(waiting (on|for)|blocked (on|by)|need(ing|s)?|depend(ing|s)? on)\s+(for\s+|on\s+)?(the\s+)?",
+    re.I,
+)
+SUBJECT_PREFIX = re.compile(r"^(?:for|on|from|about|of)\s+(?:the\s+)?", re.I)
+SUBJECT_TAIL = re.compile(
+    r"\s+(?:before|so that|so i|so we|because|since|until|which|to (?:finish|complete|start|continue|unblock))\b.*$",
     re.I,
 )
 
@@ -46,23 +73,64 @@ def user_text(transcript: str) -> str:
     return " ".join(line for line in lines if not ASSISTANT.match(line))
 
 
-def _sentences(text: str) -> list[str]:
+def sentences(text: str) -> list[str]:
     parts = [p.strip(" -•*\t") for p in SPLIT.split(text)]
     # Questions come from the agent; drop them even if the transcript is unlabelled.
     return [p for p in parts if p and not p.endswith("?")]
 
 
-def extract_rules(transcript: str, employee_name: str, known_names: list[str]) -> ExtractedUpdate:
+_sentences = sentences  # backwards-compatible name
+
+
+def is_blocker(sentence: str) -> bool:
+    return bool(BLOCKER.search(NEGATED.sub(" ", sentence)))
+
+
+def _subject(sentence: str, mentions: list[people.Mention]) -> str:
+    core = LEAD.sub("", sentence.strip())
+    core = people.strip_mentions(core, mentions)
+    core = SUBJECT_PREFIX.sub("", core.strip())
+    core = SUBJECT_TAIL.sub("", core)
+    return core.strip(" .,'\"")
+
+
+def _relative_due(text: str, today: str | None) -> str | None:
+    if not today:
+        return None
+    m = RELATIVE_DUE.search(text)
+    if not m:
+        return None
+    base = date.fromisoformat(today)
+    return (base + timedelta(days=1 if m.group(1).lower() == "tomorrow" else 0)).isoformat()
+
+
+def _people(known_names: list[str], employee_name: str, roster: dict[int, str] | None) -> tuple[dict[int, str], int | None]:
+    if roster:
+        speaker = next((i for i, n in roster.items() if n.lower() == employee_name.lower()), None)
+        return roster, speaker
+    names = {i: n for i, n in enumerate(dedupe([employee_name, *known_names]))}
+    return names, 0
+
+
+def extract_rules(
+    transcript: str,
+    employee_name: str,
+    known_names: list[str],
+    *,
+    roster: dict[int, str] | None = None,
+    aliases: list[tuple[str, int, int | None]] | None = None,
+    today: str | None = None,
+) -> ExtractedUpdate:
     text = user_text(transcript)
-    sentences = _sentences(text)
-    others = [n for n in known_names if n.lower() != employee_name.lower()]
+    parts = sentences(text)
+    names, speaker = _people(known_names, employee_name, roster)
 
     status = "unknown"
-    if any(NOT_DONE.search(s) for s in sentences):
+    if any(NOT_DONE.search(s) for s in parts):
         status = "not_completed"
-    elif any(PARTIAL.search(s) for s in sentences):
+    elif any(PARTIAL.search(s) for s in parts):
         status = "in_progress"
-    elif any(COMPLETE.search(s) for s in sentences):
+    elif any(COMPLETE.search(s) for s in parts):
         status = "completed"
 
     yesterday: list[str] = []
@@ -71,24 +139,30 @@ def extract_rules(transcript: str, employee_name: str, known_names: list[str]) -
     deps: list[str] = []
     uncertain: list[str] = []
 
-    for s in sentences:
-        # A name only becomes a dependency inside a blocking sentence (PRD 5.2: don't assume mentions).
-        mentioned = [n for n in others if re.search(rf"\b{re.escape(n.split()[0])}\b", s, re.I)]
-        is_blocker = bool(BLOCKER.search(s))
+    for s in parts:
+        mentions = people.resolve(s, names, speaker, aliases)
+        blocking = is_blocker(s)
         past = bool(COMPLETE.search(s) or NOT_DONE.search(s) or PARTIAL.search(s))
         future = bool(PLAN.search(s))
 
-        if is_blocker:
+        if blocking:
             blockers.append(s)
-            for name in mentioned:
-                first = name.split()[0]
-                core = LEAD.sub("", s)
-                core = re.sub(rf"\s*\b(from|by|on|with)?\s*{re.escape(first)}\b", "", core, flags=re.I)
-                core = core.strip(" .,'\"")
-                deps.append(f"{first} - {core}" if core else first)
+            subject = _subject(s, mentions)
+            # A name only becomes a dependency inside a blocking sentence (PRD 5.2: don't assume mentions).
+            for m in mentions:
+                if m.ambiguous:
+                    options = " or ".join(names[c] for c in m.candidates)
+                    uncertain.append(f"{m.text} (ambiguous: {options}) - {subject or s[:80]}")
+                else:
+                    who = names[m.employee_id]
+                    deps.append(f"{who} - {subject}" if subject else who)
         else:
-            if mentioned:
-                uncertain.append(f"{mentioned[0].split()[0]} mentioned without blocking context: {s[:120]}")
+            handoff = bool(HANDOFF.search(s))
+            for m in mentions:
+                if handoff:
+                    continue  # "I'll share X with Priya" is a promise to her, not a dependency on her
+                who = names[m.employee_id] if m.employee_id is not None else m.text
+                uncertain.append(f"{who} mentioned without blocking context: {s[:120]}")
             if past:
                 yesterday.append(s)
             if future:
@@ -103,7 +177,7 @@ def extract_rules(transcript: str, employee_name: str, known_names: list[str]) -
         blockers=dedupe(blockers),
         dependencies=dedupe(deps),
         uncertain_dependencies=dedupe(uncertain),
-        expected_date=expected[0] if expected else None,
+        expected_date=expected[0] if expected else _relative_due(" ".join(plan), today),
     )
 
 
@@ -112,7 +186,7 @@ FIELDS = (
     "dependencies", "uncertain_dependencies", "expected_date", "notes",
 )
 LIST_FIELDS = frozenset({"blockers", "dependencies", "uncertain_dependencies"})
-EMPTY = frozenset({"", "none", "n/a", "na", "null", "nil", "no", "nothing", "-"})
+EMPTY = frozenset({"", "none", "n/a", "na", "null", "nil", "no", "nothing", "-", "no blockers"})
 STATUS_ALIASES = {
     "done": "completed", "complete": "completed", "finished": "completed", "yes": "completed",
     "not_done": "not_completed", "incomplete": "not_completed", "no": "not_completed", "not_yet": "not_completed",
@@ -176,23 +250,37 @@ def from_bolna(extracted_data: object, category: str = "standup") -> dict | None
     return out or None
 
 
-def _enforce_dependency_rule(ext: ExtractedUpdate, known_names: list[str]) -> ExtractedUpdate:
-    """Rule 2 for model output: a dependency on a teammate needs a blocker that names them.
+def _enforce_dependency_rule(
+    ext: ExtractedUpdate,
+    known_names: list[str],
+    roster: dict[int, str] | None = None,
+    aliases: list[tuple[str, int, int | None]] | None = None,
+) -> ExtractedUpdate:
+    """Rule 2 for model output: a dependency on a teammate needs a blocker that names the same person.
 
-    Rules extraction already works this way; LLM output is held to the same standard. Anything
-    else is kept, but only as an uncertain link for human review.
+    Rules extraction already works this way; Bolna/LLM output is held to the same standard and
+    names are normalised to the canonical full name. Anything else is kept only as an uncertain link.
     """
-    firsts = [n.split()[0] for n in known_names if n.lower() != ext.employee_name.lower()]
+    names, speaker = _people(known_names, ext.employee_name, roster)
+    blocked_ids = {
+        m.employee_id for b in ext.blockers for m in people.resolve(b, names, speaker, aliases) if not m.ambiguous
+    }
     kept: list[str] = []
     uncertain = list(ext.uncertain_dependencies)
     for dep in ext.dependencies:
-        named = [f for f in firsts if re.search(rf"\b{re.escape(f)}\b", dep, re.I)]
-        backed = all(any(re.search(rf"\b{re.escape(f)}\b", b, re.I) for b in ext.blockers) for f in named)
-        if backed:
-            kept.append(dep)
+        mentions = people.resolve(dep, names, speaker, aliases)
+        resolved = [m for m in mentions if not m.ambiguous]
+        if any(m.ambiguous for m in mentions):
+            uncertain.append(f"{dep} (person is ambiguous)")
+        elif resolved and all(m.employee_id in blocked_ids for m in resolved):
+            subject = people.strip_mentions(dep, resolved).strip(" -:.,")
+            for m in resolved:
+                kept.append(f"{names[m.employee_id]} - {subject}" if subject else names[m.employee_id])
+        elif not mentions:
+            kept.append(dep)  # an external dependency ("vendor sandbox keys"), not a teammate
         else:
             uncertain.append(f"{dep} (named without a blocking statement)")
-    return ext.model_copy(update={"dependencies": kept, "uncertain_dependencies": dedupe(uncertain)})
+    return ext.model_copy(update={"dependencies": dedupe(kept), "uncertain_dependencies": dedupe(uncertain)})
 
 
 def extract_update(
@@ -201,6 +289,10 @@ def extract_update(
     known_names: list[str],
     llm: LLMFn | None = None,
     structured: dict | None = None,
+    *,
+    roster: dict[int, str] | None = None,
+    aliases: list[tuple[str, int, int | None]] | None = None,
+    today: str | None = None,
 ) -> tuple[ExtractedUpdate, str]:
     """Return (update, method), method in {'bolna', 'llm', 'rules'}.
 
@@ -210,14 +302,14 @@ def extract_update(
     if structured:
         try:
             ext = ExtractedUpdate.model_validate({**structured, "employee_name": employee_name})
-            return _enforce_dependency_rule(ext, known_names), "bolna"
+            return _enforce_dependency_rule(ext, known_names, roster, aliases), "bolna"
         except ValueError:  # pydantic ValidationError subclasses ValueError
             pass
     if llm is not None:
         try:
             raw = llm(transcript, employee_name)
             ext = ExtractedUpdate.model_validate(json.loads(raw))
-            return _enforce_dependency_rule(ext, known_names), "llm"
+            return _enforce_dependency_rule(ext, known_names, roster, aliases), "llm"
         except Exception:  # noqa: BLE001 - any LLM/network/parse failure falls back to rules
             pass
-    return extract_rules(transcript, employee_name, known_names), "rules"
+    return extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today), "rules"

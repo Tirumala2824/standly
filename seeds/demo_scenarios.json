@@ -1,0 +1,57 @@
+{
+  "_about": "Illustrative standup transcripts for the 18 Dec demo. These are written scripts, NOT transcriptions of a real call or of the bolna_ai_response.wav reference recording. The simulator sends each one through the same authenticated webhook path a real Bolna call uses, and the resulting call is labelled 'simulated' everywhere in the UI.",
+  "scenarios": [
+    {
+      "id": "rahul-broker",
+      "employee": "Rahul Mehta",
+      "title": "Rahul: finishes one commitment, stays blocked on another, promises an ETA",
+      "shows": ["per-commitment matching", "commitment memory", "live broker ask", "promise with beneficiary"],
+      "duration_seconds": 74,
+      "transcript": [
+        "assistant: Good morning Rahul, this is Standly. Yesterday the authentication API was waiting on the frontend API requirements, and you planned the login rate-limit middleware. How did that go?",
+        "user: I finished the login rate-limit middleware yesterday.",
+        "user: The authentication API is still blocked. I need the frontend API requirements from Priya Nair before I can finish it.",
+        "assistant: Priya Nair is waiting on the backend API documentation from you. When can you share it?",
+        "user: I can share the backend API documentation with Priya Nair by 3 PM today.",
+        "assistant: Thanks. Anything else blocking you?",
+        "user: No, nothing else is pending from my side."
+      ]
+    },
+    {
+      "id": "priya-followup",
+      "employee": "Priya Nair",
+      "title": "Priya: still waiting, promises the requirements back",
+      "shows": ["circular dependency persists", "second promise closes the loop"],
+      "duration_seconds": 58,
+      "transcript": [
+        "assistant: Good morning Priya. Yesterday the frontend authentication integration was waiting on the backend API documentation. Any change?",
+        "user: Not yet. I'm still waiting for the backend API documentation from Rahul Mehta.",
+        "user: Today I'll write the frontend API requirements and send them to Rahul Mehta by noon.",
+        "assistant: Got it. Anything else?",
+        "user: No blockers apart from that."
+      ]
+    },
+    {
+      "id": "arjun-recurring",
+      "employee": "Arjun Rao",
+      "title": "Arjun: the test-credentials blocker for a third day",
+      "shows": ["recurring blocker detection across different wording"],
+      "duration_seconds": 41,
+      "transcript": [
+        "assistant: Good morning Arjun. The payment sandbox test credentials were pending yesterday. Any change?",
+        "user: No change. I'm still unable to start integration testing without the test credentials.",
+        "user: Meanwhile I'll prepare the payment test data."
+      ]
+    },
+    {
+      "id": "arjun-no-answer",
+      "employee": "Arjun Rao",
+      "title": "Unanswered call: no update is created",
+      "shows": ["missed call handling"],
+      "duration_seconds": 0,
+      "transcript": [
+        "assistant: Good morning Arjun, this is Standly. I'll try again later."
+      ]
+    }
+  ]
+}

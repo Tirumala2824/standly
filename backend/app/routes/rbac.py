@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/rbac", tags=["rbac"])
 
 
 @router.get("/roles")
-def get_roles(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+def get_roles(_: dict = Depends(rbac.require_session), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     return {
         "permissions": rbac.list_permissions(conn),
         "roles": rbac.resolve_all_roles(conn),

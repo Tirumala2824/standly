@@ -1,13 +1,41 @@
+"""Call operations: initiate, history, detail (conversation explorer), sync, context preview."""
+from __future__ import annotations
+
+import json
 import sqlite3
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 
+from .. import config
+from ..config import today_ist
 from ..db import get_conn
 from ..schemas import CallInitiate
-from ..services import bolna_client, rbac
+from ..services import bolna_client, privacy, rbac
 
 router = APIRouter(prefix="/api/calls", tags=["calls"])
+
+CALL_COLUMNS = """c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status, c.source,
+                  c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
+                  c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
+                  c.transcript IS NOT NULL AS has_transcript,
+                  (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id"""
+RETRYABLE = ("failed", "no_answer", "busy", "no_response")
+
+
+def _require_call_read(user: dict) -> bool:
+    can_all = rbac.has_permission(user, "calls:read_all")
+    if not can_all and not rbac.has_permission(user, "calls:read_own"):
+        raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" lacks permission "calls:read_all" or "calls:read_own"')
+    return can_all
+
+
+def _shape(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["has_transcript"] = bool(d["has_transcript"])
+    d["is_simulated"] = d["source"] != "live"
+    d["retry_eligible"] = d["status"] in RETRYABLE and d["call_date"] == today_ist()
+    return d
 
 
 @router.post("/initiate", status_code=201)
@@ -18,12 +46,9 @@ def initiate(
 ) -> dict:
     directory = rbac.build_directory(conn, user)
     if body.employee_id not in directory["allowedBackendIds"]:
-        raise HTTPException(
-            403,
-            f'Forbidden: role "{user["role"]["label"]}" cannot initiate calls for employee {body.employee_id}',
-        )
+        raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot initiate calls for employee {body.employee_id}')
     try:
-        return bolna_client.initiate_call(conn, body.employee_id)
+        result = bolna_client.initiate_call(conn, body.employee_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except bolna_client.CallNotAllowed as exc:
@@ -32,49 +57,48 @@ def initiate(
         raise HTTPException(502, str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"Bolna request failed: {exc}") from exc
+    privacy.audit(conn, user["name"], "call_initiated", "call", result["call_id"], result["source"])
+    return result
 
 
 @router.get("")
 def history(
+    date: str | None = None,
     user: dict = Depends(rbac.require_session),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    can_all = rbac.has_permission(user, "calls:read_all")
-    can_own = rbac.has_permission(user, "calls:read_own")
-    if not can_all and not can_own:
-        raise HTTPException(
-            403,
-            f'Forbidden: role "{user["role"]["label"]}" lacks permission "calls:read_all" or "calls:read_own"',
-        )
-    rows = conn.execute(
-        """SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.created_at,
-                  c.transcript IS NOT NULL AS has_transcript
-           FROM calls c JOIN employees e ON e.id = c.employee_id ORDER BY c.id DESC"""
-    ).fetchall()
+    can_all = _require_call_read(user)
+    sql = f"SELECT {CALL_COLUMNS} FROM calls c JOIN employees e ON e.id = c.employee_id"
+    params: tuple = ()
+    if date:
+        sql += " WHERE c.call_date = ?"
+        params = (date,)
+    rows = conn.execute(sql + " ORDER BY c.id DESC", params).fetchall()
     if can_all:
-        return [dict(r, has_transcript=bool(r["has_transcript"])) for r in rows]
-    directory = rbac.build_directory(conn, user)
-    allowed_ids = directory["allowedBackendIds"]
-    return [
-        dict(r, has_transcript=bool(r["has_transcript"]))
-        for r in rows
-        if int(r["employee_id"]) in allowed_ids
-    ]
+        return [_shape(r) for r in rows]
+    allowed_ids = rbac.build_directory(conn, user)["allowedBackendIds"]
+    return [_shape(r) for r in rows if int(r["employee_id"]) in allowed_ids]
 
 
 @router.post("/sync")
-def sync_calls(
-    user: dict = Depends(rbac.require_session),
-    conn: sqlite3.Connection = Depends(get_conn),
-) -> dict:
-    can_all = rbac.has_permission(user, "calls:read_all")
-    can_own = rbac.has_permission(user, "calls:read_own")
-    if not can_all and not can_own:
-        raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot sync calls')
+def sync_calls(user: dict = Depends(rbac.require_session), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """Recover from missed webhooks by pulling execution state from Bolna (live calls only)."""
+    can_all = _require_call_read(user)
     if can_all:
         return bolna_client.sync_pending_calls(conn)
     directory = rbac.build_directory(conn, user)
     return bolna_client.sync_pending_calls(conn, allowed_employee_ids=directory["allowedBackendIds"])
+
+
+@router.get("/context/{employee_id}")
+def context_preview(employee_id: int, user: dict = Depends(rbac.require_permission("calls:initiate")),
+                    conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """Exactly what the next call would send to Bolna as `user_data` (nothing is sent by this request)."""
+    if employee_id not in rbac.build_directory(conn, user)["allowedBackendIds"]:
+        raise HTTPException(404, "employee not found")
+    ctx = bolna_client.build_context(conn, employee_id, today_ist())
+    ctx.pop("_action_ids", None)
+    return {"as_of": today_ist(), "live": config.settings.bolna_live, "user_data": ctx}
 
 
 @router.get("/{call_id}")
@@ -83,41 +107,40 @@ def call_detail(
     user: dict = Depends(rbac.require_session),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    can_all = rbac.has_permission(user, "calls:read_all")
-    can_own = rbac.has_permission(user, "calls:read_own")
-    if not can_all and not can_own:
-        raise HTTPException(
-            403,
-            f'Forbidden: role "{user["role"]["label"]}" lacks permission "calls:read_all" or "calls:read_own"',
-        )
-    row = conn.execute(
-        """SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status,
-                  c.transcript, c.created_at
-           FROM calls c JOIN employees e ON e.id = c.employee_id WHERE c.id = ?""",
-        (call_id,),
-    ).fetchone()
+    can_all = _require_call_read(user)
+    row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript FROM calls c JOIN employees e ON e.id = c.employee_id "
+                       "WHERE c.id = ?", (call_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "call not found")
-    if not can_all:
-        directory = rbac.build_directory(conn, user)
-        if int(row["employee_id"]) not in directory["allowedBackendIds"]:
-            raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view call #{call_id}')
-    # Opportunistically pull completed transcript from Bolna when still queued locally.
-    if row["status"] in bolna_client.PENDING_STATUSES and not row["transcript"] and config_has_bolna():
+    if not can_all and int(row["employee_id"]) not in rbac.build_directory(conn, user)["allowedBackendIds"]:
+        raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view call #{call_id}')
+    # Recover a missed webhook for a live call that is still pending locally.
+    if row["status"] in bolna_client.PENDING_STATUSES and row["source"] == "live" and config.settings.bolna_live:
         try:
             bolna_client.sync_call(conn, row)
-            row = conn.execute(
-                """SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status,
-                          c.transcript, c.created_at
-                   FROM calls c JOIN employees e ON e.id = c.employee_id WHERE c.id = ?""",
-                (call_id,),
-            ).fetchone()
+            row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript FROM calls c JOIN employees e ON e.id = c.employee_id "
+                               "WHERE c.id = ?", (call_id,)).fetchone()
         except (bolna_client.BolnaRequestError, httpx.HTTPError):
             pass
-    return dict(row, has_transcript=bool(row["transcript"]))
-
-
-def config_has_bolna() -> bool:
-    from .. import config
-
-    return bool(config.settings.bolna_api_key)
+    out = _shape(row)
+    if row["transcript"]:
+        privacy.audit(conn, user["name"], "transcript_viewed", "call", call_id)
+    update = conn.execute("SELECT * FROM updates WHERE call_id = ?", (call_id,)).fetchone()
+    if update is not None:
+        u = dict(update)
+        for key in ("blockers", "dependencies", "uncertain_dependencies"):
+            u[key] = json.loads(u[key])
+        out["update"] = u
+        out["commitment_events"] = [dict(r) for r in conn.execute(
+            "SELECT ce.*, c.description FROM commitment_events ce JOIN commitments c ON c.id = ce.commitment_id "
+            "WHERE ce.source_update_id = ? ORDER BY ce.id", (u["id"],))]
+        out["promises"] = [dict(r) for r in conn.execute(
+            "SELECT p.*, b.name AS beneficiary_name FROM promises p JOIN employees b ON b.id = p.beneficiary_id "
+            "WHERE p.source_update_id = ?", (u["id"],))]
+        out["corrections"] = [dict(r) for r in conn.execute("SELECT * FROM corrections WHERE update_id = ? ORDER BY id", (u["id"],))]
+    else:
+        out["update"] = None
+    out["webhook_events"] = [dict(r) for r in conn.execute(
+        "SELECT event_id, provider_status, result, received_at FROM webhook_events WHERE execution_id = ? ORDER BY received_at",
+        (row["execution_id"],))]
+    return out
