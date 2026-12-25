@@ -46,8 +46,8 @@ export default function RoleManager({
         setMsg({ kind: "err", text: errorText(res.data, "Could not create the role") });
         return;
       }
-      const data = res.data as { role?: { id: string } };
-      setMsg({ kind: "ok", text: `Added role ${data.role?.id}` });
+      const roleId = "role" in res.data ? res.data.role?.id : id;
+      setMsg({ kind: "ok", text: `Added role ${roleId}` });
       setId("");
       setLabel("");
       router.refresh();

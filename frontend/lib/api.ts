@@ -1,7 +1,7 @@
 // The one fetch helper module.
-// Server components call FastAPI directly with the incoming session cookie forwarded.
-// Client components use relative /api paths (rewritten to FastAPI by next.config.mjs) with credentials.
-// No API key or secret ever reaches the browser: Bolna credentials live only in the backend.
+// Server components call the Rust API directly with the incoming session cookie forwarded.
+// Client components use relative /api paths (rewritten to the Rust API by next.config.mjs) with credentials.
+// No API key or secret ever reaches the browser: credentials live only in the backend.
 const API = process.env.STANDLY_API_URL ?? "http://localhost:8000";
 const SSR_TIMEOUT_MS = 10_000;
 const CLIENT_TIMEOUT_MS = 15_000;
@@ -10,6 +10,17 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
+}
+
+export function readCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  for (const part of document.cookie.split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === "standly_csrf") {
+      return decodeURIComponent(rest.join("="));
+    }
+  }
+  return null;
 }
 
 export async function getJSON<T>(path: string, cookieHeader?: string): Promise<T> {
@@ -35,12 +46,15 @@ export async function getJSONOr<T>(path: string, cookieHeader: string, fallback:
 
 type SendResult<T> = { ok: boolean; status: number; data: T | { detail: string } };
 
-async function send<T>(method: "POST" | "PATCH", path: string, body?: unknown): Promise<SendResult<T>> {
+async function send<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<SendResult<T>> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const csrf = readCsrfToken();
+  if (csrf) headers["X-CSRF-Token"] = csrf;
   try {
     const res = await fetch(`/api${path.replace(/^\/api/, "")}`, {
       method,
       credentials: "include",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS),
     });
@@ -67,6 +81,10 @@ export function postJSON<T>(path: string, body?: unknown): Promise<SendResult<T>
 
 export function patchJSON<T>(path: string, body: unknown): Promise<SendResult<T>> {
   return send<T>("PATCH", path, body);
+}
+
+export function deleteJSON<T>(path: string): Promise<SendResult<T>> {
+  return send<T>("DELETE", path);
 }
 
 export function errorText(data: unknown, fallback: string): string {
