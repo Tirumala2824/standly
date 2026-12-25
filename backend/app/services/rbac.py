@@ -16,6 +16,7 @@ import os
 import secrets
 import sqlite3
 import time
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request
@@ -458,3 +459,167 @@ def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str
         "allowedNames": {u["name"].lower() for u in visible},
         "allowedBackendIds": {int(u["backendEmployeeId"]) for u in visible if u.get("backendEmployeeId")},
     }
+
+
+def get_scope(conn: sqlite3.Connection, user: dict[str, Any]) -> dict[str, set]:
+    """Return the caller's authorized employee IDs and lowercase names."""
+    directory = build_directory(conn, user)
+    return {
+        "allowedBackendIds": directory["allowedBackendIds"],
+        "allowedNames": directory["allowedNames"],
+    }
+
+
+def require_scope(
+    user: dict[str, Any] = Depends(require_session),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict[str, set]:
+    """FastAPI dependency returning the caller's authorized backend IDs and names."""
+    return get_scope(conn, user)
+
+
+def is_insight_visible(employees: Iterable[str], allowed_names: set[str]) -> bool:
+    """Return True if at least one employee named in an insight is within allowed_names."""
+    return any(isinstance(e, str) and e.lower() in allowed_names for e in employees)
+
+
+def require_employee_in_scope(
+    conn: sqlite3.Connection,
+    user: dict[str, Any],
+    employee_id: int,
+    *,
+    scope: dict[str, set] | None = None,
+) -> None:
+    """Ensure an employee exists and is within the caller's RBAC scope, masking out-of-scope with 404."""
+    allowed_ids = (scope if scope is not None else get_scope(conn, user))["allowedBackendIds"]
+    if employee_id not in allowed_ids or not conn.execute("SELECT 1 FROM employees WHERE id = ?", (employee_id,)).fetchone():
+        raise HTTPException(404, "employee not found")
+
+
+def require_commitment_in_scope(
+    conn: sqlite3.Connection,
+    user: dict[str, Any],
+    commitment_id: int,
+    *,
+    scope: dict[str, set] | None = None,
+) -> sqlite3.Row:
+    """Ensure a commitment exists and belongs to an employee within the caller's RBAC scope."""
+    allowed_ids = (scope if scope is not None else get_scope(conn, user))["allowedBackendIds"]
+    row = conn.execute("SELECT employee_id, status FROM commitments WHERE id = ?", (commitment_id,)).fetchone()
+    if row is None or int(row["employee_id"]) not in allowed_ids:
+        raise HTTPException(404, "commitment not found")
+    return row
+
+
+def require_promise_in_scope(
+    conn: sqlite3.Connection,
+    user: dict[str, Any],
+    promise_id: int,
+    *,
+    scope: dict[str, set] | None = None,
+) -> sqlite3.Row:
+    """Ensure a promise exists and either its owner or beneficiary is within the caller's RBAC scope."""
+    allowed_ids = (scope if scope is not None else get_scope(conn, user))["allowedBackendIds"]
+    row = conn.execute(
+        "SELECT id, owner_id, beneficiary_id, state FROM promises WHERE id = ?",
+        (promise_id,),
+    ).fetchone()
+    if row is None or (int(row["owner_id"]) not in allowed_ids and int(row["beneficiary_id"]) not in allowed_ids):
+        raise HTTPException(404, "promise not found")
+    return row
+
+
+def require_alias_in_scope(
+    conn: sqlite3.Connection,
+    user: dict[str, Any],
+    employee_id: int,
+    speaker_id: int | None = None,
+    *,
+    scope: dict[str, set] | None = None,
+) -> None:
+    """Ensure both target employee_id and optional speaker_id exist and are within the caller's RBAC scope."""
+    allowed_ids = (scope if scope is not None else get_scope(conn, user))["allowedBackendIds"]
+    if employee_id not in allowed_ids or not conn.execute("SELECT 1 FROM employees WHERE id = ?", (employee_id,)).fetchone():
+        raise HTTPException(404, "employee not found")
+    if speaker_id is not None:
+        if speaker_id not in allowed_ids or not conn.execute("SELECT 1 FROM employees WHERE id = ?", (speaker_id,)).fetchone():
+            raise HTTPException(404, "speaker not found")
+
+
+def _has_inheritance_cycle(graph: dict[str, list[str]], start_role_id: str) -> bool:
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def dfs(node: str) -> bool:
+        if node in visiting:
+            return True
+        if node in visited:
+            return False
+        visiting.add(node)
+        for parent in graph.get(node, ()):
+            if dfs(parent):
+                return True
+        visiting.remove(node)
+        visited.add(node)
+        return False
+
+    return dfs(start_role_id)
+
+
+def validate_role_creation(
+    conn: sqlite3.Connection,
+    role_id: str,
+    inherits: Iterable[str],
+    visible_role_ids: Iterable[str],
+    permissions: Iterable[str],
+) -> None:
+    """Validate permissions, role references, and acyclicity before creating a role."""
+    known_permissions = {r["key"] for r in conn.execute("SELECT key FROM permissions")}
+    unknown_permissions = sorted({p for p in permissions if p not in known_permissions})
+    if unknown_permissions:
+        raise HTTPException(400, f"Unknown permission(s): {', '.join(unknown_permissions)}")
+
+    existing_roles = _raw_roles(conn)
+    inherits_list = list(inherits)
+    if role_id in inherits_list:
+        raise HTTPException(400, f'Role "{role_id}" cannot inherit from itself')
+
+    unknown_inherits = sorted({rid for rid in inherits_list if rid not in existing_roles})
+    if unknown_inherits:
+        raise HTTPException(400, f"Unknown inherited role(s): {', '.join(unknown_inherits)}")
+
+    graph = {rid: list(role["inherits"]) for rid, role in existing_roles.items()}
+    graph[role_id] = inherits_list
+    if _has_inheritance_cycle(graph, role_id):
+        raise HTTPException(400, f'Inheritance cycle detected for role "{role_id}"')
+
+    unknown_visible = sorted(
+        {rid for rid in visible_role_ids if rid != "*" and rid != role_id and rid not in existing_roles}
+    )
+    if unknown_visible:
+        raise HTTPException(400, f"Unknown visible role(s): {', '.join(unknown_visible)}")
+
+
+def validate_role_deletion(conn: sqlite3.Connection, role_id: str) -> None:
+    """Prevent deleting the fallback team role or any role referenced by accounts, roles, or rules."""
+    if role_id == "team":
+        raise HTTPException(409, 'Cannot delete fallback role "team"')
+
+    if conn.execute("SELECT 1 FROM auth_accounts WHERE role_id = ?", (role_id,)).fetchone():
+        raise HTTPException(409, f'Cannot delete role "{role_id}" while accounts still reference it')
+
+    roles = _raw_roles(conn)
+    inheriting = sorted(rid for rid, role in roles.items() if rid != role_id and role_id in role["inherits"])
+    if inheriting:
+        raise HTTPException(409, f'Cannot delete role "{role_id}" while inherited by: {", ".join(inheriting)}')
+
+    visible_refs = sorted(rid for rid, role in roles.items() if rid != role_id and role_id in role["visibleRoleIds"])
+    if visible_refs:
+        raise HTTPException(
+            409,
+            f'Cannot delete role "{role_id}" while referenced in visibleRoleIds by: {", ".join(visible_refs)}',
+        )
+
+    if conn.execute("SELECT 1 FROM role_rules WHERE role_id = ?", (role_id,)).fetchone():
+        raise HTTPException(409, f'Cannot delete role "{role_id}" while classification rules still reference it')
+

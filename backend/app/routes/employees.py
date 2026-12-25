@@ -28,11 +28,6 @@ def _row(conn: sqlite3.Connection, emp_id: int) -> dict:
     return d
 
 
-def _in_scope(conn: sqlite3.Connection, user: dict, emp_id: int) -> None:
-    if emp_id not in rbac.build_directory(conn, user)["allowedBackendIds"]:
-        raise HTTPException(404, "employee not found")
-
-
 @router.post("", status_code=201)
 def create_employee(
     body: EmployeeIn,
@@ -56,17 +51,22 @@ def create_employee(
 @router.get("")
 def list_employees(
     user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    allowed_ids = rbac.build_directory(conn, user)["allowedBackendIds"]
+    allowed_ids = scope["allowedBackendIds"]
     rows = conn.execute("SELECT id FROM employees ORDER BY id").fetchall()
     return [_row(conn, int(r["id"])) for r in rows if int(r["id"]) in allowed_ids]
 
 
 @router.get("/{emp_id}/calls")
-def employee_calls(emp_id: int, user: dict = Depends(rbac.require_session),
-                   conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
-    _in_scope(conn, user, emp_id)
+def employee_calls(
+    emp_id: int,
+    user: dict = Depends(rbac.require_session),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[dict]:
+    rbac.require_employee_in_scope(conn, user, emp_id, scope=scope)
     rows = conn.execute(
         "SELECT id, execution_id, status, source, call_date, duration_seconds, processing_status FROM calls "
         "WHERE employee_id = ? ORDER BY id DESC", (emp_id,)
@@ -79,8 +79,10 @@ def edit_employee(
     emp_id: int,
     body: EmployeePatch,
     user: dict = Depends(rbac.require_permission("team:manage")),
+    scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
+    rbac.require_employee_in_scope(conn, user, emp_id, scope=scope)
     before = _row(conn, emp_id)
     changes = {
         k: (int(v) if isinstance(v, bool) else v)
@@ -100,10 +102,14 @@ def edit_employee(
 
 
 @router.post("/{emp_id}/skip-today")
-def skip_today(emp_id: int, user: dict = Depends(rbac.require_permission("calls:initiate")),
-               conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+def skip_today(
+    emp_id: int,
+    user: dict = Depends(rbac.require_permission("calls:initiate")),
+    scope: dict = Depends(rbac.require_scope),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
     """Mark today as skipped: no call is placed and the person is not counted as missing."""
-    _in_scope(conn, user, emp_id)
+    rbac.require_employee_in_scope(conn, user, emp_id, scope=scope)
     _row(conn, emp_id)
     conn.execute("UPDATE employees SET skip_date = ? WHERE id = ?", (today_ist(), emp_id))
     conn.commit()
