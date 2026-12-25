@@ -386,3 +386,55 @@ def test_unknown_email_login_runs_constant_time_scrypt(tmp_path, monkeypatch):
     assert len(calls) == 2
     assert calls[1] == rbac.DUMMY_PASSCODE_HASH
 
+
+def test_api_responses_include_security_headers(client):
+    tc, _ = client
+    for path in ("/api/health", "/api/me"):
+        res = tc.get(path)
+        assert res.status_code == 200
+        assert res.headers["x-content-type-options"] == "nosniff"
+        assert res.headers["x-frame-options"] == "DENY"
+        assert res.headers["referrer-policy"] == "no-referrer"
+        assert res.headers["cache-control"] == "no-store"
+
+
+def test_cors_preflight_enforces_explicit_methods_and_headers(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "settings", config.Settings(db_path=tmp_path / "cors.db"))
+    tc = TestClient(create_app())
+
+    allowed = tc.options(
+        "/api/health",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "Content-Type, Accept",
+        },
+    )
+    assert allowed.status_code == 200
+    allow_methods = {m.strip() for m in allowed.headers["access-control-allow-methods"].split(",")}
+    assert allow_methods == {"GET", "POST", "PATCH", "DELETE", "OPTIONS"}
+    assert "*" not in allowed.headers["access-control-allow-methods"]
+    allow_headers = {h.strip().lower() for h in allowed.headers["access-control-allow-headers"].split(",")}
+    assert {"content-type", "accept"} <= allow_headers
+    assert "*" not in allowed.headers["access-control-allow-headers"]
+    assert allowed.headers["access-control-allow-credentials"] == "true"
+    assert allowed.headers["x-content-type-options"] == "nosniff"
+
+    disallowed_method = tc.options(
+        "/api/health",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+    assert disallowed_method.status_code == 400
+
+    disallowed_header = tc.options(
+        "/api/health",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "X-Unexpected-Header",
+        },
+    )
+    assert disallowed_header.status_code == 400

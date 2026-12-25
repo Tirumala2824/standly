@@ -37,6 +37,7 @@ def create_role(
 
     vis = body.visibleRoleIds if body.visibleRoleIds else [role_id]
     perms = body.permissions if body.permissions else ["dashboard:view", "brief:read"]
+    rbac.validate_role_creation(conn, role_id, body.inherits, vis, perms)
     conn.execute(
         """INSERT INTO roles (id, label, role_group, tier, inherits, scope, visible_role_ids, tone, permissions)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -65,8 +66,7 @@ def delete_role(
 ) -> dict:
     if not conn.execute("SELECT 1 FROM roles WHERE id = ?", (role_id,)).fetchone():
         raise HTTPException(404, f'Role "{role_id}" not found')
-    if conn.execute("SELECT 1 FROM auth_accounts WHERE role_id = ?", (role_id,)).fetchone():
-        raise HTTPException(409, f'Cannot delete role "{role_id}" while accounts still reference it')
+    rbac.validate_role_deletion(conn, role_id)
     conn.execute("DELETE FROM roles WHERE id = ?", (role_id,))
     conn.commit()
     return {"deleted": role_id, "roles": rbac.resolve_all_roles(conn)}

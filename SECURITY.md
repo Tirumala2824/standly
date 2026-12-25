@@ -12,6 +12,8 @@ Standly enforces defense-in-depth across all three services:
 - **Service-to-Service Auth**: The Python `ai-service` requires `X-Standly-Internal-Token` (constant-time verified) on every non-health route.
 - **PII & Transcript Privacy**: Phone numbers, email addresses, and sensitive tokens are redacted before persistence. Structured HTTP logs never emit request bodies, raw transcripts, or secrets.
 - **Production Fail-Fast**: When `STANDLY_MODE=production`, the Rust API refuses to start if required secrets are missing/weak and never seeds demo accounts.
+- **Frontend Framework Baseline**: The frontend runs on **Next.js 16** (App Router) with React 19 and the unused Next.js Image Optimization endpoint disabled (`images: { unoptimized: true }`).
+- **Automated Dependency Auditing**: CI runs `npm audit --audit-level=high` against `frontend/package-lock.json` and `pip-audit -r requirements.txt` against `backend/requirements.txt` on every push and pull request. Dependabot runs weekly security and version update checks for `/frontend` (`npm`) and `/backend` (`pip`).
 
 ## Reporting a Vulnerability
 

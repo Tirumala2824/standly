@@ -23,13 +23,15 @@ const DECISION_TEXT: Record<string, string> = {
   edited: "Edited interpretation",
 };
 
-export default async function InsightPage({ params, searchParams }: { params: { id: string }; searchParams: { date?: string } }) {
-  const { session, cookieHeader } = await requireSession(`/items/${params.id}`);
+export default async function InsightPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ date?: string }> }) {
+  const { id } = await params;
+  const sp = await searchParams;
+  const { session, cookieHeader } = await requireSession(`/items/${id}`);
   const { today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
+  const date = isIsoDate(sp.date) ? sp.date : today;
   let item: Insight;
   try {
-    item = await getJSON<Insight>(`/api/insights/${encodeURIComponent(params.id)}?as_of=${date}`, cookieHeader);
+    item = await getJSON<Insight>(`/api/insights/${encodeURIComponent(id)}?as_of=${date}`, cookieHeader);
   } catch {
     notFound();
   }

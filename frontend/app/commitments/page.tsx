@@ -21,12 +21,13 @@ const STEP_LABEL: Record<string, string> = {
 
 const VIEWS = ["active", "awaiting", "all"] as const;
 
-export default async function CommitmentsPage({ searchParams }: { searchParams: { date?: string; view?: string; q?: string } }) {
+export default async function CommitmentsPage({ searchParams }: { searchParams: Promise<{ date?: string; view?: string; q?: string }> }) {
+  const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/commitments");
   const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
-  const view = (VIEWS as readonly string[]).includes(searchParams.view ?? "") ? searchParams.view : "active";
-  const q = (searchParams.q ?? "").trim().toLowerCase();
+  const date = isIsoDate(sp.date) ? sp.date : today;
+  const view = (VIEWS as readonly string[]).includes(sp.view ?? "") ? sp.view : "active";
+  const q = (sp.q ?? "").trim().toLowerCase();
   const canAct = hasPermission(session.permissions, "commitments:verify");
 
   const all = await getJSON<Commitment[]>(`/api/commitments?as_of=${date}&include_events=true`, cookieHeader);
@@ -58,7 +59,7 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
           <input type="hidden" name="date" value={date} />
           <input type="hidden" name="view" value={view} />
           <label className="sr-only" htmlFor="cq">Search commitments</label>
-          <input id="cq" name="q" defaultValue={searchParams.q ?? ""} placeholder="Search person or work" className="filter-search" />
+          <input id="cq" name="q" defaultValue={sp.q ?? ""} placeholder="Search person or work" className="filter-search" />
         </form>
       </header>
 
