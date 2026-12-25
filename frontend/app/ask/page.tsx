@@ -4,6 +4,7 @@ import { getJSON, todayIST } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { Tag } from "@/components/Tags";
 import { buildOpeningParts, extractTeams, formatDayMonth } from "@/lib/brief";
+import { isIsoDate } from "@/lib/server";
 import type { DirectoryResponse, VoiceStatus } from "@/lib/rbac";
 import type { AgentState, Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
 
@@ -31,7 +32,7 @@ export default async function BriefPage({ searchParams }: Props) {
 
   const availableDates = Array.from(new Set(updates.map((u) => u.update_date))).sort();
   const latest = availableDates[availableDates.length - 1] ?? null;
-  const date = sp.date ?? latest ?? todayIST();
+  const date = isIsoDate(sp.date) ? sp.date : (latest ?? todayIST());
 
   const [report, commitments] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(date)}`, cookieHeader),

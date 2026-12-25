@@ -1,10 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { postJSON } from "@/lib/api";
+import { errorText, postJSON } from "@/lib/api";
 
 type CallResponse = { status: string; execution_id: string };
-type ErrorResponse = { detail: string };
 
 export default function CallButton({ employeeId, disabled }: { employeeId: number; disabled: boolean }) {
   const [pending, start] = useTransition();
@@ -25,7 +24,7 @@ export default function CallButton({ employeeId, disabled }: { employeeId: numbe
               const ok = res.data as CallResponse;
               setMsg({ kind: "ok", text: ok.status });
             } else {
-              setMsg({ kind: "err", text: (res.data as ErrorResponse).detail ?? "Call failed" });
+              setMsg({ kind: "err", text: errorText(res.data, "Call failed") });
             }
           })
         }
