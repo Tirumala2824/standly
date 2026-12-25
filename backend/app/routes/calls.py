@@ -21,7 +21,23 @@ CALL_COLUMNS = """c.id, c.employee_id, e.name AS employee_name, c.execution_id, 
                   c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
                   c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
                   c.transcript IS NOT NULL AS has_transcript,
-                  (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id"""
+                  u.update_id AS update_id"""
+CALL_FROM = """FROM calls c
+               JOIN employees e ON e.id = c.employee_id
+               LEFT JOIN (
+                   SELECT call_id, MIN(id) AS update_id
+                   FROM updates
+                   WHERE call_id IS NOT NULL
+                   GROUP BY call_id
+               ) u ON u.call_id = c.id"""
+CALL_DETAIL_FROM = """FROM calls c
+                      JOIN employees e ON e.id = c.employee_id
+                      LEFT JOIN (
+                          SELECT call_id, MIN(id) AS update_id
+                          FROM updates
+                          WHERE call_id = ?
+                          GROUP BY call_id
+                      ) u ON u.call_id = c.id"""
 RETRYABLE = ("failed", "no_answer", "busy", "no_response")
 
 
@@ -73,7 +89,7 @@ def history(
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
     can_all = _require_call_read(user)
-    sql = f"SELECT {CALL_COLUMNS} FROM calls c JOIN employees e ON e.id = c.employee_id"
+    sql = f"SELECT {CALL_COLUMNS} {CALL_FROM}"
     params: tuple = ()
     if date:
         sql += " WHERE c.call_date = ?"
@@ -113,8 +129,8 @@ def call_detail(
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
     can_all = _require_call_read(user)
-    row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript FROM calls c JOIN employees e ON e.id = c.employee_id "
-                       "WHERE c.id = ?", (call_id,)).fetchone()
+    row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript {CALL_DETAIL_FROM} "
+                       "WHERE c.id = ?", (call_id, call_id)).fetchone()
     if row is None:
         raise HTTPException(404, "call not found")
     if not can_all and int(row["employee_id"]) not in rbac.build_directory(conn, user)["allowedBackendIds"]:
@@ -128,8 +144,8 @@ def call_detail(
                 timeout=config.settings.bolna_detail_sync_timeout,
                 max_retries=0,
             )
-            row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript FROM calls c JOIN employees e ON e.id = c.employee_id "
-                               "WHERE c.id = ?", (call_id,)).fetchone()
+            row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript {CALL_DETAIL_FROM} "
+                               "WHERE c.id = ?", (call_id, call_id)).fetchone()
         except (bolna_client.BolnaRequestError, httpx.HTTPError, ValueError) as exc:
             log.warning(
                 "call detail sync skipped call_id=%s execution_id=%s error_type=%s error=%s",
