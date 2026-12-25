@@ -1,46 +1,56 @@
-# Deployment
+# Deploying Standly
 
-**Standly is not deployed anywhere, and there is no public demo URL.** Authentication is prototype-grade
-(see `SECURITY.md`). Do not expose an instance to the internet without putting a real identity provider in front of it.
+Standly ships with multi-stage Dockerfiles for all three services (`backend-rs/Dockerfile`, `ai-service/Dockerfile`, `frontend/Dockerfile`) and a root `docker-compose.yml`.
 
-## Run modes
+## Runtime Modes
 
-| `STANDLY_MODE` | Use | Behaviour |
-|---|---|---|
-| `local` (default) | Development, pilot on a private network | Real clock. Bolna is live only if `BOLNA_API_KEY` is set. Without `STANDLY_SESSION_SECRET` a random per-process key is used, so sessions end on restart. No account listing |
-| `demo` | Demos and screenshots | Pinned clock, never contacts Bolna, simulated calls, reset endpoint, account picker |
-| `production` | Anything reachable by others | Refuses to start without `STANDLY_SESSION_SECRET` and `BOLNA_WEBHOOK_SECRET`. Never seeds the demo accounts. Create accounts deliberately |
+| Mode | Demo Accounts Seeded | Secret Requirements | Intended Use |
+|---|---|---|---|
+| `local` | Yes (dev convenience) | Optional (random defaults) | Local development |
+| `demo` | Yes + synthetic team | Optional | Demos, screenshots, e2e tests |
+| `production` | **Never** | **Mandatory** (fail-fast startup) | Live production deployments |
 
-## Environment
+## Production Checklist
 
-See `backend/.env.example`. Secrets come from environment variables only; `.env` is git-ignored.
+Before setting `STANDLY_MODE=production`:
 
-| Variable | Required | Notes |
-|---|---|---|
-| `STANDLY_SESSION_SECRET` | production | 32+ random bytes |
-| `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `BOLNA_FROM_NUMBER` | live calls | From the Bolna dashboard |
-| `BOLNA_WEBHOOK_SECRET` | production | Also set as the `X-Standly-Webhook-Secret` header on the Bolna webhook |
-| `BOLNA_WEBHOOK_ALLOWED_IPS` | recommended | Bolna's published IPs: `13.203.39.153,13.126.9.249,13.202.133.53` |
-| `STANDLY_PROXY_HOPS` | behind a proxy | Number of trusted proxies, used to read `X-Forwarded-For` |
-| `STANDLY_TRANSCRIPT_RETENTION_DAYS` | | Default 30 (minimum `1`); purge runs at start-up and periodically in the background |
-| `STANDLY_TRANSCRIPT_PURGE_INTERVAL_SECONDS` | | Default `3600` (1 hour); set to `0` to disable periodic purges (start-up purge still runs) |
-| `STANDLY_DB_PATH` | | SQLite file |
-| `CORS_ORIGINS` | | Dashboard origin |
-| `STANDLY_API_URL` (frontend) | **build time** | Next.js rewrites are fixed when you run `npm run build` |
+1. **Generate strong secrets** (`openssl rand -hex 32`):
+   - `STANDLY_SESSION_SECRET` (>= 32 characters) — signs sessions and derives the ChaCha20-Poly1305 key for connector secrets.
+   - `STANDLY_INTERNAL_TOKEN` (>= 16 characters, non-default) — authenticates `backend-rs` -> `ai-service` requests.
+   - `BOLNA_WEBHOOK_SECRET` (>= 16 characters) — authenticates incoming Bolna webhooks.
+2. **Restrict network exposure**:
+   - Expose **only** `frontend` (:3000) and `backend-rs` (:8000) behind a TLS-terminating reverse proxy (Nginx, Caddy, ALB, or Cloudflare).
+   - Keep `ai-service` (:8001) on a private internal network — never expose it directly to the internet.
+   - Set `STANDLY_PROXY_HOPS` to the exact number of trusted reverse proxies in front of `backend-rs` so rate limiting and webhook IP allowlisting extract the real client IP safely.
+3. **Configure CORS & Cookies**:
+   - Set `CORS_ORIGINS` to your exact HTTPS origin(s), e.g. `https://standly.yourcompany.com`.
+   - In `production` mode, `standly_session` cookies are automatically flagged `Secure; HttpOnly; SameSite=Lax`.
+4. **Provision the initial admin account**:
+   - Because production mode never seeds demo accounts, bootstrap your first `c_level` admin account via database migration or temporary bootstrap script, then manage all subsequent users through `/accounts`.
+5. **Back up SQLite WAL safely**:
+   - Mount a persistent volume at `/app/data` and run periodic `sqlite3 /app/data/standly.db ".backup /backups/standly-$(date +%F).db"` snapshots.
+6. **Monitor health probes**:
+   - Liveness: `GET /api/health` (Rust API / Python backend) and `GET /health` (AI service).
+   - Readiness: `GET /api/ready` (verifies SQLite connectivity — plus `ai-service` reachability in `backend-rs`; returns `503` if degraded).
 
-## Minimal single-host setup
+## Running with Docker Compose
 
-1. Terminate TLS at a reverse proxy, and route `/api/*` to uvicorn and everything else to `next start`.
-2. Run the backend with `STANDLY_MODE=production`, the secrets above, and `STANDLY_PROXY_HOPS=1`.
-3. Configure load balancer readiness checks against `GET /api/ready` (executes `SELECT 1` on SQLite and returns `503` when unreachable) and basic liveness checks against `GET /api/health`.
-4. Build the frontend with `STANDLY_API_URL` pointing at the internal API address.
-5. Point the Bolna agent webhook at `https://<host>/api/webhooks/bolna` and add the secret header.
-6. Back up the SQLite file. Transcripts older than the retention window are deleted automatically at startup and every `STANDLY_TRANSCRIPT_PURGE_INTERVAL_SECONDS`; structured updates are kept.
-7. Backend logs emit single-line JSON (`ts`, `level`, `logger`, `request_id`, `msg`) with `X-Request-ID` propagated on every HTTP response and correlated across downstream service logs.
+```bash
+cp .env.example .env
+# Edit .env with your production values
+docker compose up -d --build
+docker compose ps
+```
 
-## Before a real pilot
+## Python Backend (`backend/`) Observability & Transcript Retention
 
-- An identity provider (SSO), session revocation, CSRF protection, rate limiting on login and webhooks.
-- Move webhook processing off the request path (a queue), and add webhook delivery monitoring.
-- A repository layer if moving to managed storage (`docs/ARCHITECTURE.md`, Zoho Catalyst section).
-- A versioned consent record and a purpose notice at the first call (DPDP Act 2023), plus a grievance contact.
+When running the single-host Python backend (`backend/`):
+
+- **Transcript retention & periodic purge**:
+  - `STANDLY_TRANSCRIPT_RETENTION_DAYS` (default `30`, minimum `1`; invalid values fail fast at startup). Transcripts older than the retention window are purged automatically at startup and periodically in the background; structured updates are kept.
+  - `STANDLY_TRANSCRIPT_PURGE_INTERVAL_SECONDS` (default `3600`, 1 hour). Set to `0` to disable periodic purges (startup purge still runs).
+- **Readiness & liveness probes**:
+  - `GET /api/ready` executes `SELECT 1` on SQLite and returns `200` when healthy or `503` when unreachable.
+  - `GET /api/health` provides basic process liveness.
+- **Structured JSON logging**:
+  - Backend logs emit single-line JSON (`ts`, `level`, `logger`, `request_id`, `msg`) with `X-Request-ID` propagated on every HTTP response and correlated across downstream service logs.

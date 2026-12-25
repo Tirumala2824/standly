@@ -1,10 +1,11 @@
 import asyncio
 import logging
+import sqlite3
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
@@ -14,7 +15,7 @@ from . import config
 from .db import connect, init_db
 from .logging_utils import configure_logging, request_id_var, sanitize_request_id
 from .routes import auth, calls, data, demo, employees, me, rbac, voice, webhooks
-from .services import privacy
+from .services import bolna_client, privacy
 from .services.rbac import check_production_secrets, seed_rbac_defaults
 
 
@@ -110,11 +111,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     finally:
         conn.close()
 
+    bolna_client.init_http_client()
     purge_task: asyncio.Task[None] | None = None
     interval = config.settings.transcript_purge_interval_seconds
     if interval > 0:
         purge_task = asyncio.create_task(_transcript_purge_loop(interval))
-
     logging.getLogger("standly").info(
         "started mode=%s bolna_live=%s clock=%s", config.settings.mode, config.settings.bolna_live,
         config.now_ist().isoformat(),
@@ -126,6 +127,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             purge_task.cancel()
             with suppress(asyncio.CancelledError):
                 await purge_task
+        bolna_client.close_http_client()
 
 
 def create_app() -> FastAPI:
@@ -178,6 +180,23 @@ def create_app() -> FastAPI:
             status_code=200,
             content={"status": "ok", "database": "ok"},
         )
+
+    logger = logging.getLogger("standly")
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def _integrity_error(request: Request, exc: sqlite3.IntegrityError) -> JSONResponse:
+        logger.warning("db_integrity_error method=%s path=%s error=%s", request.method, request.url.path, type(exc).__name__)
+        return JSONResponse(status_code=409, content={"detail": "conflict with existing data"})
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def _operational_error(request: Request, exc: sqlite3.OperationalError) -> JSONResponse:
+        logger.error("db_operational_error method=%s path=%s error=%s", request.method, request.url.path, type(exc).__name__)
+        return JSONResponse(status_code=503, content={"detail": "database temporarily unavailable"})
+
+    @app.exception_handler(Exception)
+    async def _unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("unhandled_error method=%s path=%s error=%s", request.method, request.url.path, type(exc).__name__)
+        return JSONResponse(status_code=500, content={"detail": "internal server error"})
 
     return app
 

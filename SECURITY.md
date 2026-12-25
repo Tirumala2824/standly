@@ -1,30 +1,18 @@
-# Security policy
+# Security Policy
 
-## Reporting a vulnerability
+## Security Architecture
 
-Please do not open a public issue. Use GitHub's **private vulnerability reporting** on this repository
-(Security → Report a vulnerability). Include steps to reproduce and the impact. Expect an acknowledgement
-within a few days.
+Standly enforces defense-in-depth across all three services:
 
-## Supported versions
+- **Password Storage**: Passcodes are hashed with **Argon2id** (`argon2` crate) using per-user cryptographic salts. Legacy Python `scrypt` hashes are verified in constant time and transparently upgraded to Argon2id on login.
+- **Session Management**: Sessions are backed by server-side revocable tokens stored as SHA-256 digests in `auth_sessions`. Cookies use `HttpOnly`, `SameSite=Lax`, and `Secure` in production. Deactivating an account or resetting/changing a passcode immediately revokes active sessions.
+- **CSRF Protection**: All cookie-authenticated state-changing requests (`POST`, `PATCH`, `PUT`, `DELETE`) require a matching `X-CSRF-Token` header verified in constant time against the `standly_csrf` cookie (double-submit pattern).
+- **Rate Limiting**: Sliding-window per-IP rate limiting protects `/api/auth/login` and `/api/webhooks/*`, returning `429 Too Many Requests` with `Retry-After`.
+- **Connector Secrets**: Integration credentials are encrypted at rest with **ChaCha20-Poly1305** (or referenced via `env:VAR_NAME`), never returned in plaintext by any API endpoint, and masked in all responses.
+- **Service-to-Service Auth**: The Python `ai-service` requires `X-Standly-Internal-Token` (constant-time verified) on every non-health route.
+- **PII & Transcript Privacy**: Phone numbers, email addresses, and sensitive tokens are redacted before persistence. Structured HTTP logs never emit request bodies, raw transcripts, or secrets.
+- **Production Fail-Fast**: When `STANDLY_MODE=production`, the Rust API refuses to start if required secrets are missing/weak and never seeds demo accounts.
 
-Only the `main` branch is maintained. Standly is a prototype and has not had an external security review.
+## Reporting a Vulnerability
 
-## Current posture
-
-| Area | What Standly does | Known limits |
-|---|---|---|
-| Secrets | Environment variables only; `.env` is git-ignored; CI scans for committed credentials | |
-| Sessions | HMAC-signed HttpOnly cookie (SameSite=Lax, Secure over HTTPS), 12 h expiry. No hard-coded key; production refuses to start without `STANDLY_SESSION_SECRET` | No SSO, MFA, lockout, revocation list or CSRF token. **Prototype-grade: do not expose publicly** |
-| Passcodes | scrypt with a per-account salt | Demo accounts have published passcodes and are never created in production mode |
-| Authorization | Data-driven RBAC with role scope (all, team, self) on every read; lead-only decisions | Scope is matched by name and team text |
-| Webhooks | Shared-secret header or HMAC, optional source-IP allowlist, pull-verify via Bolna's Get Execution API, dedupe on execution and raw status | Bolna does not sign webhooks; the static header is the weakest link, which is why pull-verify exists |
-| Transcripts | PII-redacted before storage; deleted after `STANDLY_TRANSCRIPT_RETENTION_DAYS`; every view is audit-logged and visible to the engineer | Redaction is pattern-based (emails, phone numbers, long digit runs) |
-| Logs | Ids and statuses only, never transcript text | |
-| Demo mode | Never contacts Bolna, labels every call as simulated, uses non-dialable seed numbers | |
-
-## Known issue: personal data in git history
-
-Earlier commits of `seeds/seed.json` contain a real-looking mobile number for every seeded person. The
-current tree uses placeholders. History has not been rewritten. See `docs/IMPLEMENTATION_AUDIT.md` (Risks)
-for the remediation options; this is the owner's decision.
+Please do not open a public GitHub issue for security vulnerabilities. Report vulnerabilities privately to the repository maintainer with steps to reproduce and affected service(s).
