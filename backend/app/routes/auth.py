@@ -8,9 +8,30 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from .. import config
 from ..db import get_conn
 from ..schemas import LoginIn
-from ..services import rbac
+from ..services import rbac, webhooks
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+def _is_https_request(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    if config.settings.proxy_hops > 0:
+        proto = request.headers.get("x-forwarded-proto", "")
+        parts = [p.strip().lower() for p in proto.split(",") if p.strip()]
+        if len(parts) >= config.settings.proxy_hops:
+            return parts[-config.settings.proxy_hops] == "https"
+    return False
+
+
+def _client_ip(request: Request) -> str:
+    peer = request.client.host if request.client else None
+    resolved = webhooks.client_ip(
+        request.headers.get("x-forwarded-for"),
+        peer,
+        config.settings.proxy_hops,
+    )
+    return resolved or peer or "unknown"
 
 
 @router.get("/accounts")
@@ -54,24 +75,29 @@ def list_accounts(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
 @router.post("/login")
 def login(body: LoginIn, request: Request, response: Response, conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     email = body.email.strip().lower()
+    caller_ip = _client_ip(request)
+    retry_after = rbac.check_login_throttle(conn, caller_ip, email)
+    if retry_after is not None:
+        raise HTTPException(
+            429,
+            "Too many failed login attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     acc = conn.execute("SELECT * FROM auth_accounts WHERE email = ?", (email,)).fetchone()
-    if acc is None or not rbac.verify_secret(body.passcode.strip(), acc["passcode_hash"]):
+    stored_hash = acc["passcode_hash"] if acc is not None else rbac.DUMMY_PASSCODE_HASH
+    valid_passcode = rbac.verify_secret(body.passcode.strip(), stored_hash)
+    if acc is None or not valid_passcode:
+        rbac.record_failed_login(conn, caller_ip, email)
         raise HTTPException(401, "Invalid credentials")
+
     role = rbac.resolve_role(conn, acc["role_id"])
     if role is None:
         raise HTTPException(500, f"Role '{acc['role_id']}' missing from policy")
 
-    token = rbac.create_session_token(
-        {
-            "accountId": acc["id"],
-            "email": acc["email"],
-            "name": acc["name"],
-            "title": acc["title"],
-            "team": acc["team"],
-            "roleId": role["id"],
-        }
-    )
-    is_https = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
+    rbac.clear_login_failures(conn, caller_ip, email)
+    token = rbac.create_session(conn, acc["id"])
+    is_https = _is_https_request(request)
     response.set_cookie(
         key=rbac.SESSION_COOKIE,
         value=token,
@@ -100,8 +126,15 @@ def login(body: LoginIn, request: Request, response: Response, conn: sqlite3.Con
 
 
 @router.post("/logout")
-def logout(response: Response) -> dict:
-    response.delete_cookie(key=rbac.SESSION_COOKIE, path="/", samesite="lax")
+def logout(request: Request, response: Response, conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    rbac.revoke_session(conn, rbac.extract_session_token(request))
+    response.delete_cookie(
+        key=rbac.SESSION_COOKIE,
+        path="/",
+        samesite="lax",
+        httponly=True,
+        secure=_is_https_request(request),
+    )
     return {"ok": True}
 
 

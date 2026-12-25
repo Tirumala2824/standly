@@ -58,9 +58,20 @@ def _env_path(name: str, default: Path) -> Path:
     return p if p.is_absolute() else REPO_DIR / p
 
 
+class InsecureConfiguration(RuntimeError):
+    """Raised when configuration is invalid or insecure for the requested mode."""
+
+
 def _mode() -> str:
-    mode = (os.getenv("STANDLY_MODE") or "local").strip().lower()
-    return mode if mode in MODES else "local"
+    raw = os.getenv("STANDLY_MODE")
+    if raw is None or not raw.strip():
+        return "local"
+    mode = raw.strip().lower()
+    if mode not in MODES:
+        raise InsecureConfiguration(
+            f"Invalid STANDLY_MODE={raw!r}; expected one of {', '.join(MODES)}"
+        )
+    return mode
 
 
 def _demo_now() -> datetime | None:
@@ -140,6 +151,10 @@ class Settings:
     )
 
     def __post_init__(self) -> None:
+        if self.mode not in MODES:
+            raise InsecureConfiguration(
+                f"Invalid STANDLY_MODE={self.mode!r}; expected one of {', '.join(MODES)}"
+            )
         if self.transcript_retention_days < 1:
             raise ValueError(
                 f"STANDLY_TRANSCRIPT_RETENTION_DAYS must be >= 1, got {self.transcript_retention_days}"
