@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import { useMemo, useState } from "react";
 import { formatShortDate } from "@/lib/brief";
 import type { DependencyGraphData, GraphEdge } from "@/lib/types";
@@ -169,7 +169,18 @@ export default function DependencyGraph({
                 return (
                   <li key={ev.update_id}>
                     <span className="quote-meta">
-                      {callId ? <Link href={`/calls/${callId}`}>#{ev.update_id}</Link> : `#${ev.update_id}`} · {formatShortDate(ev.update_date)}
+                      {callId ? (
+                        <ActionLink
+                          variant="meta"
+                          href={`/calls/${callId}`}
+                          srContext={`update from ${active.from} on ${formatShortDate(ev.update_date)}`}
+                        >
+                          #{ev.update_id}
+                        </ActionLink>
+                      ) : (
+                        `#${ev.update_id}`
+                      )}{" "}
+                      · {formatShortDate(ev.update_date)}
                     </span>
                     <span className="quote-text">“{ev.quote}”</span>
                   </li>

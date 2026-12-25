@@ -132,7 +132,7 @@ export default function TeamRoster({
               {canInitiateCall && (
                 <td>
                   {u.backendEmployeeId ? (
-                    <CallButton employeeId={u.backendEmployeeId} disabled={!u.consent} />
+                    <CallButton employeeId={u.backendEmployeeId} employeeName={u.name} disabled={!u.consent} />
                   ) : (
                     <span className="cell-muted">Not callable</span>
                   )}

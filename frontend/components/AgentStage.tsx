@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import FilterPillGroup from "./FilterPillGroup";
 import VoiceDeck from "./VoiceDeck";
@@ -612,7 +613,14 @@ export default function AgentStage({
                       #{s.update_id} · {s.employee} · {formatShortDate(s.date)}
                     </span>
                     {s.call_id ? (
-                      <Link href={`/calls/${s.call_id}`}>Call #{s.call_id} →</Link>
+                      <ActionLink
+                        variant="meta"
+                        arrow="right"
+                        href={`/calls/${s.call_id}`}
+                        srContext={`with ${s.employee} on ${formatShortDate(s.date)}`}
+                      >
+                        Call #{s.call_id}
+                      </ActionLink>
                     ) : null}
                   </div>
                   <p className="citation-quote">“{s.quote}”</p>
@@ -791,9 +799,14 @@ export default function AgentStage({
                     )}
                     {isReading ? "Playing" : "Listen"}
                   </button>
-                  <Link href={href} className="card-link">
-                    {item.evidence.length} quote{item.evidence.length === 1 ? "" : "s"} →
-                  </Link>
+                  <ActionLink
+                    href={href}
+                    variant="card"
+                    arrow="right"
+                    srContext={`for ${cleanTitle(item.title)}`}
+                  >
+                    {item.evidence.length} quote{item.evidence.length === 1 ? "" : "s"}
+                  </ActionLink>
                 </div>
               </article>
             );

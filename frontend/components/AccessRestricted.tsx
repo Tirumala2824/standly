@@ -1,4 +1,4 @@
-import Link from "next/link";
+import ActionLink from "./ActionLink";
 import { Tag } from "./Tags";
 
 export default function AccessRestricted({
@@ -21,9 +21,9 @@ export default function AccessRestricted({
         {roleLabel} does not have the <code className="mono">{missingPermission}</code> permission. Ask an admin if you need it.
       </p>
       <div className="hero-actions">
-        <Link href="/" className="back-pill">
-          ← Back to the brief
-        </Link>
+        <ActionLink href="/" variant="pill" arrow="left" selfDescribing>
+          Back to the brief
+        </ActionLink>
       </div>
     </section>
   );

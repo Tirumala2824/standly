@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
+import ActionLink from "@/components/ActionLink";
 import ActionQueue from "@/components/ActionQueue";
 import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
@@ -73,7 +73,9 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
   return (
     <article className="stack-lg">
       <div>
-        <Link href={`/?date=${date}`} className="back-pill">← Dashboard for {formatShortDate(date)}</Link>
+        <ActionLink href={`/?date=${date}`} variant="pill" arrow="left" selfDescribing>
+          Dashboard for {formatShortDate(date)}
+        </ActionLink>
       </div>
       <header className="page-head">
         <div>
@@ -137,7 +139,9 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
                   </li>
                 ))}
               </ul>
-              <Link className="explain" href={`/commitments?date=${date}`}>Commitment timeline →</Link>
+              <ActionLink variant="explain" arrow="right" href={`/commitments?date=${date}`} selfDescribing>
+                Commitment timeline
+              </ActionLink>
             </section>
           ) : null}
         </div>
