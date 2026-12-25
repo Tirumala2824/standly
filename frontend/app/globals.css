@@ -1483,6 +1483,7 @@ th.num {
 }
 .msg.ok { color: var(--pos); }
 .msg.err { color: var(--neg); }
+.msg.info { color: var(--muted); }
 .empty-box {
   border: 1px dashed var(--line-strong);
   border-radius: var(--r-card);
