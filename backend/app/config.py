@@ -97,6 +97,27 @@ class Settings:
     bolna_webhook_allowed_ips: tuple[str, ...] = field(
         default_factory=lambda: tuple(i.strip() for i in os.getenv("BOLNA_WEBHOOK_ALLOWED_IPS", "").split(",") if i.strip())
     )
+    webhook_max_body_bytes: int = field(
+        default_factory=lambda: int(os.getenv("STANDLY_WEBHOOK_MAX_BODY_BYTES", str(256 * 1024)) or (256 * 1024))
+    )
+    bolna_connect_timeout: float = field(
+        default_factory=lambda: float(os.getenv("BOLNA_CONNECT_TIMEOUT", "5.0") or 5.0)
+    )
+    bolna_read_timeout: float = field(
+        default_factory=lambda: float(os.getenv("BOLNA_READ_TIMEOUT", "15.0") or 15.0)
+    )
+    bolna_fetch_max_retries: int = field(
+        default_factory=lambda: int(os.getenv("BOLNA_FETCH_MAX_RETRIES", "2") or 2)
+    )
+    bolna_fetch_backoff_seconds: float = field(
+        default_factory=lambda: float(os.getenv("BOLNA_FETCH_BACKOFF_SECONDS", "0.25") or 0.25)
+    )
+    bolna_sync_batch_limit: int = field(
+        default_factory=lambda: int(os.getenv("BOLNA_SYNC_BATCH_LIMIT", "25") or 25)
+    )
+    bolna_detail_sync_timeout: float = field(
+        default_factory=lambda: float(os.getenv("BOLNA_DETAIL_SYNC_TIMEOUT", "3.0") or 3.0)
+    )
     # Number of trusted reverse proxies in front of the API (e.g. 1 behind Catalyst API Gateway). 0 = direct.
     proxy_hops: int = field(default_factory=lambda: int(os.getenv("STANDLY_PROXY_HOPS", "0") or 0))
     # Bolna post-call extraction category whose extraction names match ExtractedUpdate fields.

@@ -10,12 +10,21 @@ __pycache__/
 *.py[cod]
 backend/.venv/
 backend/.pytest_cache/
+ai-service/.venv/
+ai-service/.pytest_cache/
 .pytest_cache/
+
+# Rust
+backend-rs/target/
 
 # Local data (SQLite databases are rebuilt from seeds)
 backend/data/*.db
 backend/data/*.db-*
+backend-rs/data/*.db
+backend-rs/data/*.db-*
 *.db-journal
+*.db-wal
+*.db-shm
 
 # Node / Next.js
 frontend/node_modules/

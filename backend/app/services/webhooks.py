@@ -65,7 +65,11 @@ FetchFn = Callable[[str], "dict[str, Any] | None"]
 
 
 class WebhookError(Exception):
-    """Unauthenticated or malformed payload (HTTP 401)."""
+    """Unauthenticated webhook request (HTTP 401)."""
+
+
+class WebhookPayloadError(WebhookError):
+    """Malformed JSON or non-object webhook payload (HTTP 400)."""
 
 
 class WebhookRetry(Exception):
@@ -219,10 +223,10 @@ def ingest_event(
         raise WebhookError("invalid or missing webhook credentials")
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise WebhookError("payload is not JSON") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise WebhookPayloadError("payload is not valid JSON") from exc
     if not isinstance(payload, dict):
-        raise WebhookError("payload must be an object")
+        raise WebhookPayloadError("payload must be an object")
 
     event = normalize_bolna_event(payload)
     # Bolna sends one webhook per status change and no event id, so (execution, raw status) is the event.
@@ -259,7 +263,11 @@ def ingest_event(
             try:
                 verified = fetch(str(event["execution_id"]))
             except Exception as exc:  # noqa: BLE001 - network/API failure: let Bolna or /sync retry
-                raise WebhookRetry(f"could not verify execution with Bolna: {exc}") from exc
+                log.warning(
+                    "webhook pull-verify failed event_key=%s execution_id=%s error_type=%s error=%s",
+                    event_key, event["execution_id"], type(exc).__name__, exc,
+                )
+                raise WebhookRetry("unable to verify execution with voice provider") from exc
             if verified is None:
                 conn.rollback()
                 return "unverified"
