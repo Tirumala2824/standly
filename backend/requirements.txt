@@ -1,6 +1,6 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
-pydantic>=2.6
+pydantic>=2.14.4
 httpx>=0.29.0
 tzdata>=2024.1  # IANA zones on Windows/slim images (per-engineer timezones)
 pytest>=8.0
