@@ -1,9 +1,11 @@
 import logging
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from . import config
 from .db import connect, init_db
@@ -61,6 +63,23 @@ def create_app() -> FastAPI:
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:
         return {"status": "ok", "mode": config.settings.mode}
+
+    logger = logging.getLogger("standly")
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def _integrity_error(request: Request, exc: sqlite3.IntegrityError) -> JSONResponse:
+        logger.warning("db_integrity_error method=%s path=%s error=%s", request.method, request.url.path, type(exc).__name__)
+        return JSONResponse(status_code=409, content={"detail": "conflict with existing data"})
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def _operational_error(request: Request, exc: sqlite3.OperationalError) -> JSONResponse:
+        logger.error("db_operational_error method=%s path=%s error=%s", request.method, request.url.path, type(exc).__name__)
+        return JSONResponse(status_code=503, content={"detail": "database temporarily unavailable"})
+
+    @app.exception_handler(Exception)
+    async def _unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("unhandled_error method=%s path=%s error=%s", request.method, request.url.path, type(exc).__name__)
+        return JSONResponse(status_code=500, content={"detail": "internal server error"})
 
     return app
 
