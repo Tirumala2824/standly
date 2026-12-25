@@ -323,3 +323,133 @@ def test_same_day_time_sets_the_expected_date():
     assert e.expected_date == "2026-12-18"
     e = extract_rules("user: I'll send the test data by tomorrow.", "Rahul Mehta", NAMES, today="2026-12-18")
     assert e.expected_date == "2026-12-19"
+
+
+# 11. Input validation, foreign key checks, and global exception handlers --------------------
+
+@pytest.mark.parametrize("path", [
+    "/api/updates?date=not-a-date",
+    "/api/updates?date=",
+    "/api/commitments?as_of=not-a-date",
+    "/api/insights?as_of=2026-02-30",
+    "/api/insights/some-id?as_of=not-a-date",
+    "/api/promises?as_of=not-a-date",
+    "/api/dependencies/graph?as_of=not-a-date",
+    "/api/timeline?date=not-a-date",
+    "/api/reports/daily?date=not-a-date",
+    "/api/reports/daily?date=",
+    "/api/reports/daily.md?date=not-a-date",
+])
+def test_malformed_date_query_params_return_422(api, path):
+    client, _ = api
+    login(client, "em.platform@technova.example", "mgr-eng")
+    res = client.get(path)
+    assert res.status_code == 422
+
+
+def test_valid_and_omitted_date_query_params_succeed(api):
+    client, _ = api
+    login(client, "em.platform@technova.example", "mgr-eng")
+    assert client.get("/api/reports/daily").status_code == 200
+    assert client.get("/api/reports/daily?date=2026-12-18").status_code == 200
+    assert client.get("/api/reports/daily.md?date=2026-12-18").status_code == 200
+    assert client.get("/api/dependencies/graph?as_of=2026-12-18").status_code == 200
+    assert client.get("/api/timeline?date=2026-12-18").status_code == 200
+
+
+def test_voice_query_validates_date_and_normalizes_empty_string(api):
+    client, _ = api
+    login(client, "em.platform@technova.example", "mgr-eng")
+    bad = client.post("/api/voice/query", json={"question": "what changed since yesterday?", "date": "not-a-date"})
+    assert bad.status_code == 422
+    empty = client.post("/api/voice/query", json={"question": "what changed since yesterday?", "date": ""})
+    assert empty.status_code == 200
+    ok = client.post("/api/voice/query", json={"question": "what changed since yesterday?", "date": "2026-12-18"})
+    assert ok.status_code == 200
+
+
+def test_employee_patch_enforces_name_and_phone_lengths(api):
+    client, ids = api
+    login(client, "cto@technova.example", "exec-cto")
+    emp_id = ids["Rahul Mehta"]
+    assert client.patch(f"/api/employees/{emp_id}", json={"name": ""}).status_code == 422
+    assert client.patch(f"/api/employees/{emp_id}", json={"phone": ""}).status_code == 422
+    assert client.patch(f"/api/employees/{emp_id}", json={"phone": "123"}).status_code == 422
+    assert client.patch(f"/api/employees/{emp_id}", json={"name": "a" * 121}).status_code == 422
+    assert client.patch(f"/api/employees/{emp_id}", json={"phone": "1" * 21}).status_code == 422
+    # Partial patch omitting name and phone still succeeds
+    ok = client.patch(f"/api/employees/{emp_id}", json={"role": "Senior Backend Developer · Backend Development"})
+    assert ok.status_code == 200
+    assert ok.json()["role"] == "Senior Backend Developer · Backend Development"
+
+
+def test_foreign_keys_validated_before_insert_for_employees_and_aliases(api):
+    client, ids = api
+    login(client, "cto@technova.example", "exec-cto")
+
+    bad_team = client.post("/api/employees", json={"name": "New Hire", "phone": "+9199999999", "team_id": 99999})
+    assert bad_team.status_code == 422
+    assert bad_team.json()["detail"] == "team not found"
+
+    bad_speaker = client.post("/api/aliases", json={
+        "alias": "Sneha",
+        "employee_id": ids["Sneha Iyer"],
+        "speaker_id": 99999,
+    })
+    assert bad_speaker.status_code == 404
+    assert bad_speaker.json()["detail"] == "speaker not found"
+
+    global_alias = client.post("/api/aliases", json={
+        "alias": "Sneha",
+        "employee_id": ids["Sneha Iyer"],
+        "speaker_id": None,
+    })
+    assert global_alias.status_code == 201
+    assert global_alias.json()["speaker_id"] is None
+
+    scoped_alias = client.post("/api/aliases", json={
+        "alias": "Sneha",
+        "employee_id": ids["Sneha Iyer"],
+        "speaker_id": ids["Rahul Mehta"],
+    })
+    assert scoped_alias.status_code == 201
+    assert scoped_alias.json()["speaker_id"] == ids["Rahul Mehta"]
+
+
+def test_global_exception_handlers_return_json_and_omit_raw_error_details(caplog):
+    import logging
+    import sqlite3
+
+    app = create_app()
+
+    @app.get("/_test/integrity")
+    def _boom_integrity():
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: secret transcript text")
+
+    @app.get("/_test/operational")
+    def _boom_operational():
+        raise sqlite3.OperationalError("database is locked: secret transcript text")
+
+    @app.get("/_test/runtime")
+    def _boom_runtime():
+        raise RuntimeError("unexpected crash: secret transcript text")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level(logging.WARNING, logger="standly"):
+        r409 = client.get("/_test/integrity")
+        r503 = client.get("/_test/operational")
+        r500 = client.get("/_test/runtime")
+
+    assert r409.status_code == 409
+    assert r409.json() == {"detail": "conflict with existing data"}
+    assert r503.status_code == 503
+    assert r503.json() == {"detail": "database temporarily unavailable"}
+    assert r500.status_code == 500
+    assert r500.json() == {"detail": "internal server error"}
+
+    log_text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "IntegrityError" in log_text and "/_test/integrity" in log_text
+    assert "OperationalError" in log_text and "/_test/operational" in log_text
+    assert "RuntimeError" in log_text and "/_test/runtime" in log_text
+    assert "secret transcript text" not in log_text
+
