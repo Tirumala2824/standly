@@ -34,6 +34,8 @@ def record_review(
     reason: str | None = None,
     note: str | None = None,
     edited_summary: str | None = None,
+    *,
+    commit: bool = True,
 ) -> dict[str, Any]:
     if decision not in DECISIONS:
         raise ValueError(f"decision must be one of {DECISIONS}")
@@ -49,7 +51,8 @@ def record_review(
         (insight["id"], insight["kind"], decision, reason, note, (edited_summary or "").strip() or None,
          reviewer_id, reviewer_name, json.dumps(snapshot)),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return latest_reviews(conn, [insight["id"]])[insight["id"]]
 
 

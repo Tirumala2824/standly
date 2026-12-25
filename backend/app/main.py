@@ -15,7 +15,7 @@ from . import config
 from .db import connect, init_db
 from .logging_utils import configure_logging, request_id_var, sanitize_request_id
 from .routes import auth, calls, data, demo, employees, me, rbac, voice, webhooks
-from .services import bolna_client, privacy
+from .services import bolna_client, privacy, reports
 from .services.rbac import (
     check_production_secrets,
     cleanup_expired_login_attempts,
@@ -116,6 +116,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         cleanup_expired_sessions(conn)
         cleanup_expired_login_attempts(conn)
         privacy.purge_transcripts(conn, config.today_ist(), config.settings.transcript_retention_days)
+        reports.sync_insights(conn, config.today_ist())
+        conn.commit()
     finally:
         conn.close()
     bolna_client.init_http_client()

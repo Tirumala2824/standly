@@ -62,6 +62,7 @@ def initiate(
         )
         raise HTTPException(502, "voice provider request failed") from exc
     privacy.audit(conn, user["name"], "call_initiated", "call", result["call_id"], result["source"])
+    conn.commit()
     return result
 
 
@@ -137,6 +138,7 @@ def call_detail(
     out = _shape(row)
     if row["transcript"]:
         privacy.audit(conn, user["name"], "transcript_viewed", "call", call_id)
+        conn.commit()
     update = conn.execute("SELECT * FROM updates WHERE call_id = ?", (call_id,)).fetchone()
     if update is not None:
         u = dict(update)
