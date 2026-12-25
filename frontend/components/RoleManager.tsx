@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { errorText, postJSON } from "@/lib/api";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
 import { RoleTag } from "./Tags";
 
@@ -32,25 +33,21 @@ export default function RoleManager({
     setMsg(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/rbac/roles", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          label,
-          group,
-          tier: Number(tier),
-          scope,
-          permissions: selectedPerms,
-          visibleRoleIds: visibleRoles,
-        }),
+      const res = await postJSON<{ role?: { id: string } }>("/api/rbac/roles", {
+        id,
+        label,
+        group,
+        tier: Number(tier),
+        scope,
+        permissions: selectedPerms,
+        visibleRoleIds: visibleRoles,
       });
-      const data = (await res.json().catch(() => ({}))) as { detail?: string; role?: { id: string } };
       if (!res.ok) {
-        setMsg({ kind: "err", text: data.detail ?? "Could not create the role" });
+        setMsg({ kind: "err", text: errorText(res.data, "Could not create the role") });
         return;
       }
-      setMsg({ kind: "ok", text: `Added role ${data.role?.id}` });
+      const roleId = "role" in res.data ? res.data.role?.id : id;
+      setMsg({ kind: "ok", text: `Added role ${roleId}` });
       setId("");
       setLabel("");
       router.refresh();

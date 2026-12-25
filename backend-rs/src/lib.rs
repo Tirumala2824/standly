@@ -1,0 +1,47 @@
+pub mod ai_client;
+pub mod auth;
+pub mod config;
+pub mod connectors;
+pub mod db;
+pub mod error;
+pub mod middleware;
+pub mod routes;
+pub mod seed;
+pub mod state;
+
+use std::sync::Arc;
+
+use ai_client::AiServiceClient;
+use config::Config;
+use connectors::ConnectorRegistry;
+use middleware::RateLimiter;
+use state::AppState;
+
+pub async fn build_app(
+    cfg: Config,
+) -> Result<(axum::Router, AppState), Box<dyn std::error::Error>> {
+    let pool = db::init_pool(&cfg.db_path).await?;
+    auth::rbac::seed_rbac_defaults(&pool, cfg.is_production()).await?;
+
+    if cfg.is_demo() {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
+            .fetch_one(&pool)
+            .await
+            .unwrap_or(0);
+        if count == 0 {
+            let _ = seed::load_seed_if_exists(&pool, &cfg.seeds_dir, false).await;
+        }
+    }
+
+    let ai = AiServiceClient::new(cfg.ai_service_url.clone(), cfg.internal_token.clone());
+    let state = AppState {
+        pool,
+        config: Arc::new(cfg),
+        ai,
+        connectors: Arc::new(ConnectorRegistry::with_builtins()),
+        rate_limiter: RateLimiter::new(),
+    };
+
+    let router = routes::build_router(state.clone());
+    Ok((router, state))
+}

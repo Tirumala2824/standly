@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 
 import httpx
@@ -13,6 +14,7 @@ from ..db import get_conn
 from ..schemas import CallInitiate
 from ..services import bolna_client, privacy, rbac
 
+log = logging.getLogger("standly.calls")
 router = APIRouter(prefix="/api/calls", tags=["calls"])
 
 CALL_COLUMNS = """c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status, c.source,
@@ -53,10 +55,12 @@ def initiate(
         raise HTTPException(404, str(exc)) from exc
     except bolna_client.CallNotAllowed as exc:
         raise HTTPException(409, str(exc)) from exc
-    except bolna_client.BolnaRequestError as exc:
-        raise HTTPException(502, str(exc)) from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"Bolna request failed: {exc}") from exc
+    except (bolna_client.BolnaRequestError, httpx.HTTPError) as exc:
+        log.warning(
+            "call initiation failed employee_id=%s error_type=%s error=%s",
+            body.employee_id, type(exc).__name__, exc,
+        )
+        raise HTTPException(502, "voice provider request failed") from exc
     privacy.audit(conn, user["name"], "call_initiated", "call", result["call_id"], result["source"])
     conn.commit()
     return result
@@ -115,14 +119,22 @@ def call_detail(
         raise HTTPException(404, "call not found")
     if not can_all and int(row["employee_id"]) not in rbac.build_directory(conn, user)["allowedBackendIds"]:
         raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view call #{call_id}')
-    # Recover a missed webhook for a live call that is still pending locally.
+    # Recover a missed webhook for a live call that is still pending locally (bounded fast check).
     if row["status"] in bolna_client.PENDING_STATUSES and row["source"] == "live" and config.settings.bolna_live:
         try:
-            bolna_client.sync_call(conn, row)
+            bolna_client.sync_call(
+                conn,
+                row,
+                timeout=config.settings.bolna_detail_sync_timeout,
+                max_retries=0,
+            )
             row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript FROM calls c JOIN employees e ON e.id = c.employee_id "
                                "WHERE c.id = ?", (call_id,)).fetchone()
-        except (bolna_client.BolnaRequestError, httpx.HTTPError):
-            pass
+        except (bolna_client.BolnaRequestError, httpx.HTTPError, ValueError) as exc:
+            log.warning(
+                "call detail sync skipped call_id=%s execution_id=%s error_type=%s error=%s",
+                call_id, row["execution_id"], type(exc).__name__, exc,
+            )
     out = _shape(row)
     if row["transcript"]:
         privacy.audit(conn, user["name"], "transcript_viewed", "call", call_id)

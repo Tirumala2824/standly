@@ -1,0 +1,68 @@
+services:
+  ai-service:
+    build:
+      context: .
+      dockerfile: ai-service/Dockerfile
+    environment:
+      STANDLY_INTERNAL_TOKEN: ${STANDLY_INTERNAL_TOKEN:-standly-dev-internal-token}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  backend-rs:
+    build:
+      context: .
+      dockerfile: backend-rs/Dockerfile
+    environment:
+      STANDLY_MODE: ${STANDLY_MODE:-demo}
+      STANDLY_BIND_ADDR: 0.0.0.0:8000
+      STANDLY_DB_PATH: /app/data/standly.db
+      STANDLY_SEEDS_DIR: /app/seeds
+      STANDLY_AI_SERVICE_URL: http://ai-service:8001
+      STANDLY_INTERNAL_TOKEN: ${STANDLY_INTERNAL_TOKEN:-standly-dev-internal-token}
+      STANDLY_SESSION_SECRET: ${STANDLY_SESSION_SECRET:-}
+      BOLNA_WEBHOOK_SECRET: ${BOLNA_WEBHOOK_SECRET:-}
+      BOLNA_API_KEY: ${BOLNA_API_KEY:-}
+      BOLNA_AGENT_ID: ${BOLNA_AGENT_ID:-}
+      BOLNA_FROM_NUMBER: ${BOLNA_FROM_NUMBER:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      STANDLY_PROXY_HOPS: ${STANDLY_PROXY_HOPS:-0}
+      RUST_LOG: ${RUST_LOG:-info,standly_api=info}
+    ports:
+      - "8000:8000"
+    volumes:
+      - standly_data:/app/data
+    depends_on:
+      ai-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        STANDLY_API_URL: http://backend-rs:8000
+    environment:
+      STANDLY_API_URL: http://backend-rs:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend-rs:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  standly_data:
