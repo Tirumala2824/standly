@@ -107,8 +107,7 @@ test.describe("table semantics and heading hierarchy", () => {
     if (overflows) {
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("ArrowRight");
-      const scrollLeft = await region.evaluate((el) => el.scrollLeft);
-      expect(scrollLeft).toBeGreaterThan(0);
+      await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
     }
   });
 
