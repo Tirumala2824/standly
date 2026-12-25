@@ -158,6 +158,7 @@ test.describe.serial("Standly demo walkthrough", () => {
     await page.getByRole("textbox").first().fill("Which blockers have continued for three days?");
     await page.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(page.locator(".citation-item").first()).toBeVisible();
+    await page.waitForTimeout(900); // let the answer card finish fading in
     await caption(page, "Ask Standly: answers are assembled from stored updates and always cite them.");
     await shot(page, "11-ask-standly");
   });

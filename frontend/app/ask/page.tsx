@@ -3,7 +3,7 @@ import AgentStage from "@/components/AgentStage";
 import { getJSON, todayIST } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { Tag } from "@/components/Tags";
-import { buildOpeningParts, capitalize, extractTeams, formatDayMonth } from "@/lib/brief";
+import { buildOpeningParts, extractTeams, formatDayMonth } from "@/lib/brief";
 import type { DirectoryResponse, VoiceStatus } from "@/lib/rbac";
 import type { AgentState, Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
 
@@ -43,7 +43,8 @@ export default async function BriefPage({ searchParams }: Props) {
   const previewState = parsePreviewState(searchParams.previewState);
   const visibleRolesCount = directory.roleCoverage.filter((r) => r.visible).length;
 
-  const voiceLine = `${capitalize(voiceStatus.provider)} · ${voiceStatus.mode.replace("_", " ")}`;
+  // Ask Standly speaks with the browser's own speech synthesis; Bolna is only used for standup calls.
+  const voiceLine = `Browser voice · calls: ${voiceStatus.mode.replace("_", " ")}`;
 
   return (
     <>
