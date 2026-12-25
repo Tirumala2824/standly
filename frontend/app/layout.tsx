@@ -33,7 +33,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   let callsCount = 0;
 
   if (session) {
-    const cookieHeader = getCookieHeader();
+    const cookieHeader = await getCookieHeader();
     try {
       const [dir, calls] = await Promise.all([
         getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),

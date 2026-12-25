@@ -148,11 +148,20 @@ def _propose_actions(conn: sqlite3.Connection, insights: list[dict[str, Any]], a
                 f"Hold a 15-minute sync between {a} and {b} to agree the interface they are both waiting on.",
                 insight_id=ins["id"], payload={"employees": ins["employees"]}, created_date=as_of,
             )
-    conn.commit()
 
 
 def build_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
-    """Compute, persist (stable ids, first/last seen) and attach lifecycle for `as_of`."""
+    """Compute insights for `as_of` and attach stored lifecycle metadata. Pure read."""
+    cited = compute_insights(conn, as_of)
+    insight_svc.attach_lifecycle(conn, cited, as_of)
+    return cited
+
+
+def sync_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
+    """Compute, persist (stable ids, first/last seen), propose actions, and attach lifecycle.
+
+    Does not commit; callers own the transaction boundary.
+    """
     cited = compute_insights(conn, as_of)
     insight_svc.persist(conn, cited, as_of)
     _propose_actions(conn, cited, as_of)

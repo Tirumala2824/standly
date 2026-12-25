@@ -173,9 +173,24 @@ def list_promises(conn: sqlite3.Connection, as_of: str, now: datetime) -> list[d
     return out
 
 
-def set_promise_state(conn: sqlite3.Connection, promise_id: int, state: str, actor: str) -> bool:
+def set_promise_state(
+    conn: sqlite3.Connection,
+    promise_id: int,
+    state: str,
+    actor: str,
+    *,
+    allowed_employee_ids: set[int] | None = None,
+) -> bool:
     if state not in ("open", "delivered", "cancelled"):
         raise ValueError("state must be open, delivered or cancelled")
+    row = conn.execute("SELECT owner_id, beneficiary_id FROM promises WHERE id = ?", (promise_id,)).fetchone()
+    if row is None:
+        return False
+    if allowed_employee_ids is not None and (
+        int(row["owner_id"]) not in allowed_employee_ids
+        and int(row["beneficiary_id"]) not in allowed_employee_ids
+    ):
+        return False
     cur = conn.execute("UPDATE promises SET state = ?, updated_at = datetime('now') WHERE id = ?", (state, promise_id))
     if cur.rowcount:
         conn.execute("INSERT INTO audit_log (actor, action, target_type, target_id, detail) VALUES (?, ?, 'promise', ?, NULL)",

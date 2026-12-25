@@ -32,22 +32,35 @@ def propose(
     """Idempotent: one proposal per (kind, insight/promise, target)."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
+    row = conn.execute(
+        """INSERT INTO actions (insight_id, promise_id, kind, description, target_employee_id, payload, created_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (kind, COALESCE(insight_id, ''), COALESCE(promise_id, -1), COALESCE(target_employee_id, -1))
+           DO NOTHING
+           RETURNING id""",
+        (insight_id, promise_id, kind, description, target_employee_id, json.dumps(payload or {}), created_date),
+    ).fetchone()
+    if row is not None:
+        return int(row["id"])
     existing = conn.execute(
-        "SELECT id FROM actions WHERE kind = ? AND insight_id IS ? AND promise_id IS ? AND target_employee_id IS ?",
+        """SELECT id FROM actions
+           WHERE kind = ? AND COALESCE(insight_id, '') = COALESCE(?, '')
+             AND COALESCE(promise_id, -1) = COALESCE(?, -1)
+             AND COALESCE(target_employee_id, -1) = COALESCE(?, -1)""",
         (kind, insight_id, promise_id, target_employee_id),
     ).fetchone()
-    if existing:
-        return int(existing["id"])
-    cur = conn.execute(
-        """INSERT INTO actions (insight_id, promise_id, kind, description, target_employee_id, payload, created_date)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (insight_id, promise_id, kind, description, target_employee_id, json.dumps(payload or {}), created_date),
-    )
-    assert cur.lastrowid is not None
-    return int(cur.lastrowid)
+    return int(existing["id"]) if existing is not None else None
 
 
-def decide(conn: sqlite3.Connection, action_id: int, decision: str, actor: str, note: str | None = None) -> dict[str, Any]:
+def decide(
+    conn: sqlite3.Connection,
+    action_id: int,
+    decision: str,
+    actor: str,
+    note: str | None = None,
+    *,
+    commit: bool = True,
+) -> dict[str, Any]:
     if decision not in DECISIONS:
         raise ValueError(f"decision must be one of {DECISIONS}")
     row = conn.execute("SELECT state FROM actions WHERE id = ?", (action_id,)).fetchone()
@@ -63,7 +76,8 @@ def decide(conn: sqlite3.Connection, action_id: int, decision: str, actor: str, 
         "INSERT INTO audit_log (actor, action, target_type, target_id, detail) VALUES (?, ?, 'action', ?, ?)",
         (actor, f"action_{decision}", str(action_id), note),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return get(conn, action_id)
 
 

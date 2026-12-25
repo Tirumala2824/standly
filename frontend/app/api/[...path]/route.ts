@@ -34,9 +34,10 @@ function getUpstreamBase(): string {
 
 async function proxy(
   request: NextRequest,
-  context: { params: { path: string[] } }
+  context: { params: Promise<{ path: string[] }> }
 ): Promise<NextResponse> {
-  const path = context.params.path.join("/");
+  const { path: pathSegments } = await context.params;
+  const path = pathSegments.join("/");
   const targetUrl = `${getUpstreamBase()}/api/${path}${request.nextUrl.search}`;
 
   const forwardHeaders = new Headers();

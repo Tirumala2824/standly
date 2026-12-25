@@ -20,15 +20,16 @@ export type SessionUser = {
   visibleRoleIds: string[];
 };
 
-export function getCookieHeader(): string {
-  return cookies()
+export async function getCookieHeader(): Promise<string> {
+  const cookieStore = await cookies();
+  return cookieStore
     .getAll()
     .map((c) => `${c.name}=${c.value}`)
     .join("; ");
 }
 
 export async function getSessionFromBackend(): Promise<SessionUser | null> {
-  const cookieHeader = getCookieHeader();
+  const cookieHeader = await getCookieHeader();
   if (!cookieHeader) return null;
   try {
     const res = await fetch(`${getApiUrl()}/api/auth/me`, {
@@ -47,5 +48,5 @@ export async function requireSession(nextPath = "/"): Promise<{ session: Session
   if (!session) {
     redirect(`/login?next=${encodeURIComponent(nextPath)}`);
   }
-  return { session, cookieHeader: getCookieHeader() };
+  return { session, cookieHeader: await getCookieHeader() };
 }

@@ -5,7 +5,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
@@ -15,7 +15,7 @@ from . import config
 from .db import connect, init_db
 from .logging_utils import configure_logging, request_id_var, sanitize_request_id
 from .routes import auth, calls, data, demo, employees, me, rbac, voice, webhooks
-from .services import bolna_client, privacy
+from .services import bolna_client, privacy, reports
 from .services.rbac import check_production_secrets, seed_rbac_defaults
 
 
@@ -108,6 +108,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         init_db(conn)
         seed_rbac_defaults(conn)
         privacy.purge_transcripts(conn, config.today_ist(), config.settings.transcript_retention_days)
+        reports.sync_insights(conn, config.today_ist())
+        conn.commit()
     finally:
         conn.close()
 
@@ -137,10 +139,20 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=list(config.settings.cors_origins),
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept"],
         expose_headers=["X-Request-ID"],
     )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next) -> Response:
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     app.add_middleware(RequestLoggingMiddleware)
     for router in (
         auth.router,
