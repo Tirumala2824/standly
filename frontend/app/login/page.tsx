@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import LoginForm from "@/components/LoginForm";
 import { getJSONOr } from "@/lib/api";
 import { getSessionFromBackend } from "@/lib/auth";
+import { sanitizeRedirectPath } from "@/lib/redirect";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
@@ -23,10 +24,11 @@ type AccountsPayload = {
   permissions: PermissionDef[];
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: { next?: string } }) {
+export default async function LoginPage({ searchParams }: { searchParams: { next?: string | string[] } }) {
+  const safeNext = sanitizeRedirectPath(searchParams.next);
   const existing = await getSessionFromBackend();
   if (existing) {
-    redirect(searchParams.next?.startsWith("/") ? searchParams.next : "/");
+    redirect(safeNext);
   }
 
   // The account picker exists only in demo mode; elsewhere the backend returns 404 and a plain form is shown.
@@ -44,7 +46,7 @@ export default async function LoginPage({ searchParams }: { searchParams: { next
         scope: r.scope,
         effectivePermissions: r.effectivePermissions,
       }))}
-      nextPath={searchParams.next ?? "/"}
+      nextPath={safeNext}
     />
   );
 }

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
+import { sanitizeRedirectPath } from "@/lib/redirect";
 import { RoleTag } from "./Tags";
 
 type AccountOption = {
@@ -55,7 +56,7 @@ export default function LoginForm({
         setError(errorText(res.data, "Sign in failed"));
         return;
       }
-      router.push(nextPath.startsWith("/") ? nextPath : "/");
+      router.push(sanitizeRedirectPath(nextPath));
       router.refresh();
     } catch {
       setError("Could not reach the sign-in service");

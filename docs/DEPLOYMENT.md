@@ -30,8 +30,8 @@ Before setting `STANDLY_MODE=production`:
 5. **Back up SQLite WAL safely**:
    - Mount a persistent volume at `/app/data` and run periodic `sqlite3 /app/data/standly.db ".backup /backups/standly-$(date +%F).db"` snapshots.
 6. **Monitor health probes**:
-   - Liveness: `GET /api/health` (Rust API) and `GET /health` (AI service).
-   - Readiness: `GET /api/ready` (verifies both SQLite connectivity and `ai-service` reachability; returns `503` if degraded).
+   - Liveness: `GET /api/health` (Rust API / Python backend) and `GET /health` (AI service).
+   - Readiness: `GET /api/ready` (verifies SQLite connectivity — plus `ai-service` reachability in `backend-rs`; returns `503` if degraded).
 
 ## Running with Docker Compose
 
@@ -41,3 +41,16 @@ cp .env.example .env
 docker compose up -d --build
 docker compose ps
 ```
+
+## Python Backend (`backend/`) Observability & Transcript Retention
+
+When running the single-host Python backend (`backend/`):
+
+- **Transcript retention & periodic purge**:
+  - `STANDLY_TRANSCRIPT_RETENTION_DAYS` (default `30`, minimum `1`; invalid values fail fast at startup). Transcripts older than the retention window are purged automatically at startup and periodically in the background; structured updates are kept.
+  - `STANDLY_TRANSCRIPT_PURGE_INTERVAL_SECONDS` (default `3600`, 1 hour). Set to `0` to disable periodic purges (startup purge still runs).
+- **Readiness & liveness probes**:
+  - `GET /api/ready` executes `SELECT 1` on SQLite and returns `200` when healthy or `503` when unreachable.
+  - `GET /api/health` provides basic process liveness.
+- **Structured JSON logging**:
+  - Backend logs emit single-line JSON (`ts`, `level`, `logger`, `request_id`, `msg`) with `X-Request-ID` propagated on every HTTP response and correlated across downstream service logs.
