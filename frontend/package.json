@@ -24,6 +24,6 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.0",
     "eslint-config-next": "16.5.3",
-    "typescript": "^7.1.2"
+    "typescript": "^6.0.3"
   }
 }
