@@ -326,7 +326,7 @@
 .brief-facts span { font-size: 12px; color: var(--muted); }
 
 @media print {
-  .topbar, .mode-banner, .no-print { display: none !important; }
+  .skip-link, .topbar, .mode-banner, .no-print { display: none !important; }
   .shell { padding: 0; }
 }
 

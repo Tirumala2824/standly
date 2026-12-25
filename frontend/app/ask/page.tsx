@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import AgentStage from "@/components/AgentStage";
 import { getJSON, todayIST } from "@/lib/api";
@@ -9,6 +10,10 @@ import type { DirectoryResponse, VoiceStatus } from "@/lib/rbac";
 import type { AgentState, Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Ask",
+};
 
 type Props = { searchParams: Promise<{ date?: string; previewState?: string }> };
 

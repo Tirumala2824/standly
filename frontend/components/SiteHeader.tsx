@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import LogoutButton from "./LogoutButton";
 import { RoleTag } from "./Tags";
 
@@ -33,7 +33,20 @@ function Brand({ href }: { href: string }) {
 export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Props) {
   const pathname = usePathname() ?? "";
   const [openPath, setOpenPath] = useState<string | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuOpen = openPath === pathname;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpenPath(null);
+        menuBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
 
   if (pathname === "/login") {
     return (
@@ -74,6 +87,7 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
         <Brand href="/" />
 
         <button
+          ref={menuBtnRef}
           type="button"
           className="menu-btn"
           aria-expanded={menuOpen}
