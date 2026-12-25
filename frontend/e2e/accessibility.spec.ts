@@ -6,7 +6,114 @@ const PAGES = ["/", "/ask", "/review", "/dependencies", "/commitments", "/calls"
 const TABLE_AND_HEADING_PAGES = ["/", "/access", "/calls", "/review", "/executive", "/team", "/me"];
 const TARGET_RULES = ["scrollable-region-focusable", "page-has-heading-one", "heading-order"];
 
+type ContrastFailure = {
+  label: string;
+  ratio: number;
+  threshold: number;
+  foreground: string;
+  background: string;
+};
+
+type ContrastResult = {
+  checked: number;
+  failures: ContrastFailure[];
+};
+
+/**
+ * Evaluates WCAG 2.2 contrast ratios directly in the browser for rendered controls,
+ * status messages, mode pills, voice deck buttons, transcript speaker labels, and SVG edges.
+ */
+async function measureControlBorders(page: Page, selectors: string[], minRatio = 3): Promise<ContrastResult> {
+  return page.evaluate(
+    ({ selectors, minRatio }) => {
+      type RGBA = [number, number, number, number];
+
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+
+      function effectiveBackground(el: Element | null): [number, number, number] {
+        const chain: RGBA[] = [];
+        let cur: Element | null = el;
+        while (cur) {
+          const bg = parseColor(getComputedStyle(cur).backgroundColor);
+          if (bg && bg[3] > 0) chain.push(bg);
+          if (bg && bg[3] >= 1) break;
+          cur = cur.parentElement;
+        }
+        let rgb: [number, number, number] = [255, 255, 255];
+        for (let i = chain.length - 1; i >= 0; i--) {
+          rgb = composite(chain[i], rgb);
+        }
+        return rgb;
+      }
+
+      const failures: ContrastFailure[] = [];
+      const seen = new Set<Element>();
+      let checked = 0;
+
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll(sel)) {
+          if (seen.has(el)) continue;
+          seen.add(el);
+          const style = getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          if ("disabled" in el && (el as HTMLButtonElement | HTMLInputElement).disabled) continue;
+
+          const borderWidth = parseFloat(style.borderTopWidth);
+          if (!borderWidth) continue;
+          const borderRgba = parseColor(style.borderTopColor);
+          if (!borderRgba || borderRgba[3] === 0) continue;
+
+          checked += 1;
+          const parentBg = effectiveBackground(el.parentElement);
+          const opacity = parseFloat(style.opacity || "1");
+          const effectiveBorder = composite([borderRgba[0], borderRgba[1], borderRgba[2], borderRgba[3] * opacity], parentBg);
+          const ratio = contrastRatio(effectiveBorder, parentBg);
+
+          if (ratio < minRatio) {
+            const cls = typeof el.className === "string" ? `.${el.className.trim().replace(/\s+/g, ".")}` : "";
+            failures.push({
+              label: `${el.tagName.toLowerCase()}${cls}`,
+              ratio: Number(ratio.toFixed(2)),
+              threshold: minRatio,
+              foreground: style.borderTopColor,
+              background: `rgb(${parentBg.map((v) => Math.round(v)).join(", ")})`,
+            });
+          }
+        }
+      }
+      return { checked, failures };
+    },
+    { selectors, minRatio },
+  );
+}
+
 async function signInAs(page: Page, name: string) {
+  await page.context().clearCookies();
   await page.goto("/login");
   await page.getByRole("button", { name: new RegExp(name) }).click();
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -629,6 +736,212 @@ test.describe("live regions and error identification", () => {
     await expect(blockedCall).toBeDisabled();
     await expect(blockedCall).toHaveAccessibleDescription("Consent required");
     await expect(page.locator(".row-action-reason", { hasText: "Consent required" }).first()).toBeVisible();
+  });
+});
+
+async function gotoReady(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("status", { name: "Loading" })).toHaveCount(0);
+}
+
+test.describe("WCAG 2.2 contrast gate", () => {
+  test.beforeEach(async ({ page }) => {
+    await signInAs(page, "Vikramaditya Bose");
+  });
+
+  test("controls, status messages, mode pills, transcript labels, voice deck, and SVG edges meet WCAG 2.2 contrast", async ({
+    page,
+  }) => {
+    // 1. Form controls and ghost buttons across core interactive routes (>= 3:1 border contrast)
+    const controlSelectors = [
+      'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])',
+      "select",
+      "textarea",
+      ".btn-ghost",
+      ".dock-submit",
+    ];
+    for (const path of ["/", "/team", "/ask"]) {
+      await gotoReady(page, path);
+      const { checked, failures } = await measureControlBorders(page, controlSelectors, 3);
+      expect(checked, `expected rendered bordered controls on ${path}`).toBeGreaterThan(0);
+      expect(failures, `border contrast failures on ${path}`).toEqual([]);
+    }
+
+    // 2. Voice deck read button on /ask (>= 3:1 border contrast against --deck)
+    await gotoReady(page, "/ask");
+    await expect(page.locator(".deck-read-btn")).toBeVisible();
+    const deckResult = await measureControlBorders(page, [".deck-read-btn"], 3);
+    expect(deckResult.checked, "expected .deck-read-btn on /ask").toBeGreaterThan(0);
+    expect(deckResult.failures, "voice deck button border contrast").toEqual([]);
+
+    // 3. Dependency graph SVG edges on /dependencies (>= 3:1 stroke contrast against --bg)
+    await gotoReady(page, "/dependencies");
+    await expect(page.locator(".g-edge").first()).toBeVisible();
+    const edgeResult = await page.evaluate(() => {
+      type RGBA = [number, number, number, number];
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+
+      const canvas = document.querySelector(".graph-canvas");
+      const canvasBgRgba = canvas ? parseColor(getComputedStyle(canvas).backgroundColor) : null;
+      const canvasBg: [number, number, number] = canvasBgRgba
+        ? [canvasBgRgba[0], canvasBgRgba[1], canvasBgRgba[2]]
+        : [248, 248, 246];
+
+      const failures: ContrastFailure[] = [];
+      let checked = 0;
+      for (const edge of document.querySelectorAll(".g-edge")) {
+        const style = getComputedStyle(edge);
+        const stroke = parseColor(style.stroke);
+        if (!stroke) continue;
+        checked += 1;
+        const opacity = parseFloat(style.opacity || "1") * parseFloat(style.strokeOpacity || "1");
+        const effective = composite([stroke[0], stroke[1], stroke[2], stroke[3] * opacity], canvasBg);
+        const ratio = contrastRatio(effective, canvasBg);
+        if (ratio < 3) {
+          failures.push({
+            label: `.g-edge[data-mutual="${edge.getAttribute("data-mutual")}"]`,
+            ratio: Number(ratio.toFixed(2)),
+            threshold: 3,
+            foreground: `${style.stroke} @ opacity ${opacity}`,
+            background: `rgb(${canvasBg.join(", ")})`,
+          });
+        }
+      }
+      return { checked, failures };
+    });
+    expect(edgeResult.checked, "expected .g-edge SVG paths on /dependencies").toBeGreaterThan(0);
+    expect(edgeResult.failures, "dependency graph SVG edge contrast").toEqual([]);
+
+    // 4. Status messages (.msg.ok, .msg.err on --surface and --raised), mode pills (demo & live),
+    //    and transcript speaker labels (.transcript .who on --raised and --deck) (>= 4.5:1)
+    await gotoReady(page, "/");
+    await expect(page.locator(".mode-pill").first()).toBeVisible();
+    const textFailures = await page.evaluate(() => {
+      type RGBA = [number, number, number, number];
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      function effectiveBackground(el: Element | null): [number, number, number] {
+        const chain: RGBA[] = [];
+        let cur: Element | null = el;
+        while (cur) {
+          const bg = parseColor(getComputedStyle(cur).backgroundColor);
+          if (bg && bg[3] > 0) chain.push(bg);
+          if (bg && bg[3] >= 1) break;
+          cur = cur.parentElement;
+        }
+        let rgb: [number, number, number] = [255, 255, 255];
+        for (let i = chain.length - 1; i >= 0; i--) {
+          rgb = composite(chain[i], rgb);
+        }
+        return rgb;
+      }
+
+      const failures: ContrastFailure[] = [];
+      function checkText(el: Element, label: string, minRatio = 4.5) {
+        const style = getComputedStyle(el);
+        const fg = parseColor(style.color);
+        if (!fg) return;
+        const bg = effectiveBackground(el);
+        const opacity = parseFloat(style.opacity || "1");
+        const effectiveFg = composite([fg[0], fg[1], fg[2], fg[3] * opacity], bg);
+        const ratio = contrastRatio(effectiveFg, bg);
+        if (ratio < minRatio) {
+          failures.push({
+            label,
+            ratio: Number(ratio.toFixed(2)),
+            threshold: minRatio,
+            foreground: `${style.color} @ opacity ${opacity}`,
+            background: `rgb(${bg.map((v) => Math.round(v)).join(", ")})`,
+          });
+        }
+      }
+
+      // Check rendered mode pill on the page
+      const liveRenderedPill = document.querySelector(".mode-pill");
+      if (liveRenderedPill) checkText(liveRenderedPill, "rendered .mode-pill");
+
+      // Probe stylesheet rules for states not simultaneously active on the default demo dashboard
+      const probe = document.createElement("div");
+      probe.setAttribute("aria-hidden", "true");
+      probe.innerHTML = `
+        <div class="panel">
+          <div class="msg ok">Saved</div>
+          <div class="msg err">Failed</div>
+        </div>
+        <div class="review-form">
+          <div class="msg ok">Saved on raised</div>
+          <div class="msg err">Failed on raised</div>
+        </div>
+        <div class="mode-banner" data-mode="live">
+          <span class="mode-pill">LIVE</span>
+        </div>
+        <div class="transcript">
+          <p data-speaker="assistant"><span class="who">Standly agent</span>Hello</p>
+          <p data-speaker="user"><span class="who">Engineer</span>Hi</p>
+        </div>
+      `;
+      document.body.appendChild(probe);
+      try {
+        checkText(probe.querySelector(".panel .msg.ok")!, ".msg.ok on --surface");
+        checkText(probe.querySelector(".panel .msg.err")!, ".msg.err on --surface");
+        checkText(probe.querySelector(".review-form .msg.ok")!, ".msg.ok on --raised");
+        checkText(probe.querySelector(".review-form .msg.err")!, ".msg.err on --raised");
+        checkText(probe.querySelector('.mode-banner[data-mode="live"] .mode-pill')!, '.mode-banner[data-mode="live"] .mode-pill');
+        checkText(probe.querySelector('.transcript p[data-speaker="assistant"] .who')!, '.transcript assistant .who');
+        checkText(probe.querySelector('.transcript p[data-speaker="user"] .who')!, '.transcript user .who');
+      } finally {
+        probe.remove();
+      }
+
+      return failures;
+    });
+    expect(textFailures, "text contrast failures").toEqual([]);
+
+    // 5. Role manager form controls on /access (requires roles:manage)
+    await signInAs(page, "Meenakshi Rao");
+    await gotoReady(page, "/access");
+    const accessResult = await measureControlBorders(page, controlSelectors, 3);
+    expect(accessResult.checked, "expected rendered bordered controls on /access").toBeGreaterThan(0);
+    expect(accessResult.failures, "border contrast failures on /access").toEqual([]);
   });
 });
 
