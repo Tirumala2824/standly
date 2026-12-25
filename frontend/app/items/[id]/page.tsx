@@ -4,7 +4,8 @@ import ItemActionControls from "@/components/ItemActionControls";
 import VerifyButton from "@/components/VerifyButton";
 import { getJSON, todayIST } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { formatEnum, formatShortDate } from "@/lib/brief";
+import { Tag, commitmentTone, severityTone } from "@/components/Tags";
+import { capitalize, cleanTitle, formatLabel, formatShortDate, humanizeDates } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import type { Commitment, DailyReport, UpdateRow } from "@/lib/types";
 
@@ -34,24 +35,22 @@ export default async function ItemPage({ params, searchParams }: Props) {
   const updateById = new Map(updates.map((u) => [u.id, u]));
   const empSet = new Set(item.employees);
   const relatedCommitments = commitments.filter((c) => empSet.has(c.employee_name)).slice(0, 6);
-  const sevClass = item.severity === "high" ? "coral" : item.severity === "medium" ? "sun" : "";
-
   return (
     <article className="stack-lg">
       <div>
         <Link href={`/?date=${encodeURIComponent(date)}`} className="back-pill">
-          ← {formatShortDate(date)}
+          ← Brief for {formatShortDate(date)}
         </Link>
       </div>
 
       <header className="hero-panel">
         <div className="context-tags">
-          <span className={`sticker ${sevClass}`}>{item.severity}</span>
-          <span className="sticker">{formatEnum(item.kind)}</span>
-          <span className="sticker">{item.status}</span>
+          <Tag tone={severityTone(item.severity)}>{capitalize(item.severity)}</Tag>
+          <Tag>{formatLabel(item.kind)}</Tag>
+          <Tag>{formatLabel(item.status)}</Tag>
         </div>
-        <h1>{item.title}</h1>
-        <p>{item.body}</p>
+        <h1>{cleanTitle(item.title)}</h1>
+        <p>{humanizeDates(item.body)}</p>
       </header>
 
       <section className="panel" aria-label="Evidence updates">
@@ -63,27 +62,33 @@ export default async function ItemPage({ params, searchParams }: Props) {
             const full = updateById.get(ev.update_id);
             return (
               <div key={`${ev.update_id}-${idx}`} className="evidence-card">
-                <blockquote>“{ev.quote}”</blockquote>
                 <div className="evidence-meta">
-                  <span>{ev.employee}</span>
-                  <span>·</span>
+                  <span className="evidence-who">{ev.employee}</span>
                   <span>{formatShortDate(ev.update_date)}</span>
-                  <span>·</span>
-                  <span>#{ev.update_id}</span>
-                  {full?.call_id ? (
-                    <>
-                      <span>·</span>
-                      <Link href={`/calls/${full.call_id}`}>Call #{full.call_id} →</Link>
-                    </>
-                  ) : null}
+                  <span>
+                    Update #{ev.update_id}
+                    {full?.call_id ? (
+                      <>
+                        {" · "}
+                        <Link href={`/calls/${full.call_id}`}>Call #{full.call_id}</Link>
+                      </>
+                    ) : null}
+                  </span>
                 </div>
+                <blockquote>“{ev.quote}”</blockquote>
               </div>
             );
           })}
         </div>
       </section>
 
-      <ItemActionControls actionText={item.recommended_action} />
+      <ItemActionControls
+        insightId={item.id}
+        date={date}
+        actionText={humanizeDates(item.recommended_action)}
+        review={item.review ?? null}
+        canReview={canVerify}
+      />
 
       {relatedCommitments.length > 0 && (
         <section className="panel">
@@ -95,30 +100,26 @@ export default async function ItemPage({ params, searchParams }: Props) {
                   <th>Engineer</th>
                   <th>Commitment</th>
                   <th>Due</th>
-                  <th>Status</th>
-                  <th>Check</th>
+                  <th>Reported status</th>
+                  <th>Verified</th>
                 </tr>
               </thead>
               <tbody>
                 {relatedCommitments.map((c) => (
                   <tr key={c.id}>
-                    <td>{c.employee_name}</td>
+                    <td className="cell-name">{c.employee_name}</td>
                     <td>{c.description}</td>
-                    <td className="mono">{formatShortDate(c.expected_date)}</td>
+                    <td className="mono">{formatShortDate(c.expected_date) || "No date"}</td>
                     <td>
-                      <span className={`sticker${c.effective_status === "delayed" ? " coral" : ""}`}>
-                        {formatEnum(c.effective_status)}
-                      </span>
+                      <Tag tone={commitmentTone(c.effective_status)}>{formatLabel(c.effective_status)}</Tag>
                     </td>
                     <td>
                       {c.verified ? (
-                        <span className="sticker mint">verified</span>
+                        <Tag tone="pos">Verified</Tag>
                       ) : canVerify ? (
                         <VerifyButton commitmentId={c.id} />
                       ) : (
-                        <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                          not permitted
-                        </span>
+                        <span className="cell-muted">Needs a Tech Lead</span>
                       )}
                     </td>
                   </tr>

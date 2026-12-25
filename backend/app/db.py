@@ -73,6 +73,21 @@ CREATE TABLE IF NOT EXISTS webhook_events (
     event_id TEXT PRIMARY KEY,
     received_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Tech Lead decisions on insights. Append-only: the latest row per insight is current, and the
+-- history plus snapshot is the labelled data for tuning precision (docs/MVP_PLAN.md, M4).
+CREATE TABLE IF NOT EXISTS insight_reviews (
+    id INTEGER PRIMARY KEY,
+    insight_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('accepted', 'dismissed', 'deferred')),
+    reason TEXT,
+    note TEXT,
+    reviewer_id TEXT NOT NULL,
+    reviewer_name TEXT NOT NULL,
+    insight_snapshot TEXT NOT NULL,              -- title, body, employees, evidence at review time
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_insight_reviews ON insight_reviews(insight_id, id);
 
 -- Runtime RBAC policy & auth tables (single source of truth on FastAPI)
 CREATE TABLE IF NOT EXISTS permissions (

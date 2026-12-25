@@ -13,8 +13,7 @@ export default function VerifyButton({ commitmentId }: { commitmentId: number })
     <>
       <button
         type="button"
-        className="btn-ghost"
-        style={{ padding: "5px 10px", fontSize: 11 }}
+        className="btn-ghost btn-sm"
         disabled={pending}
         onClick={() =>
           start(async () => {

@@ -4,6 +4,8 @@ import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
 import type { DailyReport, UpdateRow } from "@/lib/types";
+import { RoleTag, Tag, severityTone } from "@/components/Tags";
+import { capitalize, cleanTitle, formatLabel, formatShortDate, humanizeDates } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
 
@@ -33,35 +35,43 @@ export default async function ExecutivePage() {
   const missingRoles = dir.roleCoverage.filter((r) => !r.visible);
   const highBlockers = report.insights.filter((i) => i.severity === "high");
 
+  const dateLabel = formatShortDate(latestDate);
+
   return (
     <div className="stack-lg">
       <header className="hero-panel">
-        <div className="context-tags">
-          <span className="sticker lime">{session.roleLabel} view</span>
-          <span className="sticker">{dir.visibleUsers.length}/{dir.totalUsersInSource} users visible</span>
-          <span className="sticker">{dir.roleCoverage.filter((r) => r.visible).length}/{dir.roleCoverage.length} roles visible</span>
+        <div className="page-meta">
+          <span>
+            <span className="mono">{dir.visibleUsers.length}</span> of <span className="mono">{dir.totalUsersInSource}</span> people visible
+          </span>
+          <span>
+            <span className="mono">{dir.roleCoverage.filter((r) => r.visible).length}</span> of{" "}
+            <span className="mono">{dir.roleCoverage.length}</span> roles visible
+          </span>
           {missingRoles.length === 0 ? (
-            <span className="sticker mint">all defined roles covered</span>
+            <Tag tone="pos">All roles covered</Tag>
           ) : (
-            <span className="sticker coral">{missingRoles.length} missing</span>
+            <Tag tone="neg">{missingRoles.length} roles missing</Tag>
           )}
         </div>
         <h1>Executive overview</h1>
         <p>
-          Full visibility across every defined role served directly from FastAPI &amp; SQLite on {latestDate}.
+          Who can see what across {dir.roleCoverage.length} roles, and the high-priority items for {dateLabel}
         </p>
       </header>
 
       <section className="panel">
-        <h2>Role visibility coverage ({dir.roleCoverage.length} defined roles)</h2>
+        <h2>
+          Role coverage <span className="mono">{dir.roleCoverage.length}</span>
+        </h2>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
                 <th>Role</th>
                 <th>Group</th>
-                <th>Tier</th>
-                <th>Visible / Total</th>
+                <th className="num">Tier</th>
+                <th className="num">Visible</th>
                 <th>Status</th>
               </tr>
             </thead>
@@ -69,21 +79,15 @@ export default async function ExecutivePage() {
               {dir.roleCoverage.map((r) => (
                 <tr key={r.roleId}>
                   <td>
-                    <span className="sticker" style={{ background: r.roleTone }}>
-                      {r.roleLabel}
-                    </span>
+                    <RoleTag label={r.roleLabel} tone={r.roleTone} />
                   </td>
-                  <td className="mono">{r.roleGroup}</td>
-                  <td className="mono">{r.roleTier}</td>
-                  <td className="mono">
-                    {r.visibleCount} / {r.totalCount}
+                  <td>{formatLabel(r.roleGroup)}</td>
+                  <td className="mono num">{r.roleTier}</td>
+                  <td className="mono num">
+                    {r.visibleCount} of {r.totalCount}
                   </td>
                   <td>
-                    {r.visible ? (
-                      <span className="sticker mint">visible</span>
-                    ) : (
-                      <span className="sticker coral">{r.reason}</span>
-                    )}
+                    {r.visible ? <Tag tone="quiet">Visible</Tag> : <Tag tone="neg">{r.reason}</Tag>}
                   </td>
                 </tr>
               ))}
@@ -93,25 +97,37 @@ export default async function ExecutivePage() {
       </section>
 
       <section className="panel">
-        <h2>High-priority items ({highBlockers.length} on {latestDate})</h2>
-        <div className="brief-grid">
-          {highBlockers.slice(0, 6).map((item, idx) => (
-            <article key={`${item.id}-${idx}`} className="brief-card">
-              <div className="brief-card-top">
-                <span className="sticker coral">{item.severity}</span>
-                <span className="sticker">{item.kind.replace(/_/g, " ")}</span>
-              </div>
-              <h3 className="brief-card-title">
-                <Link href={`/items/${item.id}?date=${encodeURIComponent(latestDate)}`}>{item.title}</Link>
-              </h3>
-              <p className="brief-card-quote">“{item.evidence[0]?.quote ?? item.body}”</p>
-            </article>
-          ))}
-        </div>
+        <h2>
+          High-priority items on {dateLabel} <span className="mono">{highBlockers.length}</span>
+        </h2>
+        {highBlockers.length === 0 ? (
+          <div className="empty-box">No high-priority items on {dateLabel}</div>
+        ) : (
+          <div className="brief-grid">
+            {highBlockers.slice(0, 6).map((item, idx) => (
+              <article key={`${item.id}-${idx}`} className="brief-card">
+                <div className="brief-card-main">
+                  <div className="brief-card-top">
+                    <Tag tone={severityTone(item.severity)}>{capitalize(item.severity)}</Tag>
+                    <span>{formatLabel(item.kind)}</span>
+                  </div>
+                  <h3 className="brief-card-title">
+                    <Link href={`/items/${item.id}?date=${encodeURIComponent(latestDate)}`}>{cleanTitle(item.title)}</Link>
+                  </h3>
+                  <p className="brief-card-quote">
+                    <span>{item.evidence[0]?.quote ? `“${item.evidence[0].quote}”` : humanizeDates(item.body)}</span>
+                  </p>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="panel">
-        <h2>All visible leaders &amp; contributors ({dir.visibleUsers.length})</h2>
+        <h2>
+          Everyone you can see <span className="mono">{dir.visibleUsers.length}</span>
+        </h2>
         <div className="table-scroll">
           <table>
             <thead>
@@ -126,11 +142,9 @@ export default async function ExecutivePage() {
             <tbody>
               {dir.visibleUsers.map((u) => (
                 <tr key={u.id}>
-                  <td style={{ fontWeight: 600 }}>{u.name}</td>
+                  <td className="cell-name">{u.name}</td>
                   <td>
-                    <span className="sticker" style={{ background: u.roleTone }}>
-                      {u.roleLabel}
-                    </span>
+                    <RoleTag label={u.roleLabel} tone={u.roleTone} />
                   </td>
                   <td>{u.team}</td>
                   <td>{u.title}</td>

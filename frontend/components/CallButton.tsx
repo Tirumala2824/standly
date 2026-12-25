@@ -14,7 +14,7 @@ export default function CallButton({ employeeId, disabled }: { employeeId: numbe
     <div>
       <button
         type="button"
-        className="btn-cobalt"
+        className="btn-ghost btn-sm"
         disabled={disabled || pending}
         title={disabled ? "Consent required" : "Initiate check-in call"}
         onClick={() =>

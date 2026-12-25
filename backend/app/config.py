@@ -52,6 +52,14 @@ class Settings:
     bolna_agent_id: str | None = field(default_factory=lambda: os.getenv("BOLNA_AGENT_ID") or None)
     bolna_from_number: str | None = field(default_factory=lambda: os.getenv("BOLNA_FROM_NUMBER") or None)
     bolna_webhook_secret: str | None = field(default_factory=lambda: os.getenv("BOLNA_WEBHOOK_SECRET") or None)
+    # Bolna's published webhook source IPs go here (comma-separated). Empty = no IP check.
+    bolna_webhook_allowed_ips: tuple[str, ...] = field(
+        default_factory=lambda: tuple(i.strip() for i in os.getenv("BOLNA_WEBHOOK_ALLOWED_IPS", "").split(",") if i.strip())
+    )
+    # Number of trusted reverse proxies in front of the API (e.g. 1 behind Catalyst API Gateway). 0 = direct.
+    proxy_hops: int = field(default_factory=lambda: int(os.getenv("STANDLY_PROXY_HOPS", "0") or 0))
+    # Bolna post-call extraction category whose extraction names match ExtractedUpdate fields.
+    bolna_extraction_category: str = field(default_factory=lambda: os.getenv("BOLNA_EXTRACTION_CATEGORY", "standup"))
     calling_window: str = field(default_factory=lambda: os.getenv("CALLING_WINDOW", "10:00-18:00"))
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip())

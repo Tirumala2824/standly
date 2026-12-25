@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { CallRecord } from "@/lib/types";
+import { formatLabel, formatStamp } from "@/lib/brief";
+import { Tag, callTone } from "./Tags";
 
 export default function CallsExplorer({ calls }: { calls: CallRecord[] }) {
   const [statusFilter, setStatusFilter] = useState("all");
@@ -37,7 +39,7 @@ export default function CallsExplorer({ calls }: { calls: CallRecord[] }) {
             className={`filter-pill${statusFilter === "all" ? " active" : ""}`}
             onClick={() => setStatusFilter("all")}
           >
-            All ({calls.length})
+            All <span className="filter-count">{calls.length}</span>
           </button>
           {statuses.map(([st, count]) => (
             <button
@@ -46,7 +48,7 @@ export default function CallsExplorer({ calls }: { calls: CallRecord[] }) {
               className={`filter-pill${statusFilter === st ? " active" : ""}`}
               onClick={() => setStatusFilter(st)}
             >
-              {st} ({count})
+              {formatLabel(st)} <span className="filter-count">{count}</span>
             </button>
           ))}
         </div>
@@ -56,7 +58,7 @@ export default function CallsExplorer({ calls }: { calls: CallRecord[] }) {
           className="filter-search"
           value={query}
           onChange={(ev) => setQuery(ev.target.value)}
-          placeholder={`Search ${calls.length} calls…`}
+          placeholder="Search calls"
           aria-label="Search calls"
         />
       </div>
@@ -70,7 +72,7 @@ export default function CallsExplorer({ calls }: { calls: CallRecord[] }) {
                 <th>Engineer</th>
                 <th>Status</th>
                 <th>Execution</th>
-                <th>Transcript</th>
+                <th>Source</th>
                 <th>Logged</th>
               </tr>
             </thead>
@@ -82,13 +84,11 @@ export default function CallsExplorer({ calls }: { calls: CallRecord[] }) {
                   </td>
                   <td>{c.employee_name}</td>
                   <td>
-                    <span className={`sticker${c.status === "completed" ? " mint" : " sun"}`}>
-                      {c.status}
-                    </span>
+                    <Tag tone={callTone(c.status)}>{formatLabel(c.status)}</Tag>
                   </td>
                   <td className="mono">{c.execution_id ?? ""}</td>
-                  <td className="mono">{c.has_transcript ? "yes" : "structured"}</td>
-                  <td className="mono">{c.created_at}</td>
+                  <td className="cell-muted">{c.has_transcript ? "Transcript" : "Structured only"}</td>
+                  <td className="mono">{formatStamp(c.created_at)}</td>
                 </tr>
               ))}
             </tbody>

@@ -28,14 +28,17 @@ export default async function AccessPage() {
   return (
     <div className="stack-lg">
       <header className="hero-panel">
-        <div className="context-tags">
-          <span className="sticker lime">{data.roles.length} active roles</span>
-          <span className="sticker">{data.permissions.length} permissions</span>
-          <span className="sticker">FastAPI + SQLite RBAC</span>
+        <div className="page-meta">
+          <span>
+            <span className="mono">{data.roles.length}</span> roles
+          </span>
+          <span>
+            <span className="mono">{data.permissions.length}</span> permissions
+          </span>
         </div>
-        <h1>Access &amp; roles</h1>
+        <h1>Access and roles</h1>
         <p>
-          Signed in as {session.name} ({session.roleLabel}). Roles and permissions are stored and evaluated on FastAPI on every request.
+          Who can see and do what. Every request is checked against these roles on the server, so a change here applies straight away.
         </p>
       </header>
 

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Tag } from "./Tags";
 
 export default function AccessRestricted({
   roleLabel,
@@ -12,17 +13,16 @@ export default function AccessRestricted({
   return (
     <section className="hero-panel" aria-label="Access restricted">
       <div className="context-tags">
-        <span className="sticker coral">not permitted</span>
-        <span className="sticker">{roleLabel}</span>
+        <Tag tone="neg">Not permitted</Tag>
+        <Tag>{roleLabel}</Tag>
       </div>
-      <h1>Access restricted for {resource}</h1>
+      <h1>{resource} is not available to your role</h1>
       <p>
-        Not permitted for role <strong>{roleLabel}</strong> — requires permission{" "}
-        <code className="mono">{missingPermission}</code>.
+        {roleLabel} does not have the <code className="mono">{missingPermission}</code> permission. Ask an admin if you need it.
       </p>
-      <div style={{ marginTop: 18 }}>
-        <Link href="/" className="back-pill" style={{ marginBottom: 0 }}>
-          ← Return to brief
+      <div className="hero-actions">
+        <Link href="/" className="back-pill">
+          ← Back to the brief
         </Link>
       </div>
     </section>

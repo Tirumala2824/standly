@@ -10,7 +10,7 @@ export default function LogoutButton() {
   return (
     <button
       type="button"
-      className="clear-btn"
+      className="text-btn"
       disabled={busy}
       onClick={async () => {
         setBusy(true);

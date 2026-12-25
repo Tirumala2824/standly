@@ -43,6 +43,19 @@ def record_update(
     )
     update_id = int(cur.lastrowid)
     # Follow-up first, so today's plan is not matched against itself.
-    commitments.apply_followup(conn, employee_id, update_id, ext.previous_commitment_status, ext.blockers, update_date)
+    ambiguous = commitments.apply_followup(
+        conn, employee_id, update_id, ext.previous_commitment_status, ext.blockers, update_date,
+        yesterday=ext.yesterday_update, plan=ext.today_plan,
+    )
+    if ambiguous:
+        note = (
+            f"Follow-up reported '{ext.previous_commitment_status}' but did not name a specific open "
+            "commitment; commitments left unchanged for review."
+        )
+        conn.execute(
+            "UPDATE updates SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || ' | ' || ? END "
+            "WHERE id = ?",
+            (note, note, update_id),
+        )
     commitments.create_from_update(conn, employee_id, update_id, ext.today_plan, ext.expected_date)
     return update_id

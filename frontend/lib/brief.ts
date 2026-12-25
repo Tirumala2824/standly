@@ -21,10 +21,26 @@ const SEV_RANK: Record<Insight["severity"], number> = {
   low: 2,
 };
 
-const AVATAR_TONES = ["#c8ff3e", "#ffd83d", "#24d18e", "#ff9b92", "#b8beff", "#9ce8ff"] as const;
+// Soft tints so faces read as people, not as status colours.
+const AVATAR_TONES = ["#e3ecce", "#efe5c8", "#d3e8dc", "#f0d9d4", "#dcdcf0", "#d2e6ee"] as const;
 
 export function formatEnum(value: string): string {
   return value.replace(/_/g, " ");
+}
+
+/** Sentence-case label for display, e.g. "delayed_commitment" -> "Delayed commitment". */
+export function formatLabel(value: string): string {
+  const text = formatEnum(value).trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/** Headlines and titles end without a period; quotes keep theirs. */
+export function cleanTitle(value: string): string {
+  return value.trim().replace(/[.\s]+$/, "");
+}
+
+export function capitalize(value: string): string {
+  return value ? value[0].toUpperCase() + value.slice(1) : value;
 }
 
 export function formatShortDate(iso: string | null): string {
@@ -33,6 +49,28 @@ export function formatShortDate(iso: string | null): string {
   if (parts.length !== 3) return iso;
   const d = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+/** Rewrites ISO dates inside backend sentences ("by 2026-12-18") to the display format. */
+export function humanizeDates(text: string): string {
+  return text.replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (iso) => formatShortDate(iso));
+}
+
+/** "19 Dec" for compact date tabs. */
+export function formatDayMonth(iso: string | null): string {
+  if (!iso) return "";
+  const parts = iso.split("-");
+  if (parts.length !== 3) return iso;
+  const d = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+/** "2026-12-19 07:58:50" -> "19 Dec 2026 07:58", same clock as stored, no timezone shift. */
+export function formatStamp(value: string | null): string {
+  if (!value) return "";
+  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(value);
+  if (!m) return value;
+  return `${formatShortDate(m[1])} ${m[2]}`;
 }
 
 export function parseTeam(role: string | null): string {
@@ -153,40 +191,49 @@ export function buildSuggestedPrompts(
   return Array.from(new Set(prompts)).slice(0, 4);
 }
 
+/**
+ * Headline for the brief: the highlighted figure plus the date, and one line of facts under it.
+ * `full` is the spoken version, a plain sentence built from the same numbers.
+ */
 export function buildOpeningParts(report: DailyReport, dayUpdates: UpdateRow[]): {
   prefix: string;
   highlight: string;
   suffix: string;
+  facts: string;
   full: string;
 } {
   const { blockers_reported_today, employees_registered } = report.summary;
   const deduped = uniqueInsights(report.insights);
   const highCount = deduped.filter((i) => i.severity === "high").length;
   const dateLabel = formatShortDate(report.date);
+  const reported = new Set(dayUpdates.map((u) => u.employee_name)).size;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+  const facts = `${reported} of ${employees_registered} people reported · ${plural(blockers_reported_today, "blocker")}`;
+  const spokenFacts = `${reported} of ${employees_registered} people reported, with ${plural(blockers_reported_today, "blocker")}.`;
+
+  let highlight: string;
+  let suffix: string;
   if (deduped.length === 0) {
-    const prefix = `${dayUpdates.length} of ${employees_registered} updates logged on ${dateLabel} — `;
-    const highlight = `zero open blockers`;
-    const suffix = ` surfaced today.`;
-    return { prefix, highlight, suffix, full: `${prefix}${highlight}${suffix}` };
+    highlight = "No open items";
+    suffix = ` on ${dateLabel}`;
+  } else if (highCount > 0) {
+    highlight = `${highCount} high-priority`;
+    suffix = ` item${highCount === 1 ? "" : "s"} on ${dateLabel}`;
+  } else {
+    highlight = plural(deduped.length, "item");
+    suffix = ` to check on ${dateLabel}`;
   }
 
-  if (highCount > 0) {
-    const prefix = `${blockers_reported_today} blocker${blockers_reported_today === 1 ? "" : "s"} across ${dayUpdates.length} of ${employees_registered} updates — `;
-    const highlight = `${highCount} high-priority`;
-    const suffix = ` item${highCount === 1 ? "" : "s"} on ${dateLabel}.`;
-    return { prefix, highlight, suffix, full: `${prefix}${highlight}${suffix}` };
-  }
-
-  const prefix = `${dayUpdates.length} of ${employees_registered} updates in for ${dateLabel}, raising `;
-  const highlight = `${deduped.length} item${deduped.length === 1 ? "" : "s"}`;
-  const suffix = ` to check.`;
-  return { prefix, highlight, suffix, full: `${prefix}${highlight}${suffix}` };
+  return { prefix: "", highlight, suffix, facts, full: `${highlight}${suffix}. ${spokenFacts}` };
 }
 
 export function summarizeForSpeech(insight: Insight): string {
   const firstQuote = insight.evidence[0]?.quote;
-  return firstQuote ? `${insight.title}. ${firstQuote}.` : `${insight.title}. ${insight.recommended_action}`;
+  const sentence = (text: string) => `${cleanTitle(text)}.`;
+  return firstQuote
+    ? `${sentence(insight.title)} ${sentence(firstQuote)}`
+    : `${sentence(insight.title)} ${insight.recommended_action}`;
 }
 
 function toSource(u: UpdateRow, quote: string): CitedSource {

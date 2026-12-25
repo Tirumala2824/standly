@@ -5,6 +5,18 @@ export type Evidence = {
   quote: string;
 };
 
+export type ReviewDecision = "accepted" | "dismissed" | "deferred";
+
+export type DismissReason = "not_a_dependency" | "already_resolved" | "wrong_person" | "duplicate" | "other";
+
+export type InsightReview = {
+  decision: ReviewDecision;
+  reason: DismissReason | null;
+  note: string | null;
+  reviewer_name: string;
+  reviewed_at: string;
+};
+
 export type Insight = {
   id: string;
   kind: "circular_dependency" | "one_way_dependency" | "recurring_blocker" | "delayed_commitment";
@@ -15,6 +27,7 @@ export type Insight = {
   employees: string[];
   evidence: Evidence[];
   recommended_action: string;
+  review?: InsightReview | null;
 };
 
 export type Commitment = {

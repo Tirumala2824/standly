@@ -3,12 +3,16 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import VoiceDeck from "./VoiceDeck";
+import { Tag, severityTone } from "./Tags";
 import {
   buildEmployeeMeta,
   buildSuggestedPrompts,
+  capitalize,
+  cleanTitle,
   extractTopBlockerTerms,
-  formatEnum,
+  formatLabel,
   formatShortDate,
+  humanizeDates,
   summarizeForSpeech,
   uniqueInsights,
 } from "@/lib/brief";
@@ -29,7 +33,9 @@ type Props = {
   openingPrefix: string;
   openingHighlight: string;
   openingSuffix: string;
+  openingFacts: string;
   openingFull: string;
+  voiceLine?: string;
   report: DailyReport;
   employees: Employee[];
   allUpdates: UpdateRow[];
@@ -43,7 +49,9 @@ export default function AgentStage({
   openingPrefix,
   openingHighlight,
   openingSuffix,
+  openingFacts,
   openingFull,
+  voiceLine,
   report,
   employees,
   allUpdates,
@@ -62,9 +70,9 @@ export default function AgentStage({
   const dynamicPlaceholder = useMemo(() => {
     const terms = extractTopBlockerTerms(dayUpdates, 1);
     const firstOpenEmp = dedupedInsights[0]?.employees[0]?.split(/\s+/)[0];
-    if (terms[0] && firstOpenEmp) return `Ask about ${terms[0]} or ${firstOpenEmp}…`;
-    if (firstOpenEmp) return `Ask about ${firstOpenEmp}…`;
-    return `${dayUpdates.length} updates loaded — ask anything`;
+    if (terms[0] && firstOpenEmp) return `Ask about ${terms[0]} or ${firstOpenEmp}`;
+    if (firstOpenEmp) return `Ask about ${firstOpenEmp}`;
+    return "Ask about today's updates";
   }, [dayUpdates, dedupedInsights]);
 
   // Interactive filter state driven entirely by live records
@@ -83,12 +91,12 @@ export default function AgentStage({
       return summarizeForSpeech(dedupedInsights[0]);
     }
     if (previewState === "thinking") {
-      return `Cross-checking ${allUpdates.length} updates on ${formatShortDate(date)}…`;
+      return `Checking ${allUpdates.length} updates for ${formatShortDate(date)}`;
     }
     if (previewState === "listening") {
       return suggestedPrompts[0] ?? `${dayUpdates.length} updates ready`;
     }
-    return suggestedPrompts[0] ? `Try “${suggestedPrompts[0]}”` : `${dayUpdates.length} updates ready`;
+    return suggestedPrompts[0] ? `Try “${capitalize(suggestedPrompts[0])}”` : `${dayUpdates.length} updates ready`;
   });
   const [lastHeard, setLastHeard] = useState<string>("");
   const [reply, setReply] = useState<AgentReply | null>(null);
@@ -112,7 +120,7 @@ export default function AgentStage({
       setLastHeard(cleaned);
       setQuestion("");
       voice.setState("thinking");
-      setAgentCaption(`Sending “${cleaned}” to FastAPI voice agent…`);
+      setAgentCaption(`Checking ${dayUpdates.length} updates for “${cleaned}”`);
 
       void (async () => {
         const res = await postJSON<AgentReply>("/api/voice/query", {
@@ -136,7 +144,7 @@ export default function AgentStage({
         }
       })();
     },
-    [date, voice]
+    [date, dayUpdates.length, voice]
   );
 
   runQueryRef.current = runQuery;
@@ -264,16 +272,16 @@ export default function AgentStage({
 
   const speakerTag =
     voice.state === "listening"
-      ? "YOU"
+      ? "You"
       : voice.state === "thinking"
-      ? "SCAN"
+      ? "Checking"
       : voice.state === "speaking"
-      ? "LIVE"
+      ? "Standly"
       : reply
-      ? "ANS"
+      ? "Answer"
       : lastHeard
-      ? "LOG"
-      : "READY";
+      ? "Heard"
+      : "Ready";
 
   const deckCaption =
     voice.state === "listening"
@@ -289,14 +297,17 @@ export default function AgentStage({
 
   return (
     <div>
-      {/* Hero Grid: Dynamic Spoken Verdict | Kinetic Equalizer Deck */}
-      <section className="hero-grid" aria-label="Voice brief stage">
+      {/* Hero: the day's headline | the voice line */}
+      <section className="hero-grid" aria-label="Voice brief">
         <div className="verdict-card">
-          <h1 className="verdict-headline">
-            {openingPrefix}
-            <span className="verdict-highlight">{openingHighlight}</span>
-            {openingSuffix}
-          </h1>
+          <div className="verdict-text">
+            <h1 className="verdict-headline">
+              {openingPrefix}
+              <span className="verdict-highlight">{openingHighlight}</span>
+              {openingSuffix}
+            </h1>
+            <p className="verdict-facts">{openingFacts}</p>
+          </div>
 
           {suggestedPrompts.length > 0 && (
             <div className="prompt-chips" aria-label="Live suggested questions">
@@ -307,7 +318,7 @@ export default function AgentStage({
                   className="prompt-chip"
                   onClick={() => runQuery(p, true)}
                 >
-                  {p}
+                  {capitalize(p)}
                 </button>
               ))}
             </div>
@@ -352,7 +363,7 @@ export default function AgentStage({
             <span><kbd>R</kbd>read</span>
             <span><kbd>Esc</kbd>stop</span>
             {!voice.recognitionSupported && (
-              <span>text fallback active</span>
+              <span>Typing only, no microphone in this browser</span>
             )}
           </div>
         </div>
@@ -363,6 +374,7 @@ export default function AgentStage({
           speakerTag={speakerTag}
           caption={deckCaption}
           notice={voice.notice}
+          line={voiceLine}
           onReadToggle={readBriefAloud}
         />
       </section>
@@ -371,7 +383,7 @@ export default function AgentStage({
       {reply && (
         <section className="answer-card" aria-label="Cited answer">
           <div className="answer-top">
-            <span className="sticker cobalt">“{reply.question}”</span>
+            <span className="answer-question">You asked “{capitalize(reply.question)}”</span>
             <button
               type="button"
               className="clear-btn"
@@ -435,7 +447,7 @@ export default function AgentStage({
                 >
                   <span
                     className="avatar-circle"
-                    style={{ background: person.meta?.tone ?? "#c8ff3e" }}
+                    style={{ background: person.meta?.tone ?? "#e9e9e5" }}
                     aria-hidden="true"
                   >
                     {person.meta?.initials ?? person.firstName[0]}
@@ -456,7 +468,7 @@ export default function AgentStage({
       <div className="section-head">
         <h2 className="section-title">
           {selectedPerson
-            ? `${selectedPerson} · ${filteredInsights.length}`
+            ? `${selectedPerson} · ${filteredInsights.length} item${filteredInsights.length === 1 ? "" : "s"}`
             : `${filteredInsights.length} open item${filteredInsights.length === 1 ? "" : "s"}`}
         </h2>
         {(selectedPerson || selectedTeam !== "all" || selectedKind !== "all" || searchText.trim()) && (
@@ -485,7 +497,7 @@ export default function AgentStage({
               setSelectedKind("all");
             }}
           >
-            All ({dedupedInsights.length})
+            All <span className="filter-count">{dedupedInsights.length}</span>
           </button>
           {availableKinds.map(({ kind, count }) => (
             <button
@@ -494,9 +506,10 @@ export default function AgentStage({
               className={`filter-pill${selectedKind === kind ? " active" : ""}`}
               onClick={() => setSelectedKind(selectedKind === kind ? "all" : kind)}
             >
-              {formatEnum(kind)} ({count})
+              {formatLabel(kind)} <span className="filter-count">{count}</span>
             </button>
           ))}
+          {availableTeams.length > 0 && <span className="filter-sep" aria-hidden="true" />}
           {availableTeams.map(({ name, count }) => (
             <button
               key={name}
@@ -504,7 +517,7 @@ export default function AgentStage({
               className={`filter-pill${selectedTeam === name ? " active" : ""}`}
               onClick={() => setSelectedTeam(selectedTeam === name ? "all" : name)}
             >
-              {name} ({count})
+              {name} <span className="filter-count">{count}</span>
             </button>
           ))}
         </div>
@@ -514,7 +527,7 @@ export default function AgentStage({
           className="filter-search"
           value={searchText}
           onChange={(ev) => setSearchText(ev.target.value)}
-          placeholder={`Filter ${dedupedInsights.length} items…`}
+          placeholder="Filter"
           aria-label="Filter items"
         />
       </div>
@@ -522,15 +535,13 @@ export default function AgentStage({
       {/* Interactive Brief Card Grid */}
       {visibleInsights.length === 0 ? (
         <div className="empty-box">
-          0 items match current filters on {formatShortDate(date)}.
+          No items match these filters on {formatShortDate(date)}
         </div>
       ) : (
         <div className="brief-grid">
           {visibleInsights.map((item, idx) => {
             const isReading = activeItemId === item.id && voice.state === "speaking";
             const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voice.state === "speaking";
-            const sevClass =
-              item.severity === "high" ? "coral" : item.severity === "medium" ? "sun" : "";
             const teamLabel = item.employees.map((n) => empMeta[n]?.team).find(Boolean);
             const firstQuote = item.evidence[0]?.quote;
             const href = `/items/${item.id}?date=${encodeURIComponent(date)}`;
@@ -539,31 +550,39 @@ export default function AgentStage({
               <article
                 key={`${item.id}-${idx}`}
                 className={`brief-card${isReading ? " is-reading" : ""}${isDimmed ? " is-dimmed" : ""}`}
-                style={{ animationDelay: `${Math.min(idx, 6) * 45}ms` }}
               >
-                <div className="brief-card-top">
-                  <span className={`sticker ${sevClass}`}>{item.severity}</span>
-                  <span className="sticker">{formatEnum(item.kind)}</span>
-                  {teamLabel ? <span className="mono" style={{ fontSize: 10.5, color: "var(--muted)" }}>{teamLabel}</span> : null}
+                <div className="brief-card-main">
+                  <div className="brief-card-top">
+                    <Tag tone={severityTone(item.severity)}>{capitalize(item.severity)}</Tag>
+                    <span>{formatLabel(item.kind)}</span>
+                    {teamLabel ? <span className="brief-team">· {teamLabel}</span> : null}
+                  </div>
+
+                  <h3 className="brief-card-title">
+                    <Link href={href}>{cleanTitle(item.title)}</Link>
+                  </h3>
+
+                  <p className="brief-card-quote">
+                    <span>{firstQuote ? `“${firstQuote}”` : humanizeDates(item.body)}</span>
+                  </p>
                 </div>
-
-                <h3 className="brief-card-title">
-                  <Link href={href}>{item.title}</Link>
-                </h3>
-
-                {firstQuote ? (
-                  <p className="brief-card-quote">“{firstQuote}”</p>
-                ) : (
-                  <p className="brief-card-quote">{item.body}</p>
-                )}
 
                 <div className="brief-card-foot">
                   <button
                     type="button"
                     className="play-btn"
                     onClick={() => readSingleItem(item)}
+                    aria-label={`${isReading ? "Playing" : "Listen to"} ${cleanTitle(item.title)}`}
                   >
-                    <span aria-hidden="true">{isReading ? "■" : "▶"}</span>
+                    {isReading ? (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                        <rect x="6" y="6" width="12" height="12" rx="1.5" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M7 4.5v15l12.5-7.5L7 4.5z" />
+                      </svg>
+                    )}
                     {isReading ? "Playing" : "Listen"}
                   </button>
                   <Link href={href} className="card-link">

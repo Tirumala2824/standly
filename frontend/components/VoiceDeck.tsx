@@ -1,8 +1,18 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import type { AgentState } from "@/lib/types";
 
-const BAR_COUNT = 16;
+const BAR_COUNT = 56;
+
+// A still voice print: a soft envelope with some speech-like variation, fixed per bar.
+const RESTING = Array.from({ length: BAR_COUNT }, (_, i) => {
+  const t = i / (BAR_COUNT - 1);
+  const envelope = Math.sin(Math.PI * t) ** 0.8;
+  const grain = 0.45 + 0.55 * Math.abs(Math.sin(i * 0.93) * Math.sin(i * 0.37 + 1.2));
+  return Math.max(0.04, 0.42 * envelope * grain);
+});
+const PEAKS = RESTING.map((h, i) => Math.min(0.96, h * 2.1 + 0.18 + ((i * 7) % 5) * 0.03));
 
 export default function VoiceDeck({
   state,
@@ -10,6 +20,7 @@ export default function VoiceDeck({
   speakerTag,
   caption,
   notice,
+  line,
   onReadToggle,
 }: {
   state: AgentState;
@@ -17,20 +28,23 @@ export default function VoiceDeck({
   speakerTag: string;
   caption: string;
   notice: string | null;
+  line?: string;
   onReadToggle: () => void;
 }) {
   const statusLabel: Record<AgentState, string> = {
     idle: "Standby",
-    listening: `Mic live · ${Math.round(level * 100)}%`,
-    thinking: "Scanning updates",
-    speaking: "On air",
+    listening: `Listening · ${Math.round(level * 100)}%`,
+    thinking: "Checking updates",
+    speaking: "Speaking",
   };
 
   return (
-    <aside className="deck-card" data-state={state} aria-label="Voice channel state">
+    <aside className="deck-card" data-state={state} aria-label="Voice line">
       <div className="deck-top">
         <span className="deck-status" aria-live="polite">
+          <span className="deck-status-dot" aria-hidden="true" />
           {statusLabel[state]}
+          {line ? <span className="deck-line">{line}</span> : null}
         </span>
         <button
           type="button"
@@ -38,30 +52,24 @@ export default function VoiceDeck({
           onClick={onReadToggle}
           aria-label={state === "speaking" ? "Stop audio" : "Read brief aloud"}
         >
-          {state === "speaking" ? "Stop (Esc)" : "Read (R)"}
+          {state === "speaking" ? "Stop" : "Read aloud"}
+          <kbd>{state === "speaking" ? "Esc" : "R"}</kbd>
         </button>
       </div>
 
-      <div
-        className="eq-stage"
-        data-state={state}
-        role="img"
-        aria-label={`Voice visualizer: ${state}`}
-      >
-        {Array.from({ length: BAR_COUNT }).map((_, i) => {
-          const distFromCenter = Math.abs(i - (BAR_COUNT - 1) / 2) / (BAR_COUNT / 2);
-          const envelope = 1 - distFromCenter * 0.55;
-          const dynamicHeight =
+      <div className="eq-stage" data-state={state} role="img" aria-label={`Voice line: ${statusLabel[state]}`}>
+        {RESTING.map((rest, i) => {
+          const centre = 1 - Math.abs(i - (BAR_COUNT - 1) / 2) / (BAR_COUNT / 2);
+          const h =
             state === "listening"
-              ? `${Math.round(Math.max(16, Math.min(96, 18 + level * 82 * envelope + ((i % 3) * 6))))}%`
-              : undefined;
-          return (
-            <span
-              key={i}
-              className="eq-bar"
-              style={dynamicHeight ? { height: dynamicHeight } : undefined}
-            />
-          );
+              ? Math.max(0.04, Math.min(0.96, rest * 0.6 + level * (0.35 + 0.6 * centre)))
+              : rest;
+          const style = {
+            "--h": h.toFixed(3),
+            "--peak": PEAKS[i].toFixed(3),
+            "--d": `${(i * 53) % 640}ms`,
+          } as CSSProperties;
+          return <span key={i} className="eq-bar" style={style} />;
         })}
       </div>
 

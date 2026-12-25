@@ -3,6 +3,7 @@ import EmployeeForm from "@/components/EmployeeForm";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
+import { RoleTag } from "@/components/Tags";
 
 export const dynamic = "force-dynamic";
 
@@ -16,21 +17,18 @@ export default async function TeamPage() {
   return (
     <div className="stack-lg">
       <div className="hero-panel">
-        <div className="context-tags">
-          <span className="sticker lime">
-            {dir.visibleUsers.length}/{dir.totalUsersInSource} users visible
+        <div className="page-meta">
+          <span>
+            <span className="mono">{dir.visibleUsers.length}</span> of <span className="mono">{dir.totalUsersInSource}</span> people visible
           </span>
-          <span className="sticker" style={{ background: session.roleTone }}>
-            {session.roleLabel} · scope: {session.scope}
+          <span>
+            <span className="mono">{dir.roleCoverage.filter((r) => r.visible).length}</span> of{" "}
+            <span className="mono">{dir.roleCoverage.length}</span> roles
           </span>
-          <span className="sticker">
-            {dir.roleCoverage.filter((r) => r.visible).length}/{dir.roleCoverage.length} roles
-          </span>
+          <RoleTag label={`${session.roleLabel} · ${session.scope} scope`} tone={session.roleTone} />
         </div>
-        <h1>Directory</h1>
-        <p>
-          Every permitted role from FastAPI &amp; SQLite renders here. Any restricted role appears below with its reason.
-        </p>
+        <h1>Team</h1>
+        <p>Everyone your role can see, with their calling consent and window. Roles hidden from you are listed at the bottom with the reason.</p>
       </div>
 
       {canAdd ? (
@@ -39,13 +37,13 @@ export default async function TeamPage() {
           <EmployeeForm />
         </section>
       ) : (
-        <div className="callout-dashed mono" style={{ fontSize: 12 }}>
-          Add engineer action hidden — not permitted for role “{session.roleLabel}” (requires team:manage).
+        <div className="callout-dashed">
+          Adding engineers needs the <code className="mono">team:manage</code> permission, which {session.roleLabel} does not have
         </div>
       )}
 
       {dir.visibleUsers.length === 0 ? (
-        <div className="empty-box">0 permitted users for this role.</div>
+        <div className="empty-box">No one is visible to this role</div>
       ) : (
         <TeamRoster
           users={dir.visibleUsers}

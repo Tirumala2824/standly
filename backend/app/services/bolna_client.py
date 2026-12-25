@@ -144,6 +144,28 @@ def initiate_call(
 PENDING_STATUSES = ("queued", "ringing", "in_progress")
 
 
+def fetch_execution(execution_id: str, client: httpx.Client | None = None) -> dict[str, Any] | None:
+    """Authoritative execution record from Bolna's Get Execution API. None if unknown to Bolna
+    (or not a live execution). Raises BolnaRequestError / httpx.HTTPError on API failure."""
+    if not config.settings.bolna_api_key or not execution_id or str(execution_id).startswith(("seed-", "dry-")):
+        return None
+    headers = {"Authorization": f"Bearer {config.settings.bolna_api_key}"}
+    url = f"{config.settings.bolna_base_url.rstrip('/')}/executions/{execution_id}"
+    owns_client = client is None
+    http = client or httpx.Client(timeout=15.0)
+    try:
+        resp = http.get(url, headers=headers)
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise BolnaRequestError(f"Bolna execution fetch failed ({resp.status_code}): {resp.text[:240]}")
+        payload = resp.json()
+    finally:
+        if owns_client:
+            http.close()
+    return payload if isinstance(payload, dict) else None
+
+
 def sync_call(
     conn: sqlite3.Connection,
     call_row: sqlite3.Row,
@@ -151,45 +173,24 @@ def sync_call(
 ) -> dict[str, Any]:
     """Pull status & transcript for one call directly from Bolna (works on localhost without webhooks)."""
     exec_id = call_row["execution_id"]
+    unchanged = {"call_id": call_row["id"], "status": call_row["status"], "updated": False}
     if not config.settings.bolna_api_key or not exec_id or str(exec_id).startswith(("seed-", "dry-")):
-        return {"call_id": call_row["id"], "status": call_row["status"], "updated": False}
+        return unchanged
 
     from . import webhooks as webhook_svc
 
-    headers = {"Authorization": f"Bearer {config.settings.bolna_api_key}"}
-    url = f"{config.settings.bolna_base_url.rstrip('/')}/executions/{exec_id}"
-    owns_client = client is None
-    http = client or httpx.Client(timeout=15.0)
-    try:
-        resp = http.get(url, headers=headers)
-        if resp.status_code == 404:
-            return {"call_id": call_row["id"], "status": call_row["status"], "updated": False}
-        if resp.status_code >= 400:
-            raise BolnaRequestError(f"Bolna sync failed ({resp.status_code}): {resp.text[:240]}")
-        payload = resp.json()
-    finally:
-        if owns_client:
-            http.close()
+    payload = fetch_execution(str(exec_id), client=client)
+    if payload is None:
+        return unchanged
 
     event = webhook_svc.normalize_bolna_event(payload)
-    new_status = event["status"]
-    transcript = event["transcript"]
     created_at = str(payload.get("created_at") or "")
     update_date = created_at[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", created_at[:10]) else None
-
-    already_has_update = (
-        conn.execute("SELECT 1 FROM updates WHERE call_id = ?", (call_row["id"],)).fetchone() is not None
-    )
-
-    conn.execute(
-        "UPDATE calls SET status = ?, transcript = COALESCE(?, transcript) WHERE id = ?",
-        (new_status, transcript, call_row["id"]),
-    )
-    processed = False
-    if new_status == "completed" and transcript and not already_has_update:
-        webhook_svc.process_transcript(conn, call_row, transcript, update_date=update_date)
-        processed = True
+    result = webhook_svc.apply_execution(conn, call_row, event, update_date=update_date)
     conn.commit()
+    new_status = conn.execute("SELECT status FROM calls WHERE id = ?", (call_row["id"],)).fetchone()["status"]
+    transcript = event["transcript"]
+    processed = result == "processed"
     return {
         "call_id": call_row["id"],
         "execution_id": exec_id,
