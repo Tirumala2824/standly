@@ -10,11 +10,12 @@ import type { Commitment, DailyReport } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 /** Daily team brief: shareable, printable, and exportable as Markdown. Work content only. */
-export default async function BriefPage({ searchParams }: { searchParams: { date?: string; team?: string } }) {
+export default async function BriefPage({ searchParams }: { searchParams: Promise<{ date?: string; team?: string }> }) {
+  const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/brief");
   const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
-  const team = searchParams.team?.trim() || "";
+  const date = isIsoDate(sp.date) ? sp.date : today;
+  const team = sp.team?.trim() || "";
   const yesterday = shiftDate(date, -1);
   const tq = team ? `&team=${encodeURIComponent(team)}` : "";
 

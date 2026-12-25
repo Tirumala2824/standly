@@ -29,10 +29,11 @@ function suggestion(text: string): string {
   return "Ask who can unblock this, and whether anything else is waiting on it.";
 }
 
-export default async function DependenciesPage({ searchParams }: { searchParams: { date?: string } }) {
+export default async function DependenciesPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+  const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/dependencies");
   const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(searchParams.date) ? searchParams.date : today;
+  const date = isIsoDate(sp.date) ? sp.date : today;
 
   const [graph, insights, updates] = await Promise.all([
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),

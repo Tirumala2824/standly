@@ -24,8 +24,9 @@ type AccountsPayload = {
   permissions: PermissionDef[];
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: { next?: string | string[] } }) {
-  const safeNext = sanitizeRedirectPath(searchParams.next);
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+  const sp = await searchParams;
+  const safeNext = sanitizeRedirectPath(sp.next);
   const existing = await getSessionFromBackend();
   if (existing) {
     redirect(safeNext);
