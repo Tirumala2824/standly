@@ -78,19 +78,28 @@ def latest_reviews(conn: sqlite3.Connection, insight_ids: Iterable[str]) -> dict
     }
 
 
-def quality(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def quality(conn: sqlite3.Connection, allowed_names: set[str] | None = None) -> list[dict[str, Any]]:
     """Review outcomes per insight kind: the labelled-data view (not a marketing number).
 
     acceptance = accepted / (accepted + dismissed), using each insight's latest state decision.
     Insights never reviewed are not counted, so a small sample is reported as a small sample.
     """
     rows = conn.execute(
-        """SELECT r.kind, r.decision FROM insight_reviews r
+        """SELECT r.kind, r.decision, r.insight_snapshot FROM insight_reviews r
            JOIN (SELECT insight_id, MAX(id) AS last_id FROM insight_reviews
                  WHERE decision != 'edited' GROUP BY insight_id) l ON l.last_id = r.id"""
     ).fetchall()
+    allowed_lower = {name.lower() for name in allowed_names} if allowed_names is not None else None
     by_kind: dict[str, dict[str, int]] = {}
     for r in rows:
+        if allowed_lower is not None:
+            try:
+                snapshot = json.loads(r["insight_snapshot"]) if r["insight_snapshot"] else {}
+            except (TypeError, json.JSONDecodeError):
+                snapshot = {}
+            employees = snapshot.get("employees") or []
+            if not any(isinstance(e, str) and e.lower() in allowed_lower for e in employees):
+                continue
         k = by_kind.setdefault(r["kind"], {d: 0 for d in DECISIONS if d != "edited"})
         k[r["decision"]] += 1
     out = []
