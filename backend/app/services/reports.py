@@ -75,7 +75,7 @@ def compute_insights(
     commitments: list[dict[str, Any]] | None = None,
     names: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Derive insights for `as_of` from stored updates. Pure read; see build_insights for persistence."""
+    """Derive insights for `as_of` from stored updates. Pure read; see sync_insights for persistence."""
     updates = load_updates(conn, as_of) if updates is None else updates
     names = _names(conn) if names is None else names
     by_id = {u["id"]: u for u in updates}

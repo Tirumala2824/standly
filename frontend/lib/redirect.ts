@@ -1,5 +1,6 @@
-const FALLBACK_ORIGIN = "http://standly.local";
+const FALLBACK_ORIGIN = "https://standly.local";
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const ENCODED_CONTROL_CHARS_RE = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i;
 
 /**
  * Validates a post-login redirect target so only same-origin relative paths
@@ -9,10 +10,17 @@ export function sanitizeRedirectPath(nextPath?: string | string[] | null): strin
   if (typeof nextPath !== "string" || nextPath.length === 0) {
     return "/";
   }
-  if (!nextPath.startsWith("/") || nextPath.startsWith("//")) {
+  if (nextPath !== nextPath.trim()) {
     return "/";
   }
-  if (nextPath.includes("\\") || CONTROL_CHARS_RE.test(nextPath)) {
+  if (!nextPath.startsWith("/") || nextPath.startsWith("//") || nextPath.startsWith("/\\")) {
+    return "/";
+  }
+  if (
+    nextPath.includes("\\") ||
+    CONTROL_CHARS_RE.test(nextPath) ||
+    ENCODED_CONTROL_CHARS_RE.test(nextPath)
+  ) {
     return "/";
   }
   try {
@@ -24,7 +32,7 @@ export function sanitizeRedirectPath(nextPath?: string | string[] | null): strin
     ) {
       return "/";
     }
-    return nextPath;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
     return "/";
   }
