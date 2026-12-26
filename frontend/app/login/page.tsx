@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import LoginForm from "@/components/LoginForm";
 import { getJSONOr } from "@/lib/api";
@@ -6,6 +7,10 @@ import { sanitizeRedirectPath } from "@/lib/redirect";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Sign In",
+};
 
 type AccountsPayload = {
   accounts: {

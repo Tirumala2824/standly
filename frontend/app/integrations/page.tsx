@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import AccessRestricted from "@/components/AccessRestricted";
 import ConnectorsPanel from "@/components/ConnectorsPanel";
 import McpServersPanel from "@/components/McpServersPanel";
@@ -14,6 +15,10 @@ import type {
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Integrations",
+};
 
 const DEFAULT_MCP_POLICY: McpPolicyInfo = {
   stdio_allowlist_configured: false,

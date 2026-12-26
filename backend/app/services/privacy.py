@@ -13,12 +13,14 @@ import logging
 import re
 import sqlite3
 from datetime import date, timedelta
+from typing import Any
 
 log = logging.getLogger("standly.privacy")
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE = re.compile(r"(?<!\w)\+?\d[\d\s().-]{7,}\d(?!\w)")
 LONG_DIGITS = re.compile(r"\b\d{9,}\b")
+_PRESERVED_EXTRACTION_KEYS = frozenset({"employee_name", "previous_commitment_status", "expected_date"})
 
 
 def redact(text: str | None) -> str | None:
@@ -27,6 +29,19 @@ def redact(text: str | None) -> str | None:
     out = EMAIL.sub("[email]", text)
     out = PHONE.sub("[phone]", out)
     return LONG_DIGITS.sub("[number]", out)
+
+
+def redact_extracted_data(value: Any, *, _key: str | None = None) -> Any:
+    """Recursively redact string leaves in Bolna extracted_data while preserving canonical fields."""
+    if _key in _PRESERVED_EXTRACTION_KEYS:
+        return value
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, list):
+        return [redact_extracted_data(item, _key=_key) for item in value]
+    if isinstance(value, dict):
+        return {k: redact_extracted_data(v, _key=k if isinstance(k, str) else None) for k, v in value.items()}
+    return value
 
 
 def audit(conn: sqlite3.Connection, actor: str, action: str, target_type: str, target_id: str | int | None,
