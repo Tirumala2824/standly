@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import BriefToolbar from "@/components/BriefToolbar";
 import ModeBanner from "@/components/ModeBanner";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Commitment, DailyReport } from "@/lib/types";
+import type { Commitment, DailyReport, Employee } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -24,11 +25,14 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
   const yesterday = shiftDate(date, -1);
   const tq = team ? `&team=${encodeURIComponent(team)}` : "";
 
-  const [r, prev, commitments] = await Promise.all([
+  const [r, prev, commitments, employees] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?date=${date}${tq}`, cookieHeader),
     getJSONOr<DailyReport | null>(`/api/reports/daily?date=${yesterday}${tq}`, cookieHeader, null),
     getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}&include_events=true`, cookieHeader, []),
+    getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);
+  const teams = Array.from(new Set(employees.map((e) => e.team).filter(Boolean))).sort() as string[];
+  const canDispatch = hasPermission(session.permissions, "connectors:dispatch");
   const s = r.summary;
   const prevIds = new Set((prev?.insights ?? []).map((i) => i.id));
   const fresh = r.insights.filter((i) => !prevIds.has(i.id));
@@ -49,9 +53,7 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
             <p className="lede">Advisory summary for the Tech Lead. Each line cites the update it came from. Reported completion is not verified completion.</p>
           </div>
           <div className="head-controls no-print">
-            <a className="btn-ghost btn-sm" href={`/api/reports/daily.md?date=${date}${tq}`} download={`standly-brief-${date}.md`}>
-              Download Markdown
-            </a>
+            <BriefToolbar key={`${date}|${team}`} date={date} team={team} teams={teams} canDispatch={canDispatch} />
           </div>
         </header>
 

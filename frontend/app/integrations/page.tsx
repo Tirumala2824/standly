@@ -9,6 +9,7 @@ import { getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
 import type {
+  ConnectorApprovalView,
   ConnectorCatalogEntry,
   ConnectorView,
   McpInfo,
@@ -35,9 +36,16 @@ const DEFAULT_MCP_POLICY: McpPolicyInfo = {
 export default async function IntegrationsPage() {
   const { session, cookieHeader } = await requireSession("/integrations");
   const canConnectors = hasPermission(session.permissions, "connectors:manage");
+  const canReadConnectors =
+    canConnectors ||
+    hasPermission(session.permissions, "connectors:read") ||
+    hasPermission(session.permissions, "connectors:approve") ||
+    hasPermission(session.permissions, "connectors:dispatch");
+  const canApproveConnectors = hasPermission(session.permissions, "connectors:approve");
+  const canDispatchConnectors = hasPermission(session.permissions, "connectors:dispatch");
   const canSkills = hasPermission(session.permissions, "skills:run");
 
-  if (!canConnectors && !canSkills) {
+  if (!canReadConnectors && !canSkills) {
     return (
       <AccessRestricted
         roleLabel={session.roleLabel}
@@ -48,7 +56,7 @@ export default async function IntegrationsPage() {
   }
 
   const [connData, mcpServers, skillData, pluginData, mcpInfo] = await Promise.all([
-    canConnectors
+    canReadConnectors
       ? getJSONOr<{ connectors: ConnectorView[]; catalog: ConnectorCatalogEntry[] }>(
           "/api/connectors",
           cookieHeader,
@@ -93,6 +101,20 @@ export default async function IntegrationsPage() {
         }),
   ]);
 
+  const approvalEntries = canReadConnectors
+    ? await Promise.all(
+        connData.connectors.map(async (conn) => {
+          const data = await getJSONOr<{ approvals: ConnectorApprovalView[] }>(
+            `/api/connectors/${encodeURIComponent(conn.id)}/approvals`,
+            cookieHeader,
+            { approvals: [] },
+          );
+          return [conn.id, data.approvals] as const;
+        }),
+      )
+    : [];
+  const initialApprovals: Record<string, ConnectorApprovalView[]> = Object.fromEntries(approvalEntries);
+
   const aiReachable = skillData.reachable ?? skillData.skills.length > 0;
   const pluginsReachable = pluginData.reachable ?? pluginData.plugins.length > 0;
   const mcpToolCount = mcpServers.servers.reduce((acc, s) => acc + s.tools.length, 0);
@@ -133,8 +155,15 @@ export default async function IntegrationsPage() {
         <McpServersPanel servers={mcpServers.servers} policy={mcpServers.policy} />
       ) : null}
 
-      {canConnectors ? (
-        <ConnectorsPanel connectors={connData.connectors} catalog={connData.catalog} />
+      {canReadConnectors ? (
+        <ConnectorsPanel
+          connectors={connData.connectors}
+          catalog={connData.catalog}
+          initialApprovals={initialApprovals}
+          canManage={canConnectors}
+          canApprove={canApproveConnectors}
+          canDispatch={canDispatchConnectors}
+        />
       ) : null}
 
       {canConnectors || canSkills ? (
