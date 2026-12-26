@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import date as Date
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -351,8 +352,14 @@ def dependency_graph(
     """Stored dependency edges only: each edge cites the update that states it."""
     day_date = as_of or Date.fromisoformat(today_ist())
     day = day_date.isoformat()
+    cutoff = (day_date - timedelta(days=dep_svc.WINDOW_DAYS)).isoformat()
     allowed_ids = scope["allowedBackendIds"]
-    g = dep_svc.graph(reports.load_updates(conn, day), broker.names(conn), day, aliases=people.load_aliases(conn))
+    g = dep_svc.graph(
+        reports.load_updates(conn, day, since=cutoff),
+        broker.names(conn),
+        day,
+        aliases=people.load_aliases(conn),
+    )
     g["edges"] = [e for e in g["edges"] if e["from_id"] in allowed_ids or e["to_id"] in allowed_ids]
     keep = {e["from_id"] for e in g["edges"]} | {e["to_id"] for e in g["edges"]}
     g["nodes"] = [n for n in g["nodes"] if n["id"] in keep]
