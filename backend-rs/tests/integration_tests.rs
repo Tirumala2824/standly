@@ -2852,3 +2852,634 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_csrf_rejects_subdomain_cookie_fixation_and_allows_bearer_requests() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (bearer, session_cookie, csrf_cookie, _raw_headers) =
+        login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Subdomain cookie fixation: attacker injects matching standly_csrf cookie and X-CSRF-Token
+    // alongside victim's valid standly_session cookie -> must fail with 403.
+    let forged_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/logout")
+        .header(
+            header::COOKIE,
+            format!("standly_session={session_cookie}; standly_csrf=attacker-fixated-token"),
+        )
+        .header("x-csrf-token", "attacker-fixated-token")
+        .body(Body::empty())
+        .unwrap();
+    let forged_res = app.clone().oneshot(forged_req).await.unwrap();
+    assert_eq!(forged_res.status(), StatusCode::FORBIDDEN);
+    let forged_body = body_json(forged_res).await;
+    assert_eq!(forged_body["code"], "csrf_failed");
+
+    // Bearer-only mutating request omitting standly_session cookie remains exempt from CSRF.
+    let bearer_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/employees")
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "team_id": 1,
+                "name": "Bearer Test Eng",
+                "phone": "+919900112233",
+                "role": "Backend Engineer · Backend Development",
+                "consent": true
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let bearer_res = app.clone().oneshot(bearer_req).await.unwrap();
+    assert_eq!(bearer_res.status(), StatusCode::CREATED);
+
+    // Valid session-bound X-CSRF-Token succeeds even if standly_csrf cookie was tampered.
+    let valid_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/logout")
+        .header(
+            header::COOKIE,
+            format!("standly_session={session_cookie}; standly_csrf=stale-or-tampered"),
+        )
+        .header("x-csrf-token", &csrf_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let valid_res = app.clone().oneshot(valid_req).await.unwrap();
+    assert_eq!(valid_res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_logout_over_https_emits_secure_clear_cookies() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (_bearer, session_cookie, csrf_cookie, _raw_headers) =
+        login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/logout")
+                .header("x-forwarded-proto", "https")
+                .header(
+                    header::COOKIE,
+                    format!("standly_session={session_cookie}; standly_csrf={csrf_cookie}"),
+                )
+                .header("x-csrf-token", &csrf_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let (_, _, raw_headers) = extract_cookies(&res);
+    let sess_clear = raw_headers
+        .iter()
+        .find(|h| h.starts_with("standly_session="))
+        .expect("standly_session clear cookie");
+    let csrf_clear = raw_headers
+        .iter()
+        .find(|h| h.starts_with("standly_csrf="))
+        .expect("standly_csrf clear cookie");
+    assert!(
+        sess_clear.contains("Max-Age=0")
+            && sess_clear.contains("HttpOnly")
+            && sess_clear.contains("; Secure"),
+        "expected HttpOnly + Secure on cleared session cookie, got: {sess_clear}"
+    );
+    assert!(
+        csrf_clear.contains("Max-Age=0")
+            && !csrf_clear.contains("HttpOnly")
+            && csrf_clear.contains("; Secure"),
+        "expected Secure (non-HttpOnly) on cleared csrf cookie, got: {csrf_clear}"
+    );
+
+    // Production mode also always emits Secure on logout even without x-forwarded-proto
+    let prod_dir = TempDir::new().unwrap();
+    let (prod_app, _prod_state) = build_app(test_config(&prod_dir, RunMode::Production))
+        .await
+        .unwrap();
+    let prod_res = prod_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/logout")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prod_res.status(), StatusCode::OK);
+    let (_, _, prod_headers) = extract_cookies(&prod_res);
+    assert!(prod_headers
+        .iter()
+        .any(|h| h.starts_with("standly_session=") && h.contains("; Secure")));
+    assert!(prod_headers
+        .iter()
+        .any(|h| h.starts_with("standly_csrf=") && h.contains("; Secure")));
+}
+
+#[tokio::test]
+async fn test_webhook_bad_json_400_and_production_hmac_timestamp_replay_window() {
+    use standly_api::connectors::builtins::{sign_hmac, sign_hmac_timestamped};
+
+    let dir = TempDir::new().unwrap();
+    let wh_hmac_key = "prod-wh-hmac-check-123456";
+    let mut cfg = test_config(&dir, RunMode::Production);
+    cfg.bolna_webhook_secret = Some(wh_hmac_key.into());
+    let (app, _state) = build_app(cfg).await.unwrap();
+
+    let payload = json!({
+        "execution_id": "exec-prod-hmac-1",
+        "status": "completed",
+        "transcript": "Wrapped up release verification."
+    })
+    .to_string();
+
+    // 1. Static plaintext secret is rejected in production -> 401
+    let static_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-webhook-secret", wh_hmac_key)
+                .body(Body::from(payload.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(static_res.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. HMAC without timestamp is rejected in production -> 401
+    let raw_sig = sign_hmac(wh_hmac_key, payload.as_bytes());
+    let no_ts_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-signature", format!("sha256={raw_sig}"))
+                .body(Body::from(payload.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_ts_res.status(), StatusCode::UNAUTHORIZED);
+
+    // 3. Stale timestamp (> 300s old) fails auth -> 401
+    let stale_ts = chrono::Utc::now().timestamp() - 600;
+    let stale_sig = sign_hmac_timestamped(wh_hmac_key, stale_ts, payload.as_bytes());
+    let stale_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-timestamp", stale_ts.to_string())
+                .header("x-standly-signature", format!("sha256={stale_sig}"))
+                .body(Body::from(payload.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stale_res.status(), StatusCode::UNAUTHORIZED);
+
+    // 4. Future timestamp (> 300s ahead) fails auth -> 401
+    let future_ts = chrono::Utc::now().timestamp() + 600;
+    let future_sig = sign_hmac_timestamped(wh_hmac_key, future_ts, payload.as_bytes());
+    let future_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-timestamp", future_ts.to_string())
+                .header("x-standly-signature", format!("sha256={future_sig}"))
+                .body(Body::from(payload.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(future_res.status(), StatusCode::UNAUTHORIZED);
+
+    // 5. Valid timestamped HMAC with malformed JSON returns HTTP 400
+    let fresh_ts = chrono::Utc::now().timestamp();
+    let bad_json = b"{not-valid-json";
+    let bad_json_sig = sign_hmac_timestamped(wh_hmac_key, fresh_ts, bad_json);
+    let bad_json_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-timestamp", fresh_ts.to_string())
+                .header("x-standly-signature", format!("sha256={bad_json_sig}"))
+                .body(Body::from(bad_json.as_slice()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_json_res.status(), StatusCode::BAD_REQUEST);
+
+    // 6. Valid timestamped HMAC with valid JSON succeeds -> 200
+    let ok_sig = sign_hmac_timestamped(wh_hmac_key, fresh_ts, payload.as_bytes());
+    let ok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-timestamp", fresh_ts.to_string())
+                .header("x-standly-signature", format!("sha256={ok_sig}"))
+                .body(Body::from(payload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::OK);
+
+    // 7. Combined `t=<ts>,v1=<sig>` header format also succeeds -> 200
+    let payload2 = json!({
+        "execution_id": "exec-prod-hmac-2",
+        "status": "completed"
+    })
+    .to_string();
+    let sig2 = sign_hmac_timestamped(wh_hmac_key, fresh_ts, payload2.as_bytes());
+    let ok_res2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-signature", format!("t={fresh_ts},v1={sig2}"))
+                .body(Body::from(payload2))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res2.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_bolna_webhook_db_failure_rolls_back_and_retry_persists_atomically() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let emp_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Webhook Retry Eng', '+91-91111-0001', 1, 'Backend Engineer · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let call_id: i64 = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, processing_status)
+         VALUES (?, 'exec-tx-retry-1', 'queued', 'live', '2026-12-26', 'pending')",
+    )
+    .bind(emp_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Simulate a transient SQLite failure during updates INSERT
+    sqlx::query(
+        "CREATE TRIGGER fail_updates_insert
+         BEFORE INSERT ON updates
+         BEGIN
+             SELECT RAISE(ABORT, 'simulated transient db failure');
+         END",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let payload = json!({
+        "execution_id": "exec-tx-retry-1",
+        "status": "completed",
+        "transcript": "Finished database indexing yesterday. Starting cache rollout today."
+    })
+    .to_string();
+
+    let fail_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-webhook-secret", "wh-check-val-12345")
+                .body(Body::from(payload.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        fail_res.status().is_server_error(),
+        "expected 5xx on transient DB failure, got {}",
+        fail_res.status()
+    );
+
+    // Zero uncommitted webhook_events rows, zero updates rows, and calls row rolled back
+    let wh_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM webhook_events WHERE event_id = 'exec-tx-retry-1:completed'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        wh_count, 0,
+        "failed webhook must leave no webhook_events row"
+    );
+
+    let upd_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
+        .bind(call_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(upd_count, 0);
+
+    let call_state: (String, String) =
+        sqlx::query_as("SELECT status, processing_status FROM calls WHERE id = ?")
+            .bind(call_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(call_state, ("queued".to_string(), "pending".to_string()));
+
+    // Remove transient DB failure and retry the exact same webhook
+    sqlx::query("DROP TRIGGER fail_updates_insert")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    let retry_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-webhook-secret", "wh-check-val-12345")
+                .body(Body::from(payload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(retry_res.status(), StatusCode::OK);
+    let retry_body = body_json(retry_res).await;
+    assert_eq!(retry_body["result"], "processed");
+
+    let upd_count_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
+        .bind(call_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(upd_count_after, 1);
+
+    let wh_result: Option<String> = sqlx::query_scalar(
+        "SELECT result FROM webhook_events WHERE event_id = 'exec-tx-retry-1:completed'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(wh_result.as_deref(), Some("processed"));
+
+    // Concurrent duplicate webhook deliveries must not create duplicate updates rows
+    let call2_id: i64 = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, processing_status)
+         VALUES (?, 'exec-tx-concurrent-1', 'queued', 'live', '2026-12-26', 'pending')",
+    )
+    .bind(emp_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let dup_payload = json!({
+        "execution_id": "exec-tx-concurrent-1",
+        "status": "completed",
+        "transcript": "Shipped webhook concurrency test."
+    })
+    .to_string();
+
+    let req_a = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", "wh-check-val-12345")
+        .body(Body::from(dup_payload.clone()))
+        .unwrap();
+    let req_b = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", "wh-check-val-12345")
+        .body(Body::from(dup_payload))
+        .unwrap();
+
+    let (res_a, res_b) = tokio::join!(app.clone().oneshot(req_a), app.clone().oneshot(req_b));
+    let res_a = res_a.unwrap();
+    let res_b = res_b.unwrap();
+    assert_eq!(res_a.status(), StatusCode::OK);
+    assert_eq!(res_b.status(), StatusCode::OK);
+    let mut results = vec![
+        body_json(res_a).await["result"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+        body_json(res_b).await["result"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    ];
+    results.sort();
+    assert_eq!(results, vec!["duplicate", "processed"]);
+
+    let call2_updates: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
+        .bind(call2_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        call2_updates, 1,
+        "concurrent webhooks must create exactly 1 update"
+    );
+}
+
+#[tokio::test]
+async fn test_correct_update_and_edit_employee_roll_back_atomically_on_midway_error() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    let emp_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role, calling_window_end)
+         VALUES (1, 'Original Name', '+91-92222-0001', 0, 'Backend Engineer · Backend Development', '18:00')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let update_id: i64 = sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, yesterday_update, today_plan, corrected)
+         VALUES (?, '2026-12-26', 'original yesterday', 'original plan', 0)",
+    )
+    .bind(emp_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Part A: Force a mid-way write error during correct_update (after yesterday_update succeeds)
+    sqlx::query(
+        "CREATE TRIGGER fail_update_today_plan
+         BEFORE UPDATE ON updates
+         WHEN NEW.today_plan = 'trigger-fail'
+         BEGIN
+             SELECT RAISE(ABORT, 'simulated midway update failure');
+         END",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let fail_corr = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/updates/{update_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "yesterday_update": "mutated yesterday",
+                        "today_plan": "trigger-fail",
+                        "note": "should roll back"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(fail_corr.status().is_server_error());
+
+    let upd_after_fail: (String, String, i64) =
+        sqlx::query_as("SELECT yesterday_update, today_plan, corrected FROM updates WHERE id = ?")
+            .bind(update_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        upd_after_fail,
+        (
+            "original yesterday".to_string(),
+            "original plan".to_string(),
+            0
+        ),
+        "correct_update must roll back partial column updates on error"
+    );
+
+    let corr_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM corrections WHERE update_id = ?")
+            .bind(update_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        corr_count, 0,
+        "correct_update must leave zero orphaned corrections rows"
+    );
+
+    sqlx::query("DROP TRIGGER fail_update_today_plan")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    // Part B: Force a mid-way write error during edit_employee (after name + consent + audit_log)
+    sqlx::query(
+        "CREATE TRIGGER fail_employee_window_end
+         BEFORE UPDATE ON employees
+         WHEN NEW.calling_window_end = '23:59'
+         BEGIN
+             SELECT RAISE(ABORT, 'simulated midway employee failure');
+         END",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let fail_emp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Mutated Name",
+                        "consent": true,
+                        "calling_window_end": "23:59"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(fail_emp.status().is_server_error());
+
+    let emp_after_fail: (String, i64, String) =
+        sqlx::query_as("SELECT name, consent, calling_window_end FROM employees WHERE id = ?")
+            .bind(emp_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        emp_after_fail,
+        ("Original Name".to_string(), 0, "18:00".to_string()),
+        "edit_employee must roll back all partial column updates on error"
+    );
+
+    let emp_id_str = emp_id.to_string();
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE target_type = 'employee' AND target_id = ? AND action = 'consent_granted'",
+    )
+    .bind(&emp_id_str)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit_count, 0,
+        "edit_employee must roll back consent audit_log entry on error"
+    );
+
+    sqlx::query("DROP TRIGGER fail_employee_window_end")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+}

@@ -40,6 +40,12 @@ async fn voice_webhook(
     handle_voice_webhook(state, provider, headers, body).await
 }
 
+pub struct WebhookEventMeta<'a> {
+    pub event_id: &'a str,
+    pub execution_id: Option<&'a str>,
+    pub provider_status: &'a str,
+}
+
 pub struct CallExecutionInput<'a> {
     pub call_id: i64,
     pub employee_id: i64,
@@ -50,6 +56,7 @@ pub struct CallExecutionInput<'a> {
     pub duration_seconds: Option<f64>,
     pub error: Option<&'a str>,
     pub extracted_data: Option<&'a Value>,
+    pub webhook_event: Option<WebhookEventMeta<'a>>,
 }
 
 /// Runs post-extraction `commitment-matching` and `eta-broker` skills and persists
@@ -329,21 +336,110 @@ pub async fn process_update_skills(
 }
 
 /// Shared execution ingestion for both webhook delivery and manual call sync.
-/// Redacts PII before storing transcripts or calling AI extraction, and prevents duplicate update rows.
+/// Redacts PII before storing transcripts or calling AI extraction, runs AI extraction
+/// outside any SQLite transaction, and commits `webhook_events`, `calls`, and `updates`
+/// atomically in a single SQLite transaction.
 pub async fn ingest_call_execution(
     state: &AppState,
     input: CallExecutionInput<'_>,
 ) -> AppResult<&'static str> {
+    if let Some(ref ev) = input.webhook_event {
+        if standly_storage::webhooks::has_finalized_webhook_event(&state.pool, ev.event_id).await? {
+            return Ok("duplicate");
+        }
+    }
+
     let current_status: Option<String> =
         sqlx::query_scalar("SELECT status FROM calls WHERE id = ?")
             .bind(input.call_id)
             .fetch_optional(&state.pool)
             .await?;
-    if current_status.as_deref() == Some("cancelled") {
-        return Ok("ignored");
-    }
+    let is_cancelled = current_status.as_deref() == Some("cancelled");
 
     let redacted = input.raw_transcript.map(redact_pii);
+    let should_extract = !is_cancelled
+        && input.status == "completed"
+        && !redacted.as_deref().unwrap_or("").trim().is_empty();
+
+    let preflight_existing_updates: i64 = if should_extract {
+        sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
+            .bind(input.call_id)
+            .fetch_one(&state.pool)
+            .await?
+    } else {
+        0
+    };
+
+    // Run AI extraction completely outside any SQLite write transaction.
+    let extracted_context = if should_extract && preflight_existing_updates == 0 {
+        let (emp_name, roster) =
+            standly_storage::webhooks::load_employee_and_roster(&state.pool, input.employee_id)
+                .await?;
+        let extracted_data: Option<HashMap<String, Value>> = input
+            .extracted_data
+            .and_then(|v| v.as_object())
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+
+        let extracted = match state
+            .ai
+            .extract_standup(&ExtractRequest {
+                transcript: redacted.as_deref().unwrap_or("").to_string(),
+                employee_name: emp_name.clone(),
+                known_names: roster,
+                roster: None,
+                aliases: None,
+                extracted_data,
+                today: Some(input.call_date.to_string()),
+            })
+            .await
+        {
+            Ok(resp) => Some(resp),
+            Err(err) => {
+                tracing::warn!(
+                    route = "/api/webhooks/bolna",
+                    skill = "standup-extraction",
+                    call_id = input.call_id,
+                    error = %err,
+                    "ai-service standup extraction failed; falling back to redacted transcript"
+                );
+                None
+            }
+        };
+        Some((emp_name, extracted))
+    } else {
+        None
+    };
+
+    // Commit webhook_events, calls, and updates in one atomic SQLite transaction.
+    let mut tx = state.pool.begin().await?;
+
+    if let Some(ref ev) = input.webhook_event {
+        let claimed = standly_storage::webhooks::record_finalized_webhook_event(
+            &mut *tx,
+            ev.event_id,
+            ev.execution_id,
+            ev.provider_status,
+            "processing",
+        )
+        .await?;
+        if !claimed {
+            tx.rollback().await?;
+            return Ok("duplicate");
+        }
+    }
+
+    let tx_status: Option<String> = sqlx::query_scalar("SELECT status FROM calls WHERE id = ?")
+        .bind(input.call_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if tx_status.as_deref() == Some("cancelled") {
+        if let Some(ref ev) = input.webhook_event {
+            standly_storage::webhooks::set_webhook_result_tx(&mut *tx, ev.event_id, "ignored")
+                .await?;
+        }
+        tx.commit().await?;
+        return Ok("ignored");
+    }
 
     sqlx::query(
         "UPDATE calls
@@ -361,66 +457,54 @@ pub async fn ingest_call_execution(
     .bind(input.duration_seconds)
     .bind(input.error)
     .bind(input.call_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    if input.status != "completed" || redacted.as_deref().unwrap_or("").trim().is_empty() {
+    if !should_extract {
         if crate::routes::calls::is_terminal_call_status(input.status)
             && input.status != "completed"
         {
-            let _ = sqlx::query("UPDATE calls SET processing_status = 'no_update' WHERE id = ?")
+            sqlx::query("UPDATE calls SET processing_status = 'no_update' WHERE id = ?")
                 .bind(input.call_id)
-                .execute(&state.pool)
-                .await;
+                .execute(&mut *tx)
+                .await?;
         }
+        if let Some(ref ev) = input.webhook_event {
+            standly_storage::webhooks::set_webhook_result_tx(&mut *tx, ev.event_id, "ignored")
+                .await?;
+        }
+        tx.commit().await?;
         return Ok("ignored");
     }
 
     let existing_updates: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
             .bind(input.call_id)
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *tx)
             .await?;
     if existing_updates > 0 {
-        standly_storage::webhooks::mark_call_processed(&state.pool, input.call_id).await?;
+        standly_storage::webhooks::mark_call_processed(&mut *tx, input.call_id).await?;
+        if let Some(ref ev) = input.webhook_event {
+            standly_storage::webhooks::set_webhook_result_tx(&mut *tx, ev.event_id, "duplicate")
+                .await?;
+        }
+        tx.commit().await?;
         return Ok("duplicate");
     }
 
-    let (emp_name, roster) =
-        standly_storage::webhooks::load_employee_and_roster(&state.pool, input.employee_id).await?;
-    let extracted_data: Option<HashMap<String, Value>> = input
-        .extracted_data
-        .and_then(|v| v.as_object())
-        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
-
-    let extracted = match state
-        .ai
-        .extract_standup(&ExtractRequest {
-            transcript: redacted.as_deref().unwrap_or("").to_string(),
-            employee_name: emp_name.clone(),
-            known_names: roster,
-            roster: None,
-            aliases: None,
-            extracted_data,
-            today: Some(input.call_date.to_string()),
-        })
-        .await
-    {
-        Ok(resp) => Some(resp),
-        Err(err) => {
-            tracing::warn!(
-                route = "/api/webhooks/bolna",
-                skill = "standup-extraction",
-                call_id = input.call_id,
-                error = %err,
-                "ai-service standup extraction failed; falling back to redacted transcript"
-            );
-            None
+    let (emp_name, extracted) = match extracted_context {
+        Some(ctx) => ctx,
+        None => {
+            let emp_name: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
+                .bind(input.employee_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            (emp_name, None)
         }
     };
 
     let update_id = standly_storage::webhooks::insert_update_from_extraction(
-        &state.pool,
+        &mut *tx,
         input.employee_id,
         input.call_id,
         input.call_date,
@@ -429,6 +513,15 @@ pub async fn ingest_call_execution(
         "fallback",
     )
     .await?;
+
+    standly_storage::webhooks::mark_call_processed(&mut *tx, input.call_id).await?;
+
+    if let Some(ref ev) = input.webhook_event {
+        standly_storage::webhooks::set_webhook_result_tx(&mut *tx, ev.event_id, "processed")
+            .await?;
+    }
+
+    tx.commit().await?;
 
     let ext_update_json = extracted
         .as_ref()
@@ -454,8 +547,6 @@ pub async fn ingest_call_execution(
     )
     .await?;
 
-    standly_storage::webhooks::mark_call_processed(&state.pool, input.call_id).await?;
-
     Ok("processed")
 }
 
@@ -472,47 +563,66 @@ async fn handle_voice_webhook(
     };
 
     let client_ip = extract_client_ip(&headers, state.config.proxy_hops);
-    let authed_provider = candidates
-        .into_iter()
-        .find(|p| p.verify_webhook(&headers, &body, Some(client_ip.as_str())));
+    let authed_provider = candidates.into_iter().find(|p| {
+        p.verify_webhook(
+            &headers,
+            &body,
+            Some(client_ip.as_str()),
+            &state.config.mode,
+        )
+    });
 
     let Some(voice_provider) = authed_provider else {
         return Err(AppError::Unauthorized("invalid or missing webhook credentials".into()).into());
     };
 
     let payload: Value = serde_json::from_slice(&body)
-        .map_err(|_| AppError::Unauthorized("payload is not JSON".into()))?;
+        .map_err(|_| AppError::BadRequest("payload is not valid JSON".into()))?;
     let event = voice_provider.normalize_webhook(&payload, &body);
 
-    let inserted = standly_storage::webhooks::record_webhook_event(
-        &state.pool,
-        &event.event_id,
-        event.execution_id.as_deref(),
-        &event.provider_status,
-    )
-    .await?;
-
-    if !inserted {
+    if standly_storage::webhooks::has_finalized_webhook_event(&state.pool, &event.event_id).await? {
         return Ok(Json(WebhookResultResponse {
             result: "duplicate".into(),
         }));
     }
 
     let Some(ref exec_id) = event.execution_id else {
-        standly_storage::webhooks::set_webhook_result(&state.pool, &event.event_id, "unknown_call")
-            .await;
+        let inserted = standly_storage::webhooks::record_finalized_webhook_event(
+            &state.pool,
+            &event.event_id,
+            None,
+            &event.provider_status,
+            "unknown_call",
+        )
+        .await?;
         return Ok(Json(WebhookResultResponse {
-            result: "unknown_call".into(),
+            result: if inserted {
+                "unknown_call"
+            } else {
+                "duplicate"
+            }
+            .into(),
         }));
     };
 
     let Some(call) =
         standly_storage::webhooks::find_call_by_execution_id(&state.pool, exec_id).await?
     else {
-        standly_storage::webhooks::set_webhook_result(&state.pool, &event.event_id, "unknown_call")
-            .await;
+        let inserted = standly_storage::webhooks::record_finalized_webhook_event(
+            &state.pool,
+            &event.event_id,
+            Some(exec_id),
+            &event.provider_status,
+            "unknown_call",
+        )
+        .await?;
         return Ok(Json(WebhookResultResponse {
-            result: "unknown_call".into(),
+            result: if inserted {
+                "unknown_call"
+            } else {
+                "duplicate"
+            }
+            .into(),
         }));
     };
 
@@ -530,11 +640,14 @@ async fn handle_voice_webhook(
             duration_seconds: event.duration_seconds,
             error: event.error.as_deref(),
             extracted_data: event.extracted_data.as_ref(),
+            webhook_event: Some(WebhookEventMeta {
+                event_id: &event.event_id,
+                execution_id: event.execution_id.as_deref(),
+                provider_status: &event.provider_status,
+            }),
         },
     )
     .await?;
-
-    standly_storage::webhooks::set_webhook_result(&state.pool, &event.event_id, result).await;
 
     Ok(Json(WebhookResultResponse {
         result: result.into(),
