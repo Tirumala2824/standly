@@ -190,7 +190,7 @@ async fn sync_calls(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
 ) -> AppResult<Json<CallsSyncResponse>> {
-    let can_all = standly_storage::calls::require_call_read(&user)?;
+    standly_storage::calls::require_call_read(&user)?;
     let resolved = resolve_active_voice_provider(&state).await;
     if !resolved.provider.is_live() {
         return Ok(Json(CallsSyncResponse {
@@ -202,15 +202,9 @@ async fn sync_calls(
         }));
     }
 
-    let allowed = if can_all {
-        None
-    } else {
-        Some(
-            rbac::build_directory(&state.pool, &user)
-                .await?
-                .allowed_backend_ids,
-        )
-    };
+    let allowed = rbac::build_directory(&state.pool, &user)
+        .await?
+        .allowed_backend_ids;
 
     let rows = sqlx::query(
         "SELECT id, employee_id, execution_id, status, transcript, call_date, processing_status
@@ -231,10 +225,8 @@ async fn sync_calls(
     for r in rows {
         let call_id: i64 = r.get("id");
         let employee_id: i64 = r.get("employee_id");
-        if let Some(ref set) = allowed {
-            if !set.contains(&employee_id) {
-                continue;
-            }
+        if !allowed.contains(&employee_id) {
+            continue;
         }
         let exec_id: String = r.get("execution_id");
         let old_status: String = r.get("status");

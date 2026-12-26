@@ -12,15 +12,14 @@ use uuid::Uuid;
 
 use crate::{db::audit_log, map_sqlx_err, rbac, updates::row_to_update};
 
-pub fn require_call_read(user: &AuthUser) -> AppResult<bool> {
-    let can_all = user.has_permission("calls:read_all");
-    if !can_all && !user.has_permission("calls:read_own") {
+pub fn require_call_read(user: &AuthUser) -> AppResult<()> {
+    if !user.has_permission("calls:read_all") && !user.has_permission("calls:read_own") {
         return Err(AppError::Forbidden(format!(
             "Forbidden: role \"{}\" lacks permission \"calls:read_all\" or \"calls:read_own\"",
             user.role.label
         )));
     }
-    Ok(can_all)
+    Ok(())
 }
 
 fn check_calling_window(
@@ -379,7 +378,7 @@ pub async fn list_calls(
     date: Option<&str>,
     today: &str,
 ) -> AppResult<Vec<CallRecord>> {
-    let can_all = require_call_read(user)?;
+    require_call_read(user)?;
     let rows = if let Some(day) = date {
         sqlx::query(
             "SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status,
@@ -409,19 +408,13 @@ pub async fn list_calls(
         .map_err(map_sqlx_err)?
     };
 
-    let allowed = if can_all {
-        None
-    } else {
-        Some(rbac::build_directory(pool, user).await?.allowed_backend_ids)
-    };
+    let allowed = rbac::build_directory(pool, user).await?.allowed_backend_ids;
 
     let mut out = Vec::new();
     for r in rows {
         let eid: i64 = r.get("employee_id");
-        if let Some(ref set) = allowed {
-            if !set.contains(&eid) {
-                continue;
-            }
+        if !allowed.contains(&eid) {
+            continue;
         }
         let status: String = r.get("status");
         let source_s: String = r.get("source");
@@ -462,7 +455,7 @@ pub async fn get_call_detail(
     user: &AuthUser,
     call_id: i64,
 ) -> AppResult<CallDetail> {
-    let can_all = require_call_read(user)?;
+    require_call_read(user)?;
     let r = sqlx::query(
         "SELECT c.*, e.name AS employee_name FROM calls c JOIN employees e ON e.id = c.employee_id WHERE c.id = ?",
     )
@@ -473,14 +466,12 @@ pub async fn get_call_detail(
     .ok_or_else(|| AppError::NotFound("call not found".into()))?;
 
     let eid: i64 = r.get("employee_id");
-    if !can_all {
-        let dir = rbac::build_directory(pool, user).await?;
-        if !dir.allowed_backend_ids.contains(&eid) {
-            return Err(AppError::Forbidden(format!(
-                "Forbidden: role \"{}\" cannot view call #{call_id}",
-                user.role.label
-            )));
-        }
+    let dir = rbac::build_directory(pool, user).await?;
+    if !dir.allowed_backend_ids.contains(&eid) {
+        return Err(AppError::Forbidden(format!(
+            "Forbidden: role \"{}\" cannot view call #{call_id}",
+            user.role.label
+        )));
     }
 
     let transcript: Option<String> = r.get("transcript");
