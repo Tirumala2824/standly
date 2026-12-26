@@ -127,9 +127,14 @@ async fn load_connector_row(
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
+    let fallback_key = state
+        .config
+        .legacy_connector_encryption_key
+        .as_deref()
+        .or(Some(state.config.session_secret.as_str()));
     let (secrets, _used_fallback) = match decrypt_secrets_with_fallback(
         &state.config.connector_encryption_key,
-        Some(&state.config.session_secret),
+        fallback_key,
         &enc_s,
     ) {
         Ok(s) => s,
@@ -138,9 +143,13 @@ async fn load_connector_row(
                 route = "/api/connectors",
                 connector_id = %id,
                 error = %err,
-                "failed to decrypt connector secrets; returning empty secrets"
+                "failed to decrypt connector secrets"
             );
-            (HashMap::new(), false)
+            return Err(AppError::Internal(
+                "Failed to decrypt stored connector secrets; verify STANDLY_CONNECTOR_ENCRYPTION_KEY"
+                    .into(),
+            )
+            .into());
         }
     };
     let masked = mask_secrets(&secrets);

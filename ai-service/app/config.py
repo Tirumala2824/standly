@@ -12,9 +12,21 @@ _DEFAULT_LLM_MODEL = "gpt-4o-mini"
 _DEFAULT_LLM_TIMEOUT_SECONDS = 15.0
 
 
+def parse_mode(raw: str | None) -> str:
+    mode = (raw or "").strip().lower()
+    if not mode:
+        return "local"
+    if mode == "prod":
+        return "production"
+    if mode in MODES:
+        return mode
+    raise InsecureConfiguration(
+        f"invalid STANDLY_MODE '{(raw or '').strip()}': expected one of local, demo, production (or prod)"
+    )
+
+
 def _mode() -> str:
-    mode = (os.getenv("STANDLY_MODE") or "local").strip().lower()
-    return mode if mode in MODES else "local"
+    return parse_mode(os.getenv("STANDLY_MODE"))
 
 
 def _llm_provider() -> str:
@@ -98,6 +110,9 @@ class Settings:
     llm_base_url: str | None = field(default_factory=_llm_base_url)
     llm_timeout_seconds: float = field(default_factory=_llm_timeout_seconds)
     skill_timeout_seconds: float = field(default_factory=_skill_timeout_seconds)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode", parse_mode(self.mode))
 
     @property
     def is_production(self) -> bool:
