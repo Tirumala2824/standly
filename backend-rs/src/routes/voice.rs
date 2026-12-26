@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use crate::auth::rbac::{self, ApiAuthUser};
 use crate::db::audit_log;
 use crate::error::AppResult;
-use crate::routes::insights::compute_scoped_insights;
+use crate::routes::insights::{compute_scoped_insights_with_data, PreloadedInsightData};
 use crate::state::AppState;
 use crate::voice::{fallback_providers_summary, redact_pii};
 
@@ -50,21 +50,23 @@ async fn voice_query(
     user.require_permission("voice:use")?;
     let day = body.date.unwrap_or_else(|| state.config.today_ist());
     let dir = rbac::build_directory(&state.pool, &user).await?;
-    let insights =
-        compute_scoped_insights(&state, &day, &dir.allowed_names, &dir.allowed_backend_ids).await?;
-    let commits = standly_storage::commitments::fetch_commitments(
-        &state.pool,
-        &day,
-        &dir.allowed_backend_ids,
-        None,
-        false,
-    )
-    .await?;
-    let updates = standly_storage::updates::list_scoped_updates_for_voice(
-        &state.pool,
-        &dir.allowed_backend_ids,
-    )
-    .await?;
+    let ((insights, commits), updates) = tokio::try_join!(
+        compute_scoped_insights_with_data(
+            &state,
+            &day,
+            &dir.allowed_names,
+            &dir.allowed_backend_ids,
+            PreloadedInsightData::default(),
+        ),
+        async {
+            standly_storage::updates::list_scoped_updates_for_voice(
+                &state.pool,
+                &dir.allowed_backend_ids,
+            )
+            .await
+            .map_err(crate::error::ApiError::from)
+        }
+    )?;
 
     let mut input = HashMap::new();
     input.insert("question".into(), Value::String(body.question.clone()));

@@ -30,16 +30,40 @@ struct AsOfQuery {
     as_of: Option<String>,
 }
 
+#[derive(Default)]
+pub struct PreloadedInsightData {
+    pub ai_updates: Option<(Vec<Value>, HashMap<String, Value>)>,
+    pub commitments: Option<Vec<standly_domain::Commitment>>,
+}
+
 pub async fn compute_scoped_insights(
     state: &AppState,
     as_of: &str,
     allowed_names: &HashSet<String>,
     allowed_ids: &HashSet<i64>,
 ) -> AppResult<Vec<Insight>> {
-    let (updates_json, names_map) =
-        standly_storage::updates::list_updates_for_ai(&state.pool, as_of).await?;
+    let (insights, _) = compute_scoped_insights_with_data(
+        state,
+        as_of,
+        allowed_names,
+        allowed_ids,
+        PreloadedInsightData::default(),
+    )
+    .await?;
+    Ok(insights)
+}
 
-    let mut candidates: Vec<Insight> = Vec::new();
+pub async fn compute_scoped_insights_with_data(
+    state: &AppState,
+    as_of: &str,
+    allowed_names: &HashSet<String>,
+    allowed_ids: &HashSet<i64>,
+    preloaded: PreloadedInsightData,
+) -> AppResult<(Vec<Insight>, Vec<standly_domain::Commitment>)> {
+    let (updates_json, names_map) = match preloaded.ai_updates {
+        Some(pair) => pair,
+        None => standly_storage::updates::list_updates_for_ai(&state.pool, as_of).await?,
+    };
 
     let mut dep_input = HashMap::new();
     dep_input.insert("updates".into(), Value::Array(updates_json.clone()));
@@ -48,18 +72,47 @@ pub async fn compute_scoped_insights(
         Value::Object(names_map.clone().into_iter().collect()),
     );
     dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
-    match state
-        .ai
-        .execute_skill(
-            "dependency-detection",
-            &SkillExecuteRequest {
-                input: dep_input,
-                config: None,
-                context: None,
-            },
-        )
-        .await
-    {
+    let dep_req = SkillExecuteRequest {
+        input: dep_input,
+        config: None,
+        context: None,
+    };
+
+    let mut blk_input = HashMap::new();
+    blk_input.insert("updates".into(), Value::Array(updates_json));
+    blk_input.insert(
+        "names".into(),
+        Value::Object(names_map.into_iter().collect()),
+    );
+    let blk_req = SkillExecuteRequest {
+        input: blk_input,
+        config: None,
+        context: None,
+    };
+
+    let dep_fut = state.ai.execute_skill("dependency-detection", &dep_req);
+    let blk_fut = state.ai.execute_skill("blocker-clustering", &blk_req);
+    let commits_fut = async {
+        match preloaded.commitments {
+            Some(commits) => Ok(commits),
+            None => {
+                standly_storage::commitments::fetch_commitments(
+                    &state.pool,
+                    as_of,
+                    allowed_ids,
+                    None,
+                    false,
+                )
+                .await
+            }
+        }
+    };
+
+    let (dep_res, blk_res, commits_res) = tokio::join!(dep_fut, blk_fut, commits_fut);
+
+    let mut candidates: Vec<Insight> = Vec::new();
+
+    match dep_res {
         Ok(dep_res) => {
             if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
                 for item in arr {
@@ -80,24 +133,7 @@ pub async fn compute_scoped_insights(
         }
     }
 
-    let mut blk_input = HashMap::new();
-    blk_input.insert("updates".into(), Value::Array(updates_json));
-    blk_input.insert(
-        "names".into(),
-        Value::Object(names_map.into_iter().collect()),
-    );
-    match state
-        .ai
-        .execute_skill(
-            "blocker-clustering",
-            &SkillExecuteRequest {
-                input: blk_input,
-                config: None,
-                context: None,
-            },
-        )
-        .await
-    {
+    match blk_res {
         Ok(blk_res) => {
             if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
                 for rb in arr {
@@ -120,16 +156,9 @@ pub async fn compute_scoped_insights(
         }
     }
 
-    let commits = standly_storage::commitments::fetch_commitments(
-        &state.pool,
-        as_of,
-        allowed_ids,
-        None,
-        false,
-    )
-    .await?;
+    let commits = commits_res?;
     candidates.extend(standly_storage::insights::delayed_commitment_insights(
-        commits,
+        &commits,
     ));
 
     let insights = standly_storage::insights::finalize_scoped_insights(
@@ -161,7 +190,7 @@ pub async fn compute_scoped_insights(
         }
     }
 
-    Ok(insights)
+    Ok((insights, commits))
 }
 
 async fn list_insights(

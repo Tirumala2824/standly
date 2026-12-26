@@ -178,7 +178,7 @@ pub fn parse_blocker_cluster_insight(rb: &Value, as_of: &str) -> Option<Insight>
     })
 }
 
-pub fn delayed_commitment_insights(commits: Vec<Commitment>) -> Vec<Insight> {
+pub fn delayed_commitment_insights(commits: &[Commitment]) -> Vec<Insight> {
     let mut out = Vec::new();
     for c in commits {
         if c.effective_status == EffectiveCommitmentStatus::Delayed {

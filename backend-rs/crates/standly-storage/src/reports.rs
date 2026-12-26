@@ -1,6 +1,7 @@
+use serde_json::Value;
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AppResult, AuthUser, DailyReport, EffectiveCommitmentStatus, Insight, MetaSummary,
+    AppResult, AuthUser, Commitment, DailyReport, EffectiveCommitmentStatus, Insight, MetaSummary,
     ReportEmployeeRef, ReportSummary, ReportTeamMember, TimelineEvent, TimelineEventType,
 };
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,9 @@ pub struct ReportContext {
     pub reported_today: HashSet<i64>,
     pub incomplete_commitments: usize,
     pub awaiting_verification: usize,
+    pub ai_updates: Vec<Value>,
+    pub ai_names: HashMap<String, Value>,
+    pub commitments: Vec<Commitment>,
 }
 
 pub async fn load_report_context(
@@ -32,6 +36,7 @@ pub async fn load_report_context(
         .await
         .map_err(map_sqlx_err)?;
 
+    let mut all_emp_names: HashMap<i64, String> = HashMap::new();
     let mut scoped_ids: HashSet<i64> = HashSet::new();
     let mut emp_names: HashMap<i64, String> = HashMap::new();
     let mut eligible = Vec::new();
@@ -39,6 +44,8 @@ pub async fn load_report_context(
 
     for r in emp_rows {
         let id: i64 = r.get("id");
+        let name: String = r.get("name");
+        all_emp_names.insert(id, name.clone());
         if !dir.allowed_backend_ids.contains(&id) {
             continue;
         }
@@ -48,7 +55,6 @@ pub async fn load_report_context(
                 continue;
             }
         }
-        let name: String = r.get("name");
         scoped_ids.insert(id);
         emp_names.insert(id, name.clone());
         let consent = r.get::<i64, _>("consent") != 0;
@@ -74,15 +80,31 @@ pub async fn load_report_context(
     let mut updates_today = 0usize;
     let mut blockers_today = 0usize;
     let mut reported_today: HashSet<i64> = HashSet::new();
+    let mut ai_updates: Vec<Value> = Vec::with_capacity(updates_rows.len());
+    let mut ai_names: HashMap<String, Value> = HashMap::new();
 
     for r in updates_rows {
         let eid: i64 = r.get("employee_id");
-        if !scoped_ids.contains(&eid) {
-            continue;
-        }
         let udate: String = r.get("update_date");
         let b_s: String = r.get("blockers");
         let blockers: Vec<String> = serde_json::from_str(&b_s).unwrap_or_default();
+
+        if let Some(emp_name) = all_emp_names.get(&eid) {
+            let d_s: String = r.get("dependencies");
+            let dependencies: Vec<String> = serde_json::from_str(&d_s).unwrap_or_default();
+            ai_names.insert(eid.to_string(), serde_json::json!(emp_name));
+            ai_updates.push(serde_json::json!({
+                "id": r.get::<i64, _>("id"),
+                "employee_id": eid,
+                "update_date": &udate,
+                "blockers": &blockers,
+                "dependencies": dependencies,
+            }));
+        }
+
+        if !scoped_ids.contains(&eid) {
+            continue;
+        }
         if udate == day {
             updates_today += 1;
             blockers_today += blockers.len();
@@ -132,6 +154,9 @@ pub async fn load_report_context(
         reported_today,
         incomplete_commitments,
         awaiting_verification,
+        ai_updates,
+        ai_names,
+        commitments: commits,
     })
 }
 
