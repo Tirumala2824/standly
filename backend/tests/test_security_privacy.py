@@ -9,7 +9,7 @@ from app import config
 from app.db import connect, init_db
 from app.main import create_app
 from app.schemas import ExtractedUpdate
-from app.services import privacy, rbac, webhooks
+from app.services import bolna_client, extraction, privacy, rbac, webhooks
 from app.services.updates import record_update
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "bolna_execution_completed.json").read_text(encoding="utf-8"))
@@ -440,6 +440,179 @@ def test_cors_preflight_enforces_explicit_methods_and_headers(tmp_path, monkeypa
     assert disallowed_header.status_code == 400
 
 
+def _seed_call_visibility_env(tmp_path, monkeypatch):
+    tc, db_path = _seeded_client(tmp_path, monkeypatch)
+    c = connect(db_path)
+    director_emp = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role) "
+            "VALUES (1, 'Kavita Desai', '+91-90000-1001', 1, 'Director of Platform Engineering · Executive Leadership')"
+        ).lastrowid
+    )
+    be_emp = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role) "
+            "VALUES (1, 'Kiran Patel', '+91-90000-1002', 1, 'Backend Engineer · Backend Development')"
+        ).lastrowid
+    )
+    fe_emp = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role) "
+            "VALUES (1, 'Divya Rao', '+91-90000-1003', 1, 'Frontend Developer · Frontend Development')"
+        ).lastrowid
+    )
+    dir_call = int(
+        c.execute(
+            "INSERT INTO calls (employee_id, execution_id, status, transcript, source, call_date) "
+            "VALUES (?, 'ex-dir-1', 'completed', 'user: DIRECTOR_CONFIDENTIAL_MARKER', 'simulated', '2026-12-18')",
+            (director_emp,),
+        ).lastrowid
+    )
+    be_call = int(
+        c.execute(
+            "INSERT INTO calls (employee_id, execution_id, status, transcript, source, call_date) "
+            "VALUES (?, 'ex-be-1', 'completed', 'user: BACKEND_UPDATE_MARKER', 'simulated', '2026-12-18')",
+            (be_emp,),
+        ).lastrowid
+    )
+    fe_call = int(
+        c.execute(
+            "INSERT INTO calls (employee_id, execution_id, status, transcript, source, call_date) "
+            "VALUES (?, 'ex-fe-1', 'completed', 'user: FRONTEND_UPDATE_MARKER', 'simulated', '2026-12-18')",
+            (fe_emp,),
+        ).lastrowid
+    )
+    # Custom team-scoped role with calls:read_all
+    c.execute(
+        """INSERT INTO roles (id, label, role_group, tier, inherits, scope, visible_role_ids, tone, permissions)
+           VALUES ('be_call_reader', 'Backend Call Reader', 'custom', 50, '[]', 'team',
+                   '["be_call_reader", "team_lead", "team"]', '#c8ff3e', '["calls:read_all"]')"""
+    )
+    c.execute(
+        """INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, source)
+           VALUES ('org-be-reader', 'Ananya Verma', 'be.reader@technova.example', 'Backend Call Reader',
+                   'Backend Development', 'be_call_reader', ?, 'policy_directory')""",
+        (rbac.hash_secret("be-reader"),),
+    )
+    # Custom role without calls:read_all or calls:read_own
+    c.execute(
+        """INSERT INTO roles (id, label, role_group, tier, inherits, scope, visible_role_ids, tone, permissions)
+           VALUES ('no_call_access', 'No Call Access', 'custom', 30, '[]', 'all', '["*"]', '#9ce8ff', '["dashboard:view"]')"""
+    )
+    c.execute(
+        """INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, source)
+           VALUES ('org-no-calls', 'Nikhil Rao', 'no.calls@technova.example', 'Observer',
+                   'Backend Development', 'no_call_access', ?, 'policy_directory')""",
+        (rbac.hash_secret("no-calls"),),
+    )
+    c.commit()
+    c.close()
+    return tc, {
+        "director_emp": director_emp,
+        "be_emp": be_emp,
+        "fe_emp": fe_emp,
+        "dir_call": dir_call,
+        "be_call": be_call,
+        "fe_call": fe_call,
+    }
+
+
+def test_manager_cannot_list_view_or_sync_hidden_director_calls(tmp_path, monkeypatch):
+    from app.services import bolna_client
+
+    tc, ids = _seed_call_visibility_env(tmp_path, monkeypatch)
+    assert tc.post("/api/auth/login", json={"email": "em.platform@technova.example", "passcode": "mgr-eng"}).status_code == 200
+
+    res_list = tc.get("/api/calls")
+    assert res_list.status_code == 200
+    call_ids = {int(c["id"]) for c in res_list.json()}
+    assert ids["dir_call"] not in call_ids
+    assert {ids["be_call"], ids["fe_call"]} <= call_ids
+
+    res_detail = tc.get(f"/api/calls/{ids['dir_call']}")
+    assert res_detail.status_code == 403
+    assert "DIRECTOR_CONFIDENTIAL_MARKER" not in res_detail.text
+
+    # Nonexistent call ID still returns 404
+    assert tc.get("/api/calls/999999").status_code == 404
+
+    # In-scope call remains readable
+    res_be = tc.get(f"/api/calls/{ids['be_call']}")
+    assert res_be.status_code == 200
+    assert "BACKEND_UPDATE_MARKER" in res_be.json()["transcript"]
+
+    # Sync passes allowed_employee_ids excluding hidden director
+    seen_allowed: list[set[int] | None] = []
+
+    def _fake_sync(_conn, allowed_employee_ids=None, **_kwargs):
+        seen_allowed.append(allowed_employee_ids)
+        return {"synced": 0, "updated": 0, "results": [], "mode": "simulated"}
+
+    monkeypatch.setattr(bolna_client, "sync_pending_calls", _fake_sync)
+    res_sync = tc.post("/api/calls/sync")
+    assert res_sync.status_code == 200
+    assert len(seen_allowed) == 1
+    assert seen_allowed[0] is not None
+    assert ids["director_emp"] not in seen_allowed[0]
+    assert {ids["be_emp"], ids["fe_emp"]} <= seen_allowed[0]
+
+
+def test_team_scoped_custom_role_with_calls_read_all_only_sees_own_team_calls(tmp_path, monkeypatch):
+    from app.services import bolna_client
+
+    tc, ids = _seed_call_visibility_env(tmp_path, monkeypatch)
+    assert tc.post("/api/auth/login", json={"email": "be.reader@technova.example", "passcode": "be-reader"}).status_code == 200
+
+    res_list = tc.get("/api/calls")
+    assert res_list.status_code == 200
+    assert [int(c["id"]) for c in res_list.json()] == [ids["be_call"]]
+
+    assert tc.get(f"/api/calls/{ids['be_call']}").status_code == 200
+    assert tc.get(f"/api/calls/{ids['fe_call']}").status_code == 403
+    assert tc.get(f"/api/calls/{ids['dir_call']}").status_code == 403
+
+    seen_allowed: list[set[int] | None] = []
+
+    def _fake_sync(_conn, allowed_employee_ids=None, **_kwargs):
+        seen_allowed.append(allowed_employee_ids)
+        return {"synced": 0, "updated": 0, "results": [], "mode": "simulated"}
+
+    monkeypatch.setattr(bolna_client, "sync_pending_calls", _fake_sync)
+    assert tc.post("/api/calls/sync").status_code == 200
+    assert seen_allowed == [{ids["be_emp"]}]
+
+
+@pytest.mark.parametrize(
+    "email,passcode",
+    [
+        ("director.platform@technova.example", "exec-dir"),
+        ("vp.eng@technova.example", "exec-vp"),
+        ("cto@technova.example", "exec-cto"),
+    ],
+)
+def test_executive_roles_retain_full_call_visibility(tmp_path, monkeypatch, email, passcode):
+    tc, ids = _seed_call_visibility_env(tmp_path, monkeypatch)
+    assert tc.post("/api/auth/login", json={"email": email, "passcode": passcode}).status_code == 200
+
+    res_list = tc.get("/api/calls")
+    assert res_list.status_code == 200
+    call_ids = {int(c["id"]) for c in res_list.json()}
+    assert {ids["dir_call"], ids["be_call"], ids["fe_call"]} <= call_ids
+
+    res_dir = tc.get(f"/api/calls/{ids['dir_call']}")
+    assert res_dir.status_code == 200
+    assert "DIRECTOR_CONFIDENTIAL_MARKER" in res_dir.json()["transcript"]
+
+
+def test_role_without_call_read_permissions_gets_403_on_call_endpoints(tmp_path, monkeypatch):
+    tc, ids = _seed_call_visibility_env(tmp_path, monkeypatch)
+    assert tc.post("/api/auth/login", json={"email": "no.calls@technova.example", "passcode": "no-calls"}).status_code == 200
+
+    assert tc.get("/api/calls").status_code == 403
+    assert tc.post("/api/calls/sync").status_code == 403
+    assert tc.get(f"/api/calls/{ids['be_call']}").status_code == 403
+
+
 def test_promise_state_enforces_rbac_scope(tmp_path, monkeypatch):
     tc, db_path = _seeded_client(tmp_path, monkeypatch)
     c = connect(db_path)
@@ -524,3 +697,193 @@ def test_promise_state_enforces_rbac_scope(tmp_path, monkeypatch):
     assert mgr_ok.status_code == 200
     assert mgr_ok.json() == {"id": fe_promise_id, "state": "cancelled"}
 
+
+def test_from_bolna_redacts_pii_while_preserving_iso_date_and_status():
+    raw = {
+        "standup": {
+            "yesterday_update": {"objective": "Emailed contact@example.com about sandbox setup"},
+            "previous_commitment_status": {"objective": "in_progress"},
+            "today_plan": {"objective": "Follow up at +1-555-010-1234 for ticket 987654321"},
+            "blockers": {"objective": ["Waiting on Aditya Verma via contact@example.com and +1-555-010-1234"]},
+            "dependencies": {"objective": ["Aditya Verma - credentials via +1-555-010-1234"]},
+            "uncertain_dependencies": {"objective": ["Ping Priya at priya@example.com about 1234567890"]},
+            "expected_date": {"objective": "2026-12-20"},
+            "notes": {"objective": "Reference 987654321"},
+        }
+    }
+    parsed = extraction.from_bolna(raw)
+    assert parsed is not None
+    serialized = json.dumps(parsed)
+    for marker in ("contact@example.com", "priya@example.com", "+1-555-010-1234", "987654321", "1234567890"):
+        assert marker not in serialized
+    assert "[email]" in parsed["yesterday_update"]
+    assert "[phone]" in parsed["today_plan"]
+    assert "[email]" in parsed["blockers"][0] and "[phone]" in parsed["blockers"][0]
+    assert "[phone]" in parsed["dependencies"][0]
+    assert "[email]" in parsed["uncertain_dependencies"][0]
+    assert parsed["notes"] == privacy.redact("Reference 987654321")
+    assert parsed["expected_date"] == "2026-12-20"
+    assert parsed["previous_commitment_status"] == "in_progress"
+
+
+def test_extract_update_redacts_bolna_and_llm_paths_before_dependency_rule():
+    names = ["Rahul Mehta", "Aditya Verma", "Priya Nair"]
+    structured = {
+        "yesterday_update": "Emailed contact@example.com",
+        "today_plan": "Call +1-555-010-1234 regarding 987654321",
+        "blockers": ["Waiting on Aditya Verma via contact@example.com"],
+        "dependencies": [
+            "Aditya Verma - credentials via +1-555-010-1234",
+            "Priya Nair - slides via priya@example.com",
+        ],
+        "expected_date": "2026-12-22",
+        "notes": "Ticket 987654321",
+    }
+    ext_bolna, method_bolna = extraction.extract_update("user: ok", "Rahul Mehta", names, structured=structured)
+    assert method_bolna == "bolna"
+    assert ext_bolna.employee_name == "Rahul Mehta"
+    assert ext_bolna.expected_date == "2026-12-22"
+    assert ext_bolna.dependencies == ["Aditya Verma - credentials via [phone]"]
+    assert any("Priya Nair - slides via [email]" in u for u in ext_bolna.uncertain_dependencies)
+    dumped_bolna = json.dumps(ext_bolna.model_dump())
+    for marker in ("contact@example.com", "priya@example.com", "+1-555-010-1234", "987654321"):
+        assert marker not in dumped_bolna
+
+    llm_payload = json.dumps({
+        "employee_name": "Rahul Mehta",
+        "yesterday_update": "Shared logs with contact@example.com",
+        "today_plan": "Follow up on +1-555-010-1234",
+        "blockers": ["Blocked on Aditya Verma (contact@example.com)"],
+        "dependencies": ["Aditya Verma - creds via +1-555-010-1234", "Priya Nair - deck via 987654321"],
+        "expected_date": "2026-12-23",
+        "notes": "Ref 987654321",
+    })
+    ext_llm, method_llm = extraction.extract_update(
+        "user: ok", "Rahul Mehta", names, llm=lambda _t, _n: llm_payload
+    )
+    assert method_llm == "llm"
+    assert ext_llm.employee_name == "Rahul Mehta"
+    assert ext_llm.expected_date == "2026-12-23"
+    assert ext_llm.dependencies == ["Aditya Verma - creds via [phone]"]
+    dumped_llm = json.dumps(ext_llm.model_dump())
+    for marker in ("contact@example.com", "+1-555-010-1234", "987654321"):
+        assert marker not in dumped_llm
+
+
+def test_webhook_redacts_extracted_data_across_updates_commitments_and_daily_brief(tmp_path, monkeypatch):
+    db_path = tmp_path / "webhook_pii.db"
+    secret = "wh-pii-sec"
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(
+            db_path=db_path,
+            mode="local",
+            bolna_api_key=None,
+            bolna_webhook_secret=secret,
+        ),
+    )
+    c = connect(db_path)
+    init_db(c)
+    rbac.seed_rbac_defaults(c)
+    rahul = int(c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent, role) VALUES "
+        "(1, 'Rahul Mehta', '+91-XXXXX-0001', 1, 'Backend Engineer')"
+    ).lastrowid)
+    c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent, role) VALUES "
+        "(1, 'Aditya Verma', '+91-XXXXX-0002', 1, 'Platform Engineer')"
+    )
+    c.execute(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date) "
+        "VALUES (?, 'exec-pii-1', 'queued', 'live', '2026-12-18')",
+        (rahul,),
+    )
+    c.commit()
+    c.close()
+
+    tc = TestClient(create_app())
+    payload = {
+        "id": "exec-pii-1",
+        "status": "completed",
+        "transcript": "assistant: Any blockers?\nuser: Waiting via contact@example.com or +1-555-010-1234 for 987654321.",
+        "extracted_data": {
+            "standup": {
+                "yesterday_update": "Emailed contact@example.com about sandbox setup",
+                "today_plan": "Follow up at +1-555-010-1234 for ticket 987654321",
+                "blockers": ["Waiting on Aditya Verma via contact@example.com and +1-555-010-1234"],
+                "dependencies": ["Aditya Verma - credentials via +1-555-010-1234"],
+                "expected_date": "2026-12-20",
+                "notes": "Reference 987654321",
+            }
+        },
+    }
+    resp = tc.post("/api/webhooks/bolna", json=payload, headers={"X-Standly-Webhook-Secret": secret})
+    assert resp.status_code == 200
+    assert resp.json() == {"result": "processed"}
+
+    assert tc.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"}).status_code == 200
+    updates = tc.get("/api/updates", params={"date": "2026-12-18"}).json()
+    commitments_resp = tc.get("/api/commitments", params={"date": "2026-12-18"}).json()
+    brief = tc.get("/api/reports/daily.md", params={"date": "2026-12-18"}).text
+
+    assert len(updates) == 1
+    assert updates[0]["extraction_method"] == "bolna"
+    assert updates[0]["expected_date"] == "2026-12-20"
+    assert "[email]" in updates[0]["yesterday_update"]
+    assert "[phone]" in updates[0]["today_plan"]
+
+    assert len(commitments_resp) >= 1
+    assert any(cm["expected_date"] == "2026-12-20" for cm in commitments_resp)
+
+    combined = json.dumps(updates) + json.dumps(commitments_resp) + brief
+    for marker in ("contact@example.com", "+1-555-010-1234", "987654321"):
+        assert marker not in combined
+
+
+def test_sync_call_redacts_extracted_data_pii(conn, add_employee, monkeypatch):
+    rahul = add_employee("Rahul Mehta", "+910401")
+    add_employee("Aditya Verma", "+910402")
+    conn.execute(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date) "
+        "VALUES (?, 'live-pii-sync', 'queued', 'live', '2026-12-18')",
+        (rahul,),
+    )
+    conn.commit()
+    call_row = conn.execute("SELECT * FROM calls WHERE execution_id = 'live-pii-sync'").fetchone()
+
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(db_path=config.settings.db_path, mode="local", bolna_api_key="k-live", bolna_agent_id="a-1"),
+    )
+    monkeypatch.setattr(
+        bolna_client,
+        "fetch_execution",
+        lambda _exec_id, **_kw: {
+            "id": "live-pii-sync",
+            "status": "completed",
+            "transcript": "assistant: Hi\nuser: Contact contact@example.com or +1-555-010-1234.",
+            "extracted_data": {
+                "standup": {
+                    "yesterday_update": "Reviewed with contact@example.com",
+                    "today_plan": "Call +1-555-010-1234 for 987654321",
+                    "blockers": ["Waiting on Aditya Verma via +1-555-010-1234"],
+                    "dependencies": ["Aditya Verma - access via contact@example.com"],
+                    "expected_date": "2026-12-21",
+                    "notes": "Ref 987654321",
+                }
+            },
+        },
+    )
+
+    res = bolna_client.sync_call(conn, call_row)
+    assert res["processed_update"] is True
+    upd = dict(conn.execute("SELECT * FROM updates WHERE call_id = ?", (call_row["id"],)).fetchone())
+    cm_rows = [dict(r) for r in conn.execute("SELECT * FROM commitments WHERE employee_id = ?", (rahul,)).fetchall()]
+    assert upd["extraction_method"] == "bolna"
+    assert upd["expected_date"] == "2026-12-21"
+    combined = json.dumps(upd) + json.dumps(cm_rows)
+    for marker in ("contact@example.com", "+1-555-010-1234", "987654321"):
+        assert marker not in combined
+    assert "[email]" in upd["yesterday_update"] and "[phone]" in upd["today_plan"]

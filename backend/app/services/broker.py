@@ -13,14 +13,13 @@ Promises describe coordination between people. They are never aggregated into pe
 """
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from ..schemas import ExtractedUpdate
-from . import actions, dependencies, people
+from . import actions, dependencies, people, reports
 from .extraction import HANDOFF, sentences
 from .text import overlap, tokens
 
@@ -51,14 +50,8 @@ def _parse_due(when: str, base: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _updates_as_of(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
-    out = []
-    for r in conn.execute("SELECT * FROM updates WHERE update_date <= ? ORDER BY update_date, id", (as_of,)):
-        d = dict(r)
-        d["blockers"] = json.loads(d["blockers"])
-        d["dependencies"] = json.loads(d["dependencies"])
-        out.append(d)
-    return out
+def _updates_as_of(conn: sqlite3.Connection, as_of: str, since: str | None = None) -> list[dict[str, Any]]:
+    return reports.load_updates(conn, as_of, since=since)
 
 
 def names(conn: sqlite3.Connection) -> dict[int, str]:
@@ -68,8 +61,13 @@ def names(conn: sqlite3.Connection) -> dict[int, str]:
 def open_asks(conn: sqlite3.Connection, employee_id: int, as_of: str) -> list[dict[str, Any]]:
     """Teammates whose latest blocker (inside the dependency window) is waiting on `employee_id`."""
     roster = names(conn)
-    resolved, _ = dependencies.edges(_updates_as_of(conn, as_of), roster, as_of,
-                                     aliases=people.load_aliases(conn))
+    cutoff = (date.fromisoformat(as_of) - timedelta(days=dependencies.WINDOW_DAYS)).isoformat()
+    resolved, _ = dependencies.edges(
+        reports.load_updates(conn, as_of, since=cutoff),
+        roster,
+        as_of,
+        aliases=people.load_aliases(conn),
+    )
     asks = []
     for (waiting, waited_on), evidence in resolved.items():
         if waited_on != employee_id:
@@ -100,9 +98,10 @@ def record_promises(
     roster = names(conn)
     asks = open_asks(conn, employee_id, update_date)
     aliases = people.load_aliases(conn)
+    matcher = people.PersonMatcher(roster, aliases)
     created: list[int] = []
     for sentence in candidates:
-        mentioned = {m.employee_id for m in people.resolve(sentence, roster, employee_id, aliases) if not m.ambiguous}
+        mentioned = {m.employee_id for m in matcher.resolve(sentence, employee_id) if not m.ambiguous}
         s_toks = tokens(sentence)
         best = None
         for ask in asks:
@@ -114,7 +113,7 @@ def record_promises(
         elif len(mentioned) == 1:
             beneficiary = next(iter(mentioned))
             subject = re.sub(r"^.*?\b(share|send|give|deliver|provide|hand over|publish)\s+(the\s+)?", "", sentence, flags=re.IGNORECASE)
-            subject = DUE.split(people.strip_mentions(subject, people.resolve(subject, roster, employee_id, aliases)))[0]
+            subject = DUE.split(people.strip_mentions(subject, matcher.resolve(subject, employee_id)))[0]
             subject = subject.strip(" .,")
         else:
             continue

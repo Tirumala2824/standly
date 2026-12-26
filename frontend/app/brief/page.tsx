@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import ModeBanner from "@/components/ModeBanner";
 import { getJSON, getJSONOr } from "@/lib/api";
@@ -8,6 +9,10 @@ import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
 import type { Commitment, DailyReport } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Daily Brief",
+};
 
 /** Daily team brief: shareable, printable, and exportable as Markdown. Work content only. */
 export default async function BriefPage({ searchParams }: { searchParams: Promise<{ date?: string; team?: string }> }) {

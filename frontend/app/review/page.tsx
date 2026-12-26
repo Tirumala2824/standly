@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import ActionQueue from "@/components/ActionQueue";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import InsightCard from "@/components/InsightCard";
@@ -11,6 +12,10 @@ import { getAppContext, isIsoDate } from "@/lib/server";
 import type { Action, Insight, InsightState, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Review",
+};
 
 const FILTERS: (InsightState | "all")[] = ["open", "clarification_requested", "accepted", "deferred", "resolved", "dismissed", "all"];
 
