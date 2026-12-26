@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import DependencyGraph from "@/components/DependencyGraph";
 import EvidenceQuotes from "@/components/Evidence";
@@ -12,6 +13,10 @@ import { getAppContext, isIsoDate } from "@/lib/server";
 import type { DependencyGraphData, Insight, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Blockers & Dependencies",
+};
 
 const RESOLUTION: Record<string, string> = {
   credential: "Find who owns access for this system and ask them for a date; if nobody does, name an owner.",
