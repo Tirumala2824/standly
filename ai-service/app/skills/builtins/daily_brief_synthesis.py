@@ -18,6 +18,7 @@ class DailyBriefSynthesisSkill(Skill):
             version="1.0.0",
             description="Synthesizes a cited, advisory-only Markdown daily brief from scoped summary metrics and insights.",
             category="reporting",
+            required_permissions=["skills:run", "brief:read"],
             input_schema={
                 "type": "object",
                 "required": ["date", "summary", "insights"],

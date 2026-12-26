@@ -110,3 +110,127 @@ def test_execute_invalid_input_returns_422() -> None:
 def test_request_id_header_propagated() -> None:
     r = client.get("/health", headers={"X-Request-Id": "req-abc-123"})
     assert r.headers["X-Request-Id"] == "req-abc-123"
+
+
+def test_signed_actor_context_verification_and_permissions(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+    from app.auth import (
+        ACTOR_HEADER,
+        ACTOR_SIGNATURE_HEADER,
+        ActorContext,
+        sign_actor_context,
+    )
+
+    now = int(time.time())
+    lead_actor = ActorContext(
+        account_id="org-lead-01",
+        role_id="team_lead",
+        team="Backend Development",
+        permissions=["skills:run", "team:read_own"],
+        iat=now,
+        exp=now + 300,
+    )
+    encoded, sig = sign_actor_context(lead_actor)
+    headers = {
+        **_headers(),
+        ACTOR_HEADER: encoded,
+        ACTOR_SIGNATURE_HEADER: sig,
+        "X-Request-Id": "req-actor-1",
+    }
+    ok = client.post(
+        "/internal/skills/standup-extraction/execute",
+        headers=headers,
+        json={
+            "input": {
+                "transcript": "user: Finished API tests today.",
+                "employee_name": "Rahul Mehta",
+            }
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.headers["X-Request-Id"] == "req-actor-1"
+
+    # Tampered signature -> 401
+    bad_sig_headers = {**_headers(), ACTOR_HEADER: encoded, ACTOR_SIGNATURE_HEADER: "sha256=" + "0" * 64}
+    assert (
+        client.post(
+            "/internal/skills/standup-extraction/execute",
+            headers=bad_sig_headers,
+            json={"input": {"transcript": "user: hi", "employee_name": "Rahul"}},
+        ).status_code
+        == 401
+    )
+
+    # Expired actor -> 401
+    expired_actor = ActorContext(
+        account_id="org-lead-01",
+        role_id="team_lead",
+        team="Backend Development",
+        permissions=["skills:run"],
+        iat=now - 600,
+        exp=now - 10,
+    )
+    exp_encoded, exp_sig = sign_actor_context(expired_actor)
+    assert (
+        client.post(
+            "/internal/skills/standup-extraction/execute",
+            headers={**_headers(), ACTOR_HEADER: exp_encoded, ACTOR_SIGNATURE_HEADER: exp_sig},
+            json={"input": {"transcript": "user: hi", "employee_name": "Rahul"}},
+        ).status_code
+        == 401
+    )
+
+    # Actor missing skills:run permission -> 403
+    limited_actor = ActorContext(
+        account_id="org-team-01",
+        role_id="team",
+        team="Frontend Development",
+        permissions=["dashboard:view"],
+        iat=now,
+        exp=now + 300,
+    )
+    lim_encoded, lim_sig = sign_actor_context(limited_actor)
+    assert (
+        client.post(
+            "/internal/skills/standup-extraction/execute",
+            headers={**_headers(), ACTOR_HEADER: lim_encoded, ACTOR_SIGNATURE_HEADER: lim_sig},
+            json={"input": {"transcript": "user: hi", "employee_name": "Divya"}},
+        ).status_code
+        == 403
+    )
+
+    # Production mode rejects unsigned requests -> 401
+    monkeypatch.setenv("STANDLY_MODE", "production")
+    prod_token = "p" * 24
+    monkeypatch.setenv("STANDLY_INTERNAL_TOKEN", prod_token)
+    assert (
+        client.post(
+            "/internal/skills/standup-extraction/execute",
+            headers={INTERNAL_TOKEN_HEADER: prod_token},
+            json={"input": {"transcript": "user: hi", "employee_name": "Rahul"}},
+        ).status_code
+        == 401
+    )
+
+    # Production mode accepts properly signed actor with matching token
+    prod_encoded, prod_sig = sign_actor_context(lead_actor, token=prod_token)
+    prod_ok = client.post(
+        "/internal/skills/standup-extraction/execute",
+        headers={
+            INTERNAL_TOKEN_HEADER: prod_token,
+            ACTOR_HEADER: prod_encoded,
+            ACTOR_SIGNATURE_HEADER: prod_sig,
+        },
+        json={"input": {"transcript": "user: Finished API tests.", "employee_name": "Rahul"}},
+    )
+    assert prod_ok.status_code == 200
+
+
+def test_invalid_skill_id_rejected_with_422() -> None:
+    resp = client.post(
+        "/internal/skills/Bad%20Skill/execute",
+        headers=_headers(),
+        json={"input": {}},
+    )
+    assert resp.status_code == 422
+

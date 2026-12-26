@@ -1,13 +1,17 @@
 use async_trait::async_trait;
 use hmac::{Hmac, Mac};
-use reqwest::Client;
 use serde_json::Value;
 use sha2::Sha256;
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use super::crypto::resolve_secret_value;
-use super::{Connector, ConnectorDispatchResult, ConnectorFieldSpec, ConnectorTestResult};
+use crate::config::RunMode;
+
+use super::crypto::{resolve_secret_value, validate_secret_map};
+use super::ssrf::{resolve_and_build_client, validate_url_static};
+use super::{
+    Connector, ConnectorDispatchResult, ConnectorFieldSpec, ConnectorManifest, ConnectorTestResult,
+};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -39,18 +43,20 @@ fn secret_val(secrets: &HashMap<String, String>, key: &str) -> Option<String> {
     secrets.get(key).and_then(|raw| resolve_secret_value(raw))
 }
 
-fn http_client() -> Client {
-    Client::builder()
-        .timeout(Duration::from_secs(8))
-        .user_agent("Standly/1.0")
-        .build()
-        .expect("reqwest client")
+fn sanitize_http_error(err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        "request timed out".into()
+    } else if err.is_connect() {
+        "connection refused or unreachable".into()
+    } else if err.is_redirect() {
+        "redirect blocked by outbound policy".into()
+    } else {
+        "outbound HTTP request failed".into()
+    }
 }
 
 // 1. Bolna Voice Connector
-pub struct BolnaConnector {
-    http: Client,
-}
+pub struct BolnaConnector;
 
 impl Default for BolnaConnector {
     fn default() -> Self {
@@ -60,9 +66,7 @@ impl Default for BolnaConnector {
 
 impl BolnaConnector {
     pub fn new() -> Self {
-        Self {
-            http: http_client(),
-        }
+        Self
     }
 }
 
@@ -76,6 +80,15 @@ impl Connector for BolnaConnector {
     }
     fn description(&self) -> &'static str {
         "Outbound standup voice calls and authenticated webhook ingestion via Bolna AI."
+    }
+    fn manifest(&self) -> ConnectorManifest {
+        ConnectorManifest {
+            allowed_operations: vec!["health_check".into(), "dispatch".into()],
+            allowed_hosts: vec!["api.bolna.ai".into()],
+            require_https_in_prod: true,
+            default_require_approval: true,
+            allowed_env_vars: vec!["BOLNA_API_KEY".into(), "BOLNA_WEBHOOK_SECRET".into()],
+        }
     }
     fn config_fields(&self) -> Vec<ConnectorFieldSpec> {
         vec![
@@ -120,16 +133,26 @@ impl Connector for BolnaConnector {
             ),
         ]
     }
-    fn validate(&self, config: &Value, _secrets: &HashMap<String, String>) -> Result<(), String> {
+    fn validate(
+        &self,
+        config: &Value,
+        secrets: &HashMap<String, String>,
+        mode: &RunMode,
+    ) -> Result<(), String> {
+        validate_secret_map(secrets)?;
         if str_cfg(config, "agent_id").is_none() {
             return Err("agent_id is required".into());
         }
+        let base = str_cfg(config, "base_url").unwrap_or("https://api.bolna.ai");
+        let manifest = self.manifest();
+        validate_url_static(base, mode, &manifest.allowed_hosts)?;
         Ok(())
     }
     async fn health_check(
         &self,
         config: &Value,
         secrets: &HashMap<String, String>,
+        mode: &RunMode,
     ) -> ConnectorTestResult {
         let started = Instant::now();
         let Some(api_key) = secret_val(secrets, "api_key") else {
@@ -143,15 +166,26 @@ impl Connector for BolnaConnector {
             .unwrap_or("https://api.bolna.ai")
             .trim_end_matches('/');
         let agent_id = str_cfg(config, "agent_id").unwrap_or("");
-        if base.starts_with("mock://") {
-            return ConnectorTestResult {
-                ok: true,
-                message: format!("Bolna mock connection verified for agent {agent_id}"),
-                latency_ms: started.elapsed().as_millis() as u64,
-            };
-        }
+        let manifest = self.manifest();
+        let client = match resolve_and_build_client(base, mode, &manifest.allowed_hosts).await {
+            Ok(None) => {
+                return ConnectorTestResult {
+                    ok: true,
+                    message: format!("Bolna mock connection verified for agent {agent_id}"),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+            Ok(Some(c)) => c,
+            Err(msg) => {
+                return ConnectorTestResult {
+                    ok: false,
+                    message: msg,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+        };
         let url = format!("{base}/agent/{agent_id}");
-        match self.http.get(&url).bearer_auth(&api_key).send().await {
+        match client.get(&url).bearer_auth(&api_key).send().await {
             Ok(resp) if resp.status().is_success() => ConnectorTestResult {
                 ok: true,
                 message: format!(
@@ -167,7 +201,7 @@ impl Connector for BolnaConnector {
             },
             Err(e) => ConnectorTestResult {
                 ok: false,
-                message: format!("Bolna connection failed: {e}"),
+                message: format!("Bolna connection failed: {}", sanitize_http_error(&e)),
                 latency_ms: started.elapsed().as_millis() as u64,
             },
         }
@@ -178,15 +212,27 @@ impl Connector for BolnaConnector {
         secrets: &HashMap<String, String>,
         event: &str,
         payload: &Value,
+        mode: &RunMode,
     ) -> ConnectorDispatchResult {
         let base = str_cfg(config, "base_url").unwrap_or("https://api.bolna.ai");
-        if base.starts_with("mock://") {
-            return ConnectorDispatchResult {
-                delivered: true,
-                status_code: Some(200),
-                message: format!("Mock Bolna dispatch succeeded for event '{event}'"),
-            };
-        }
+        let manifest = self.manifest();
+        let client = match resolve_and_build_client(base, mode, &manifest.allowed_hosts).await {
+            Ok(None) => {
+                return ConnectorDispatchResult {
+                    delivered: true,
+                    status_code: Some(200),
+                    message: format!("Mock Bolna dispatch succeeded for event '{event}'"),
+                };
+            }
+            Ok(Some(c)) => c,
+            Err(msg) => {
+                return ConnectorDispatchResult {
+                    delivered: false,
+                    status_code: None,
+                    message: msg,
+                };
+            }
+        };
         let Some(api_key) = secret_val(secrets, "api_key") else {
             return ConnectorDispatchResult {
                 delivered: false,
@@ -195,8 +241,7 @@ impl Connector for BolnaConnector {
             };
         };
         let url = format!("{}/call", base.trim_end_matches('/'));
-        match self
-            .http
+        match client
             .post(&url)
             .bearer_auth(api_key)
             .json(payload)
@@ -211,16 +256,14 @@ impl Connector for BolnaConnector {
             Err(e) => ConnectorDispatchResult {
                 delivered: false,
                 status_code: None,
-                message: format!("Bolna dispatch failed: {e}"),
+                message: format!("Bolna dispatch failed: {}", sanitize_http_error(&e)),
             },
         }
     }
 }
 
 // 2. Slack Connector
-pub struct SlackConnector {
-    http: Client,
-}
+pub struct SlackConnector;
 
 impl Default for SlackConnector {
     fn default() -> Self {
@@ -230,9 +273,7 @@ impl Default for SlackConnector {
 
 impl SlackConnector {
     pub fn new() -> Self {
-        Self {
-            http: http_client(),
-        }
+        Self
     }
 }
 
@@ -246,6 +287,15 @@ impl Connector for SlackConnector {
     }
     fn description(&self) -> &'static str {
         "Deliver approved daily briefs and high-severity blocker alerts to Slack via Incoming Webhook or Bot Token."
+    }
+    fn manifest(&self) -> ConnectorManifest {
+        ConnectorManifest {
+            allowed_operations: vec!["health_check".into(), "dispatch".into()],
+            allowed_hosts: vec!["hooks.slack.com".into(), "slack.com".into()],
+            require_https_in_prod: true,
+            default_require_approval: true,
+            allowed_env_vars: vec!["SLACK_WEBHOOK_URL".into(), "SLACK_BOT_TOKEN".into()],
+        }
     }
     fn config_fields(&self) -> Vec<ConnectorFieldSpec> {
         vec![
@@ -283,17 +333,33 @@ impl Connector for SlackConnector {
             ),
         ]
     }
-    fn validate(&self, _config: &Value, secrets: &HashMap<String, String>) -> Result<(), String> {
-        let has_wh = secrets
+    fn validate(
+        &self,
+        _config: &Value,
+        secrets: &HashMap<String, String>,
+        mode: &RunMode,
+    ) -> Result<(), String> {
+        validate_secret_map(secrets)?;
+        let wh_raw = secrets
             .get("webhook_url")
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        let has_bot = secrets
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+        let bot_raw = secrets
             .get("bot_token")
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        if !has_wh && !has_bot {
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+        if wh_raw.is_none() && bot_raw.is_none() {
             return Err("Provide either webhook_url or bot_token secret".into());
+        }
+        if let Some(wh) = wh_raw {
+            if !wh.starts_with("env:") {
+                validate_url_static(wh, mode, &["hooks.slack.com".into()])?;
+            }
+        }
+        if let Some(tok) = bot_raw {
+            if tok.starts_with("mock:") && *mode == RunMode::Production {
+                return Err("mock: Slack bot tokens are not permitted in production mode".into());
+            }
         }
         Ok(())
     }
@@ -301,37 +367,57 @@ impl Connector for SlackConnector {
         &self,
         _config: &Value,
         secrets: &HashMap<String, String>,
+        mode: &RunMode,
     ) -> ConnectorTestResult {
         let started = Instant::now();
         if let Some(wh) = secret_val(secrets, "webhook_url") {
-            if wh.starts_with("https://hooks.slack.com/") || wh.starts_with("mock://") {
-                return ConnectorTestResult {
+            return match resolve_and_build_client(&wh, mode, &["hooks.slack.com".into()]).await {
+                Ok(None) => ConnectorTestResult {
                     ok: true,
-                    message: "Slack incoming webhook URL format verified".into(),
+                    message: "Slack mock incoming webhook verified".into(),
                     latency_ms: started.elapsed().as_millis() as u64,
-                };
-            }
-            return ConnectorTestResult {
-                ok: false,
-                message: "Slack webhook_url must start with https://hooks.slack.com/".into(),
-                latency_ms: started.elapsed().as_millis() as u64,
+                },
+                Ok(Some(_)) => ConnectorTestResult {
+                    ok: true,
+                    message: "Slack incoming webhook URL verified".into(),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                },
+                Err(msg) => ConnectorTestResult {
+                    ok: false,
+                    message: msg,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                },
             };
         }
         if let Some(token) = secret_val(secrets, "bot_token") {
             if token.starts_with("mock:") {
+                if *mode == RunMode::Production {
+                    return ConnectorTestResult {
+                        ok: false,
+                        message: "SSRF blocked: mock: Slack bot tokens are not permitted in production mode".into(),
+                        latency_ms: started.elapsed().as_millis() as u64,
+                    };
+                }
                 return ConnectorTestResult {
                     ok: true,
                     message: "Slack mock bot token verified".into(),
                     latency_ms: started.elapsed().as_millis() as u64,
                 };
             }
-            match self
-                .http
-                .post("https://slack.com/api/auth.test")
-                .bearer_auth(token)
-                .send()
-                .await
+            let api_url = "https://slack.com/api/auth.test";
+            let client = match resolve_and_build_client(api_url, mode, &["slack.com".into()]).await
             {
+                Ok(Some(c)) => c,
+                Ok(None) => unreachable!("https URL cannot resolve to mock"),
+                Err(msg) => {
+                    return ConnectorTestResult {
+                        ok: false,
+                        message: msg,
+                        latency_ms: started.elapsed().as_millis() as u64,
+                    };
+                }
+            };
+            match client.post(api_url).bearer_auth(token).send().await {
                 Ok(r) if r.status().is_success() => ConnectorTestResult {
                     ok: true,
                     message: "Slack bot token verified via auth.test".into(),
@@ -344,7 +430,7 @@ impl Connector for SlackConnector {
                 },
                 Err(e) => ConnectorTestResult {
                     ok: false,
-                    message: format!("Slack request failed: {e}"),
+                    message: format!("Slack request failed: {}", sanitize_http_error(&e)),
                     latency_ms: started.elapsed().as_millis() as u64,
                 },
             }
@@ -362,6 +448,7 @@ impl Connector for SlackConnector {
         secrets: &HashMap<String, String>,
         event: &str,
         payload: &Value,
+        mode: &RunMode,
     ) -> ConnectorDispatchResult {
         let text = payload
             .get("text")
@@ -369,15 +456,25 @@ impl Connector for SlackConnector {
             .map(|s| s.to_string())
             .unwrap_or_else(|| format!("[Standly: {event}] {}", payload));
         if let Some(wh) = secret_val(secrets, "webhook_url") {
-            if wh.starts_with("mock://") {
-                return ConnectorDispatchResult {
-                    delivered: true,
-                    status_code: Some(200),
-                    message: "Mock Slack webhook delivered".into(),
+            let client =
+                match resolve_and_build_client(&wh, mode, &["hooks.slack.com".into()]).await {
+                    Ok(None) => {
+                        return ConnectorDispatchResult {
+                            delivered: true,
+                            status_code: Some(200),
+                            message: "Mock Slack webhook delivered".into(),
+                        };
+                    }
+                    Ok(Some(c)) => c,
+                    Err(msg) => {
+                        return ConnectorDispatchResult {
+                            delivered: false,
+                            status_code: None,
+                            message: msg,
+                        };
+                    }
                 };
-            }
-            match self
-                .http
+            match client
                 .post(&wh)
                 .json(&serde_json::json!({ "text": text }))
                 .send()
@@ -391,14 +488,40 @@ impl Connector for SlackConnector {
                 Err(e) => ConnectorDispatchResult {
                     delivered: false,
                     status_code: None,
-                    message: format!("Slack webhook failed: {e}"),
+                    message: format!("Slack webhook failed: {}", sanitize_http_error(&e)),
                 },
             }
         } else if let Some(tok) = secret_val(secrets, "bot_token") {
+            if tok.starts_with("mock:") {
+                if *mode == RunMode::Production {
+                    return ConnectorDispatchResult {
+                        delivered: false,
+                        status_code: None,
+                        message: "SSRF blocked: mock: Slack bot tokens are not permitted in production mode".into(),
+                    };
+                }
+                return ConnectorDispatchResult {
+                    delivered: true,
+                    status_code: Some(200),
+                    message: "Mock Slack bot message delivered".into(),
+                };
+            }
+            let api_url = "https://slack.com/api/chat.postMessage";
+            let client = match resolve_and_build_client(api_url, mode, &["slack.com".into()]).await
+            {
+                Ok(Some(c)) => c,
+                Ok(None) => unreachable!("https URL cannot resolve to mock"),
+                Err(msg) => {
+                    return ConnectorDispatchResult {
+                        delivered: false,
+                        status_code: None,
+                        message: msg,
+                    };
+                }
+            };
             let channel = str_cfg(config, "channel").unwrap_or("#general");
-            match self
-                .http
-                .post("https://slack.com/api/chat.postMessage")
+            match client
+                .post(api_url)
                 .bearer_auth(tok)
                 .json(&serde_json::json!({ "channel": channel, "text": text }))
                 .send()
@@ -412,7 +535,7 @@ impl Connector for SlackConnector {
                 Err(e) => ConnectorDispatchResult {
                     delivered: false,
                     status_code: None,
-                    message: format!("Slack postMessage failed: {e}"),
+                    message: format!("Slack postMessage failed: {}", sanitize_http_error(&e)),
                 },
             }
         } else {
@@ -426,9 +549,7 @@ impl Connector for SlackConnector {
 }
 
 // 3. GitHub Connector
-pub struct GitHubConnector {
-    http: Client,
-}
+pub struct GitHubConnector;
 
 impl Default for GitHubConnector {
     fn default() -> Self {
@@ -438,9 +559,7 @@ impl Default for GitHubConnector {
 
 impl GitHubConnector {
     pub fn new() -> Self {
-        Self {
-            http: http_client(),
-        }
+        Self
     }
 }
 
@@ -454,6 +573,15 @@ impl Connector for GitHubConnector {
     }
     fn description(&self) -> &'static str {
         "Verify reported commitment completions against GitHub PRs and issues (read-only artifact checks)."
+    }
+    fn manifest(&self) -> ConnectorManifest {
+        ConnectorManifest {
+            allowed_operations: vec!["health_check".into()],
+            allowed_hosts: vec!["*".into()],
+            require_https_in_prod: true,
+            default_require_approval: false,
+            allowed_env_vars: vec!["GITHUB_TOKEN".into()],
+        }
     }
     fn config_fields(&self) -> Vec<ConnectorFieldSpec> {
         vec![
@@ -482,29 +610,51 @@ impl Connector for GitHubConnector {
             "Read-only GitHub token",
         )]
     }
-    fn validate(&self, config: &Value, _secrets: &HashMap<String, String>) -> Result<(), String> {
+    fn validate(
+        &self,
+        config: &Value,
+        secrets: &HashMap<String, String>,
+        mode: &RunMode,
+    ) -> Result<(), String> {
+        validate_secret_map(secrets)?;
         match str_cfg(config, "repo") {
-            Some(r) if r.contains('/') => Ok(()),
-            _ => Err("repo must be in 'owner/repo' format".into()),
+            Some(r) if r.contains('/') => {}
+            _ => return Err("repo must be in 'owner/repo' format".into()),
         }
+        let api_base = str_cfg(config, "api_base").unwrap_or("https://api.github.com");
+        let manifest = self.manifest();
+        validate_url_static(api_base, mode, &manifest.allowed_hosts)?;
+        Ok(())
     }
     async fn health_check(
         &self,
         config: &Value,
         secrets: &HashMap<String, String>,
+        mode: &RunMode,
     ) -> ConnectorTestResult {
         let started = Instant::now();
         let repo = str_cfg(config, "repo").unwrap_or("");
         let api_base = str_cfg(config, "api_base")
             .unwrap_or("https://api.github.com")
             .trim_end_matches('/');
-        if api_base.starts_with("mock://") {
-            return ConnectorTestResult {
-                ok: true,
-                message: format!("Mock GitHub connection verified for {repo}"),
-                latency_ms: started.elapsed().as_millis() as u64,
-            };
-        }
+        let manifest = self.manifest();
+        let client = match resolve_and_build_client(api_base, mode, &manifest.allowed_hosts).await {
+            Ok(None) => {
+                return ConnectorTestResult {
+                    ok: true,
+                    message: format!("Mock GitHub connection verified for {repo}"),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+            Ok(Some(c)) => c,
+            Err(msg) => {
+                return ConnectorTestResult {
+                    ok: false,
+                    message: msg,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+        };
         let Some(token) = secret_val(secrets, "token") else {
             return ConnectorTestResult {
                 ok: false,
@@ -513,7 +663,7 @@ impl Connector for GitHubConnector {
             };
         };
         let url = format!("{api_base}/repos/{repo}");
-        match self.http.get(&url).bearer_auth(token).send().await {
+        match client.get(&url).bearer_auth(token).send().await {
             Ok(r) if r.status().is_success() => ConnectorTestResult {
                 ok: true,
                 message: format!("Connected to GitHub repo {repo}"),
@@ -526,7 +676,7 @@ impl Connector for GitHubConnector {
             },
             Err(e) => ConnectorTestResult {
                 ok: false,
-                message: format!("GitHub connection failed: {e}"),
+                message: format!("GitHub connection failed: {}", sanitize_http_error(&e)),
                 latency_ms: started.elapsed().as_millis() as u64,
             },
         }
@@ -537,20 +687,21 @@ impl Connector for GitHubConnector {
         _secrets: &HashMap<String, String>,
         event: &str,
         _payload: &Value,
+        _mode: &RunMode,
     ) -> ConnectorDispatchResult {
         let repo = str_cfg(config, "repo").unwrap_or("unknown");
         ConnectorDispatchResult {
-            delivered: true,
-            status_code: Some(200),
-            message: format!("GitHub artifact lookup queued for {repo} ({event})"),
+            delivered: false,
+            status_code: Some(501),
+            message: format!(
+                "Unsupported operation: GitHub connector for {repo} is read-only and does not implement outbound dispatch for '{event}'"
+            ),
         }
     }
 }
 
 // 4. Linear / Jira Connector
-pub struct LinearJiraConnector {
-    http: Client,
-}
+pub struct LinearJiraConnector;
 
 impl Default for LinearJiraConnector {
     fn default() -> Self {
@@ -560,9 +711,7 @@ impl Default for LinearJiraConnector {
 
 impl LinearJiraConnector {
     pub fn new() -> Self {
-        Self {
-            http: http_client(),
-        }
+        Self
     }
 }
 
@@ -576,6 +725,19 @@ impl Connector for LinearJiraConnector {
     }
     fn description(&self) -> &'static str {
         "Sync standup commitments and blockers with Linear or Jira tickets."
+    }
+    fn manifest(&self) -> ConnectorManifest {
+        ConnectorManifest {
+            allowed_operations: vec!["health_check".into()],
+            allowed_hosts: vec!["*".into()],
+            require_https_in_prod: true,
+            default_require_approval: true,
+            allowed_env_vars: vec![
+                "ISSUE_TRACKER_TOKEN".into(),
+                "LINEAR_API_KEY".into(),
+                "JIRA_API_TOKEN".into(),
+            ],
+        }
     }
     fn config_fields(&self) -> Vec<ConnectorFieldSpec> {
         vec![
@@ -605,31 +767,51 @@ impl Connector for LinearJiraConnector {
             "Linear API key or Jira API token",
         )]
     }
-    fn validate(&self, config: &Value, _secrets: &HashMap<String, String>) -> Result<(), String> {
+    fn validate(
+        &self,
+        config: &Value,
+        secrets: &HashMap<String, String>,
+        mode: &RunMode,
+    ) -> Result<(), String> {
+        validate_secret_map(secrets)?;
         let provider = str_cfg(config, "provider").unwrap_or("");
         if provider != "linear" && provider != "jira" {
             return Err("provider must be 'linear' or 'jira'".into());
         }
-        if str_cfg(config, "base_url").is_none() {
+        let Some(base_url) = str_cfg(config, "base_url") else {
             return Err("base_url is required".into());
-        }
+        };
+        let manifest = self.manifest();
+        validate_url_static(base_url, mode, &manifest.allowed_hosts)?;
         Ok(())
     }
     async fn health_check(
         &self,
         config: &Value,
         secrets: &HashMap<String, String>,
+        mode: &RunMode,
     ) -> ConnectorTestResult {
         let started = Instant::now();
         let base_url = str_cfg(config, "base_url").unwrap_or("");
         let provider = str_cfg(config, "provider").unwrap_or("linear");
-        if base_url.starts_with("mock://") {
-            return ConnectorTestResult {
-                ok: true,
-                message: format!("Mock {provider} connection verified"),
-                latency_ms: started.elapsed().as_millis() as u64,
-            };
-        }
+        let manifest = self.manifest();
+        let client = match resolve_and_build_client(base_url, mode, &manifest.allowed_hosts).await {
+            Ok(None) => {
+                return ConnectorTestResult {
+                    ok: true,
+                    message: format!("Mock {provider} connection verified"),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+            Ok(Some(c)) => c,
+            Err(msg) => {
+                return ConnectorTestResult {
+                    ok: false,
+                    message: msg,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+        };
         let Some(token) = secret_val(secrets, "api_token") else {
             return ConnectorTestResult {
                 ok: false,
@@ -638,7 +820,7 @@ impl Connector for LinearJiraConnector {
             };
         };
         let resp = if provider == "linear" {
-            self.http
+            client
                 .post(base_url)
                 .header("Authorization", token)
                 .json(&serde_json::json!({ "query": "{ viewer { id name } }" }))
@@ -646,7 +828,7 @@ impl Connector for LinearJiraConnector {
                 .await
         } else {
             let url = format!("{}/rest/api/3/myself", base_url.trim_end_matches('/'));
-            self.http.get(&url).bearer_auth(token).send().await
+            client.get(&url).bearer_auth(token).send().await
         };
         match resp {
             Ok(r) if r.status().is_success() => ConnectorTestResult {
@@ -661,7 +843,7 @@ impl Connector for LinearJiraConnector {
             },
             Err(e) => ConnectorTestResult {
                 ok: false,
-                message: format!("{provider} connection failed: {e}"),
+                message: format!("{provider} connection failed: {}", sanitize_http_error(&e)),
                 latency_ms: started.elapsed().as_millis() as u64,
             },
         }
@@ -672,20 +854,21 @@ impl Connector for LinearJiraConnector {
         _secrets: &HashMap<String, String>,
         event: &str,
         _payload: &Value,
+        _mode: &RunMode,
     ) -> ConnectorDispatchResult {
         let provider = str_cfg(config, "provider").unwrap_or("linear");
         ConnectorDispatchResult {
-            delivered: true,
-            status_code: Some(200),
-            message: format!("Recorded {provider} sync event '{event}'"),
+            delivered: false,
+            status_code: Some(501),
+            message: format!(
+                "Unsupported operation: {provider} connector does not implement outbound write dispatch for '{event}'"
+            ),
         }
     }
 }
 
 // 5. Generic Outbound Webhook Connector (HMAC-SHA256 signed)
-pub struct GenericWebhookConnector {
-    http: Client,
-}
+pub struct GenericWebhookConnector;
 
 impl Default for GenericWebhookConnector {
     fn default() -> Self {
@@ -695,9 +878,7 @@ impl Default for GenericWebhookConnector {
 
 impl GenericWebhookConnector {
     pub fn new() -> Self {
-        Self {
-            http: http_client(),
-        }
+        Self
     }
 }
 
@@ -711,6 +892,15 @@ impl Connector for GenericWebhookConnector {
     }
     fn description(&self) -> &'static str {
         "Deliver signed HMAC-SHA256 JSON events (X-Standly-Signature) to any custom HTTP endpoint."
+    }
+    fn manifest(&self) -> ConnectorManifest {
+        ConnectorManifest {
+            allowed_operations: vec!["health_check".into(), "dispatch".into()],
+            allowed_hosts: vec!["*".into()],
+            require_https_in_prod: true,
+            default_require_approval: true,
+            allowed_env_vars: vec!["OUTBOUND_WEBHOOK_SECRET".into()],
+        }
     }
     fn config_fields(&self) -> Vec<ConnectorFieldSpec> {
         vec![field(
@@ -730,25 +920,53 @@ impl Connector for GenericWebhookConnector {
             "Secret used for X-Standly-Signature",
         )]
     }
-    fn validate(&self, config: &Value, _secrets: &HashMap<String, String>) -> Result<(), String> {
-        match str_cfg(config, "url") {
-            Some(u)
-                if u.starts_with("https://")
-                    || u.starts_with("http://")
-                    || u.starts_with("mock://") =>
-            {
-                Ok(())
-            }
-            _ => Err("url must start with https:// or http://".into()),
-        }
+    fn validate(
+        &self,
+        config: &Value,
+        secrets: &HashMap<String, String>,
+        mode: &RunMode,
+    ) -> Result<(), String> {
+        validate_secret_map(secrets)?;
+        let Some(url) = str_cfg(config, "url") else {
+            return Err("url is required".into());
+        };
+        let manifest = self.manifest();
+        validate_url_static(url, mode, &manifest.allowed_hosts)?;
+        Ok(())
     }
     async fn health_check(
         &self,
         config: &Value,
         secrets: &HashMap<String, String>,
+        mode: &RunMode,
     ) -> ConnectorTestResult {
         let started = Instant::now();
         let url = str_cfg(config, "url").unwrap_or("");
+        let manifest = self.manifest();
+        let client = match resolve_and_build_client(url, mode, &manifest.allowed_hosts).await {
+            Ok(None) => {
+                if secret_val(secrets, "signing_secret").is_none() {
+                    return ConnectorTestResult {
+                        ok: false,
+                        message: "Missing signing_secret".into(),
+                        latency_ms: started.elapsed().as_millis() as u64,
+                    };
+                }
+                return ConnectorTestResult {
+                    ok: true,
+                    message: "Mock outbound webhook verified with HMAC-SHA256 signature".into(),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+            Ok(Some(c)) => c,
+            Err(msg) => {
+                return ConnectorTestResult {
+                    ok: false,
+                    message: msg,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                };
+            }
+        };
         let Some(secret) = secret_val(secrets, "signing_secret") else {
             return ConnectorTestResult {
                 ok: false,
@@ -756,18 +974,10 @@ impl Connector for GenericWebhookConnector {
                 latency_ms: started.elapsed().as_millis() as u64,
             };
         };
-        if url.starts_with("mock://") {
-            return ConnectorTestResult {
-                ok: true,
-                message: "Mock outbound webhook verified with HMAC-SHA256 signature".into(),
-                latency_ms: started.elapsed().as_millis() as u64,
-            };
-        }
         let body =
             serde_json::to_vec(&serde_json::json!({ "event": "standly.ping" })).unwrap_or_default();
         let sig = sign_hmac(&secret, &body);
-        match self
-            .http
+        match client
             .post(url)
             .header("Content-Type", "application/json")
             .header("X-Standly-Signature", format!("sha256={sig}"))
@@ -787,7 +997,7 @@ impl Connector for GenericWebhookConnector {
             },
             Err(e) => ConnectorTestResult {
                 ok: false,
-                message: format!("Webhook delivery failed: {e}"),
+                message: format!("Webhook delivery failed: {}", sanitize_http_error(&e)),
                 latency_ms: started.elapsed().as_millis() as u64,
             },
         }
@@ -798,8 +1008,38 @@ impl Connector for GenericWebhookConnector {
         secrets: &HashMap<String, String>,
         event: &str,
         payload: &Value,
+        mode: &RunMode,
     ) -> ConnectorDispatchResult {
         let url = str_cfg(config, "url").unwrap_or("");
+        let manifest = self.manifest();
+        let client = match resolve_and_build_client(url, mode, &manifest.allowed_hosts).await {
+            Ok(None) => {
+                let Some(secret) = secret_val(secrets, "signing_secret") else {
+                    return ConnectorDispatchResult {
+                        delivered: false,
+                        status_code: None,
+                        message: "Missing signing_secret".into(),
+                    };
+                };
+                let body =
+                    serde_json::to_vec(&serde_json::json!({ "event": event, "data": payload }))
+                        .unwrap_or_default();
+                let sig = sign_hmac(&secret, &body);
+                return ConnectorDispatchResult {
+                    delivered: true,
+                    status_code: Some(200),
+                    message: format!("Mock signed webhook delivered (sha256={})", &sig[..12]),
+                };
+            }
+            Ok(Some(c)) => c,
+            Err(msg) => {
+                return ConnectorDispatchResult {
+                    delivered: false,
+                    status_code: None,
+                    message: msg,
+                };
+            }
+        };
         let Some(secret) = secret_val(secrets, "signing_secret") else {
             return ConnectorDispatchResult {
                 delivered: false,
@@ -810,15 +1050,7 @@ impl Connector for GenericWebhookConnector {
         let body = serde_json::to_vec(&serde_json::json!({ "event": event, "data": payload }))
             .unwrap_or_default();
         let sig = sign_hmac(&secret, &body);
-        if url.starts_with("mock://") {
-            return ConnectorDispatchResult {
-                delivered: true,
-                status_code: Some(200),
-                message: format!("Mock signed webhook delivered (sha256={})", &sig[..12]),
-            };
-        }
-        match self
-            .http
+        match client
             .post(url)
             .header("Content-Type", "application/json")
             .header("X-Standly-Event", event)
@@ -835,7 +1067,7 @@ impl Connector for GenericWebhookConnector {
             Err(e) => ConnectorDispatchResult {
                 delivered: false,
                 status_code: None,
-                message: format!("Webhook dispatch failed: {e}"),
+                message: format!("Webhook dispatch failed: {}", sanitize_http_error(&e)),
             },
         }
     }

@@ -18,6 +18,7 @@ class DependencyDetectionSkill(Skill):
             version="1.0.0",
             description="Detects circular, one-way, and ambiguous dependencies from blocking statements and builds a cited dependency graph.",
             category="dependencies",
+            required_permissions=["skills:run", "insights:read"],
             input_schema={
                 "type": "object",
                 "required": ["updates", "names"],

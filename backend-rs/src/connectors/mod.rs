@@ -1,14 +1,16 @@
 pub mod builtins;
 pub mod crypto;
+pub mod ssrf;
 
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::config::RunMode;
 pub use standly_domain::{
     ConnectorCatalogEntry as ConnectorCatalogItem, ConnectorCatalogField as ConnectorFieldSpec,
-    ConnectorDispatchResult, ConnectorTestResult,
+    ConnectorDispatchResult, ConnectorManifest, ConnectorTestResult,
 };
 
 #[async_trait]
@@ -18,13 +20,20 @@ pub trait Connector: Send + Sync {
     fn description(&self) -> &'static str;
     fn config_fields(&self) -> Vec<ConnectorFieldSpec>;
     fn secret_fields(&self) -> Vec<ConnectorFieldSpec>;
+    fn manifest(&self) -> ConnectorManifest;
 
-    fn validate(&self, config: &Value, secrets: &HashMap<String, String>) -> Result<(), String>;
+    fn validate(
+        &self,
+        config: &Value,
+        secrets: &HashMap<String, String>,
+        mode: &RunMode,
+    ) -> Result<(), String>;
 
     async fn health_check(
         &self,
         config: &Value,
         secrets: &HashMap<String, String>,
+        mode: &RunMode,
     ) -> ConnectorTestResult;
 
     async fn dispatch(
@@ -33,6 +42,7 @@ pub trait Connector: Send + Sync {
         secrets: &HashMap<String, String>,
         event: &str,
         payload: &Value,
+        mode: &RunMode,
     ) -> ConnectorDispatchResult;
 }
 
@@ -78,6 +88,7 @@ impl ConnectorRegistry {
                 description: c.description().to_string(),
                 config_fields: c.config_fields(),
                 secret_fields: c.secret_fields(),
+                manifest: c.manifest(),
             })
             .collect();
         items.sort_by(|a, b| a.kind.cmp(&b.kind));

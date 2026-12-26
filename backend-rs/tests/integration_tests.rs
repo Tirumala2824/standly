@@ -1,4 +1,4 @@
-use axum::body::Body;
+﻿use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -17,6 +17,7 @@ fn test_config(dir: &TempDir, mode: RunMode) -> Config {
         ai_service_url: "http://127.0.0.1:19999".into(),
         internal_token: "test-int".into(),
         session_secret: "a".repeat(64),
+        connector_encryption_key: "c".repeat(64),
         bolna_webhook_secret: Some("wh-check-val-12345".into()),
         bolna_webhook_allowed_ips: vec![],
         bolna_api_key: None,
@@ -980,4 +981,739 @@ async fn test_corrupt_connector_ciphertext_does_not_panic() {
         .find(|c| c["id"] == "conn-corrupt-1")
         .expect("corrupt connector should still be returned");
     assert_eq!(corrupt["secrets"], json!({}));
+}
+
+#[tokio::test]
+async fn test_connector_env_allowlist_and_never_reads_disallowed_vars() {
+    use standly_api::connectors::crypto::{encrypt_secrets, resolve_secret_value};
+    use std::collections::HashMap;
+
+    // Set a disallowed env var in-process to verify resolve_secret_value refuses to read it.
+    std::env::set_var("STANDLY_SESSION_SECRET", "do-not-expose-me");
+    assert_eq!(resolve_secret_value("env:STANDLY_SESSION_SECRET"), None);
+    assert_eq!(resolve_secret_value("env:STANDLY_INTERNAL_TOKEN"), None);
+
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Attempting to save a connector with env:STANDLY_SESSION_SECRET -> 422
+    for disallowed in ["env:STANDLY_SESSION_SECRET", "env:STANDLY_INTERNAL_TOKEN"] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/connectors")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "kind": "webhook",
+                            "name": "Bad Secret Ref",
+                            "config": { "url": "mock://ok" },
+                            "secrets": { "signing_secret": disallowed }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(res).await;
+        let detail = body["detail"].as_str().unwrap_or("");
+        assert!(!detail.contains("do-not-expose-me"));
+    }
+
+    // Even if a pre-existing DB row stores env:STANDLY_SESSION_SECRET, testing it returns 422
+    let mut bad_secrets = HashMap::new();
+    bad_secrets.insert(
+        "signing_secret".to_string(),
+        "env:STANDLY_SESSION_SECRET".to_string(),
+    );
+    let enc = encrypt_secrets(&state.config.connector_encryption_key, &bad_secrets).unwrap();
+    sqlx::query(
+        "INSERT INTO connectors (id, kind, name, enabled, team_id, scopes, allowed_roles, require_approval, config_json, secrets_encrypted)
+         VALUES ('conn-bad-env', 'webhook', 'Legacy Bad Env', 1, '', '[\"health_check\",\"dispatch\"]', '[]', 0, '{\"url\":\"mock://ok\"}', ?)",
+    )
+    .bind(enc)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let test_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors/conn-bad-env/test")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(test_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn test_connector_ssrf_guard_blocks_internal_and_metadata_ips() {
+    use standly_api::connectors::crypto::encrypt_secrets;
+    use std::collections::HashMap;
+
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    for target in [
+        "http://127.0.0.1:8000/internal",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/admin",
+        "http://192.168.1.10/hook",
+        "http://172.16.0.1/hook",
+    ] {
+        let create_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/connectors")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "kind": "webhook",
+                            "name": "SSRF Target",
+                            "config": { "url": target },
+                            "secrets": { "signing_secret": "short-val" }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            create_res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "create must reject {target}"
+        );
+        let body = body_json(create_res).await;
+        assert!(
+            body["detail"].as_str().unwrap_or("").contains("SSRF"),
+            "expected SSRF error for {target}, got {body}"
+        );
+    }
+
+    // Pre-existing DB row pointing to metadata IP fails on both /test and /dispatch with SSRF error
+    let mut s = HashMap::new();
+    s.insert("signing_secret".to_string(), "short-val".to_string());
+    let enc = encrypt_secrets(&state.config.connector_encryption_key, &s).unwrap();
+    sqlx::query(
+        "INSERT INTO connectors (id, kind, name, enabled, team_id, scopes, allowed_roles, require_approval, config_json, secrets_encrypted)
+         VALUES ('conn-ssrf-meta', 'webhook', 'Legacy Meta', 1, '', '[\"health_check\",\"dispatch\"]', '[]', 0, '{\"url\":\"http://169.254.169.254/latest/meta-data/\"}', ?)",
+    )
+    .bind(enc)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let test_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors/conn-ssrf-meta/test")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(test_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let test_body = body_json(test_res).await;
+    assert!(test_body["detail"].as_str().unwrap_or("").contains("SSRF"));
+
+    let dispatch_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors/conn-ssrf-meta/dispatch")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "event": "standup.brief", "payload": {} }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dispatch_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let dispatch_body = body_json(dispatch_res).await;
+    assert!(dispatch_body["detail"]
+        .as_str()
+        .unwrap_or("")
+        .contains("SSRF"));
+}
+
+#[tokio::test]
+async fn test_connector_encryption_key_separation_and_legacy_fallback() {
+    use standly_api::connectors::crypto::{decrypt_secrets, encrypt_secrets};
+    use std::collections::HashMap;
+
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Insert a legacy row encrypted with session_secret instead of connector_encryption_key
+    let mut legacy_secrets = HashMap::new();
+    legacy_secrets.insert("webhook_url".to_string(), "mock://slack-legacy".to_string());
+    let legacy_enc = encrypt_secrets(&state.config.session_secret, &legacy_secrets).unwrap();
+
+    sqlx::query(
+        "INSERT INTO connectors (id, kind, name, enabled, team_id, scopes, allowed_roles, require_approval, config_json, secrets_encrypted)
+         VALUES ('conn-legacy-enc', 'slack', 'Legacy Slack', 1, '', '[\"health_check\",\"dispatch\"]', '[]', 0, '{}', ?)",
+    )
+    .bind(legacy_enc)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // Legacy row remains readable & testable via fallback decryption
+    let test_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors/conn-legacy-enc/test")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(test_res.status(), StatusCode::OK);
+    assert_eq!(body_json(test_res).await["result"]["ok"], true);
+
+    // Updating the connector automatically re-encrypts secrets with connector_encryption_key
+    let upd_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/connectors/conn-legacy-enc")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "name": "Re-encrypted Slack" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(upd_res.status(), StatusCode::OK);
+
+    let re_encrypted: String =
+        sqlx::query_scalar("SELECT secrets_encrypted FROM connectors WHERE id = 'conn-legacy-enc'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    let decrypted_with_new =
+        decrypt_secrets(&state.config.connector_encryption_key, &re_encrypted).unwrap();
+    assert_eq!(
+        decrypted_with_new.get("webhook_url").map(String::as_str),
+        Some("mock://slack-legacy")
+    );
+    assert!(decrypt_secrets(&state.config.session_secret, &re_encrypted).is_err());
+}
+
+#[tokio::test]
+async fn test_connector_team_scoping_blocks_cross_team_manager() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Create two managers in Team A and Team B
+    for (name, email, team, pass) in [
+        (
+            "Manager A",
+            "mgr.a@technova.example",
+            "Team A",
+            "MgrAPass1!",
+        ),
+        (
+            "Manager B",
+            "mgr.b@technova.example",
+            "Team B",
+            "MgrBPass1!",
+        ),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/accounts")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": name,
+                            "email": email,
+                            "title": "Engineering Manager",
+                            "team": team,
+                            "roleId": "manager",
+                            "passcode": pass
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    let (mgr_a_token, _, _, _) = login_as(&app, "mgr.a@technova.example", "MgrAPass1!").await;
+    let (mgr_b_token, _, _, _) = login_as(&app, "mgr.b@technova.example", "MgrBPass1!").await;
+
+    // Manager B creates a connector -> scoped to Team B
+    let create_b = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_b_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "webhook",
+                        "name": "Team B Hook",
+                        "require_approval": false,
+                        "config": { "url": "mock://team-b" },
+                        "secrets": { "signing_secret": "short-val" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_b.status(), StatusCode::CREATED);
+    let b_body = body_json(create_b).await;
+    assert_eq!(b_body["connector"]["team_id"], "Team B");
+    let conn_b_id = b_body["connector"]["id"].as_str().unwrap().to_string();
+
+    // Manager A cannot list Team B's connector
+    let list_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_a_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_a.status(), StatusCode::OK);
+    let list_a_body = body_json(list_a).await;
+    assert!(list_a_body["connectors"].as_array().unwrap().is_empty());
+
+    // Manager A cannot edit, test, dispatch, or delete Team B's connector -> 403
+    let edit_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/connectors/{conn_b_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_a_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "name": "Hijacked" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edit_a.status(), StatusCode::FORBIDDEN);
+
+    let test_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_b_id}/test"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_a_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(test_a.status(), StatusCode::FORBIDDEN);
+
+    let dispatch_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_b_id}/dispatch"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_a_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "event": "brief.sent", "payload": {} }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dispatch_a.status(), StatusCode::FORBIDDEN);
+
+    let delete_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/connectors/{conn_b_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_a_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_a.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_connector_approval_gate_and_audit_logging() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (dir_token, _, _, _) =
+        login_as(&app, "director.platform@technova.example", "exec-dir").await;
+    let (mgr_token, _, _, _) = login_as(&app, "em.platform@technova.example", "mgr-eng").await;
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+
+    // Director creates a Backend Development connector with require_approval = true
+    let create_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {dir_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "webhook",
+                        "name": "Backend Escalation Hook",
+                        "team_id": "Backend Development",
+                        "require_approval": true,
+                        "config": { "url": "mock://backend-hook" },
+                        "secrets": { "signing_secret": "short-val" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let conn_id = body_json(create_res).await["connector"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Team lead dispatches without approval -> 403 and audit_log records denial
+    let unapproved_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/dispatch"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "event": "blocker.escalate", "payload": { "id": 1 } }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unapproved_res.status(), StatusCode::FORBIDDEN);
+
+    let denied_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'connector_dispatch_denied' AND target_id = ?",
+    )
+    .bind(&conn_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(denied_count, 1);
+
+    // Team lead requests approval
+    let req_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/approvals"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "event": "blocker.escalate", "payload": { "id": 1 } }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(req_res.status(), StatusCode::CREATED);
+    let approval_id = body_json(req_res).await["approval"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Manager lacks connectors:approve -> 403
+    let mgr_decide = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/connectors/{conn_id}/approvals/{approval_id}/decide"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "decision": "approved" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mgr_decide.status(), StatusCode::FORBIDDEN);
+
+    // Director approves -> 200
+    let dir_decide = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/connectors/{conn_id}/approvals/{approval_id}/decide"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {dir_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "decision": "approved", "note": "Looks good" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dir_decide.status(), StatusCode::OK);
+
+    // Team lead dispatches with approved queue item -> 200 & delivered: true
+    let ok_dispatch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/dispatch"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "event": "blocker.escalate",
+                        "payload": { "id": 1 },
+                        "approval_id": approval_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_dispatch.status(), StatusCode::OK);
+    assert_eq!(body_json(ok_dispatch).await["result"]["delivered"], true);
+
+    // Reusing the same approval_id is rejected -> 403
+    let replay_dispatch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/dispatch"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "event": "blocker.escalate",
+                        "payload": { "id": 1 },
+                        "approval_id": approval_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay_dispatch.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_github_and_linear_jira_dispatch_return_unsupported() {
+    use standly_api::connectors::builtins::{GitHubConnector, LinearJiraConnector};
+    use standly_api::connectors::Connector;
+    use std::collections::HashMap;
+
+    let gh = GitHubConnector::new();
+    let gh_res = gh
+        .dispatch(
+            &json!({ "repo": "acme/standly" }),
+            &HashMap::new(),
+            "commitment.sync",
+            &json!({}),
+            &RunMode::Local,
+        )
+        .await;
+    assert!(!gh_res.delivered);
+    assert_eq!(gh_res.status_code, Some(501));
+
+    let lj = LinearJiraConnector::new();
+    let lj_res = lj
+        .dispatch(
+            &json!({ "provider": "linear", "base_url": "mock://linear" }),
+            &HashMap::new(),
+            "blocker.sync",
+            &json!({}),
+            &RunMode::Local,
+        )
+        .await;
+    assert!(!lj_res.delivered);
+    assert_eq!(lj_res.status_code, Some(501));
+}
+
+#[tokio::test]
+async fn test_skill_id_validation_and_signed_actor_context_forwarding() {
+    use axum::http::HeaderMap;
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use standly_api::ai_client::{ACTOR_HEADER, ACTOR_SIGNATURE_HEADER, INTERNAL_TOKEN_HEADER};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone)]
+    struct CapturedHeaders {
+        req_id: String,
+        internal: String,
+        actor: String,
+        sig: String,
+    }
+
+    let captured: Arc<Mutex<Option<CapturedHeaders>>> = Arc::new(Mutex::new(None));
+    let cap_clone = captured.clone();
+
+    let mock_ai = Router::new().route(
+        "/internal/skills/:skill_id/execute",
+        post(move |headers: HeaderMap, Json(_body): Json<Value>| {
+            let cap = cap_clone.clone();
+            async move {
+                let req_id = headers
+                    .get("x-request-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let internal = headers
+                    .get(INTERNAL_TOKEN_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let actor = headers
+                    .get(ACTOR_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let sig = headers
+                    .get(ACTOR_SIGNATURE_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                *cap.lock().unwrap() = Some(CapturedHeaders {
+                    req_id,
+                    internal,
+                    actor,
+                    sig,
+                });
+                Json(json!({
+                    "skill_id": "standup-extraction",
+                    "version": "1.0.0",
+                    "ok": true,
+                    "output": {},
+                    "duration_ms": 1.0
+                }))
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, mock_ai).await.unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.ai_service_url = format!("http://{addr}");
+    let (app, _state) = build_app(cfg).await.unwrap();
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+
+    // Malformed skill_id path traversal -> HTTP 422 before calling ai-service
+    let bad_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/skills/..%2Fintelligence%2Fextract/run")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "input": {} }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(captured.lock().unwrap().is_none());
+
+    // Valid skill_id forwards X-Request-Id and signed actor headers
+    let ok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/skills/standup-extraction/run")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header("x-request-id", "req-skill-77")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "input": { "transcript": "hi" } }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::OK);
+
+    let got = captured.lock().unwrap().clone().expect("ai called");
+    assert_eq!(got.req_id, "req-skill-77");
+    assert_eq!(got.internal, "test-int");
+    assert!(got.sig.starts_with("sha256="));
+    let actor_json: Value = serde_json::from_slice(&B64.decode(got.actor).unwrap()).unwrap();
+    assert_eq!(actor_json["account_id"], "org-lead-01");
+    assert_eq!(actor_json["role_id"], "team_lead");
+    assert_eq!(actor_json["team"], "Backend Development");
+    assert!(actor_json["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p == "skills:run"));
 }
