@@ -2852,3 +2852,330 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_team_lead_scope_enforced_on_quality_and_aliases() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let (lead_bearer, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+
+    // Discover in-scope employees for team_lead (Backend Development) vs all employees for CTO.
+    let lead_emps_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_emps_res.status(), StatusCode::OK);
+    let lead_emps = body_json(lead_emps_res).await;
+    let in_scope_ids: std::collections::HashSet<i64> = lead_emps
+        .as_array()
+        .expect("lead employees array")
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        .collect();
+    assert!(
+        !in_scope_ids.is_empty(),
+        "demo team_lead must have at least one in-scope employee"
+    );
+
+    let all_emps_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(all_emps_res.status(), StatusCode::OK);
+    let all_emps = body_json(all_emps_res).await;
+    let out_of_scope_emp_id = all_emps
+        .as_array()
+        .expect("all employees array")
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        .find(|id| !in_scope_ids.contains(id))
+        .expect("demo seed must include an out-of-scope employee");
+    let in_scope_emp_id = *in_scope_ids.iter().next().unwrap();
+
+    // Find an out-of-scope update and an in-scope update from the DB.
+    let out_of_scope_update_id: i64 =
+        sqlx::query_scalar("SELECT id FROM updates WHERE employee_id = ? ORDER BY id DESC LIMIT 1")
+            .bind(out_of_scope_emp_id)
+            .fetch_one(&state.pool)
+            .await
+            .expect("out-of-scope employee must have a seeded update");
+    let in_scope_update_id: i64 =
+        sqlx::query_scalar("SELECT id FROM updates WHERE employee_id = ? ORDER BY id DESC LIMIT 1")
+            .bind(in_scope_emp_id)
+            .fetch_one(&state.pool)
+            .await
+            .expect("in-scope employee must have a seeded update");
+
+    let quality_count = |body: &Value, field: &str| -> i64 {
+        body["corrections"]
+            .as_array()
+            .unwrap_or(&vec![])
+            .iter()
+            .find(|c| c["field"] == field)
+            .and_then(|c| c["n"].as_i64())
+            .unwrap_or(0)
+    };
+
+    // Baseline quality counts.
+    let cto_q0 = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/quality")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let lead_q0 = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/quality")
+                    .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let cto_before = quality_count(&cto_q0, "today_plan");
+    let lead_before = quality_count(&lead_q0, "today_plan");
+
+    // 1. CTO patches an out-of-scope update -> records a correction on today_plan.
+    let patch_out = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/updates/{out_of_scope_update_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "today_plan": "quality-scope-canary" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patch_out.status(), StatusCode::OK);
+
+    // 2. CTO sees today_plan count increase, while team_lead must NOT see the out-of-scope correction.
+    let cto_q1 = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/quality")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(quality_count(&cto_q1, "today_plan"), cto_before + 1);
+
+    let lead_q1 = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/quality")
+                    .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        quality_count(&lead_q1, "today_plan"),
+        lead_before,
+        "team_lead must not see out-of-scope correction counts on GET /api/quality"
+    );
+
+    // Patching an in-scope update DOES increment team_lead's quality count.
+    let patch_in = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/updates/{in_scope_update_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "today_plan": "in-scope-correction-canary" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patch_in.status(), StatusCode::OK);
+
+    let lead_q2 = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/quality")
+                    .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(quality_count(&lead_q2, "today_plan"), lead_before + 1);
+
+    // 3. team_lead calling POST /api/aliases with out-of-scope speaker_id -> 404.
+    let alias_out_speaker = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/aliases")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "alias": "scope-canary-alias",
+                        "employee_id": in_scope_emp_id,
+                        "speaker_id": out_of_scope_emp_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(alias_out_speaker.status(), StatusCode::NOT_FOUND);
+
+    // 4. team_lead calling POST /api/aliases with global speaker_id: null -> 403.
+    let alias_global_lead = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/aliases")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "alias": "global-scope-canary-alias",
+                        "employee_id": in_scope_emp_id,
+                        "speaker_id": null
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(alias_global_lead.status(), StatusCode::FORBIDDEN);
+
+    // 5. team_lead calling POST /api/aliases with in-scope employee_id and speaker_id -> 201.
+    let alias_in_scope = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/aliases")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "alias": "in-scope-alias",
+                        "employee_id": in_scope_emp_id,
+                        "speaker_id": in_scope_emp_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(alias_in_scope.status(), StatusCode::CREATED);
+
+    // 6. Org-wide role (CTO, scope == "all") can still create global aliases (speaker_id: null) -> 201.
+    let alias_global_cto = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/aliases")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "alias": "global-cto-alias",
+                        "employee_id": in_scope_emp_id,
+                        "speaker_id": null
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(alias_global_cto.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn test_quality_returns_empty_when_allowed_scope_is_empty() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    // In Local mode, no employees are seeded, so a team_lead has an empty allowed_backend_ids set.
+    let (lead_bearer, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/quality")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    assert_eq!(body["corrections"], json!([]));
+
+    // Ensure DB stays healthy and no SQL error occurred.
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}

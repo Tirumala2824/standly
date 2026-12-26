@@ -191,6 +191,20 @@ pub async fn add_alias(
     if !dir.allowed_backend_ids.contains(&body.employee_id) {
         return Err(AppError::NotFound("employee not found".into()));
     }
+    match body.speaker_id {
+        Some(sid) => {
+            if !dir.allowed_backend_ids.contains(&sid) {
+                return Err(AppError::NotFound("speaker not found".into()));
+            }
+        }
+        None => {
+            if user.role.scope != "all" {
+                return Err(AppError::Forbidden(
+                    "global aliases require org-wide scope".into(),
+                ));
+            }
+        }
+    }
     let trimmed = body.alias.trim().to_string();
     sqlx::query(
         "INSERT INTO person_aliases (alias, employee_id, speaker_id, source) VALUES (?, ?, ?, 'lead')
@@ -212,11 +226,29 @@ pub async fn add_alias(
 
 pub async fn get_quality(pool: &SqlitePool, user: &AuthUser) -> AppResult<QualityResponse> {
     user.require_permission(LEAD_PERM)?;
-    let rows =
-        sqlx::query("SELECT field, COUNT(*) AS n FROM corrections GROUP BY field ORDER BY n DESC")
-            .fetch_all(pool)
-            .await
-            .map_err(map_sqlx_err)?;
+    let dir = rbac::build_directory(pool, user).await?;
+    let mut ids: Vec<i64> = dir.allowed_backend_ids.into_iter().collect();
+    ids.sort_unstable();
+    if ids.is_empty() {
+        return Ok(QualityResponse {
+            by_kind: HashMap::new(),
+            corrections: Vec::new(),
+        });
+    }
+
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT c.field, COUNT(*) AS n \
+         FROM corrections c \
+         JOIN updates u ON u.id = c.update_id \
+         WHERE u.employee_id IN ({placeholders}) \
+         GROUP BY c.field ORDER BY n DESC"
+    );
+    let mut q = sqlx::query(&sql);
+    for id in &ids {
+        q = q.bind(*id);
+    }
+    let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
     let corrections = rows
         .into_iter()
         .map(|r| CorrectionCount {
