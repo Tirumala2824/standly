@@ -1,6 +1,7 @@
 """Unit & API tests for Standly AI intelligence skills (preserving CLAUDE.md rules)."""
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import INTERNAL_TOKEN_HEADER, expected_internal_token
@@ -203,3 +204,166 @@ def test_daily_brief_synthesis_and_ask_standly() -> None:
     assert ask.status_code == 200
     assert ask.json()["output"]["grounded"] is True
     assert ask.json()["output"]["sources"][0]["update_id"] == 10
+
+
+def test_dependency_detection_computes_edges_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import dependencies
+    from app.skills.builtins.dependency_detection import DependencyDetectionSkill
+
+    orig_edges = dependencies.edges
+    edge_calls = 0
+
+    def spy_edges(*args, **kwargs):
+        nonlocal edge_calls
+        edge_calls += 1
+        return orig_edges(*args, **kwargs)
+
+    monkeypatch.setattr(dependencies, "edges", spy_edges)
+
+    names = {1: "Rahul Mehta", 2: "Priya Nair", 3: "Sneha Rao", 4: "Sneha Iyer", 5: "Arjun Verma"}
+    updates = [
+        {
+            "id": 10,
+            "employee_id": 1,
+            "update_date": "2026-12-18",
+            "blockers": ["Waiting on Priya Nair for frontend API requirements"],
+            "dependencies": [],
+        },
+        {
+            "id": 11,
+            "employee_id": 2,
+            "update_date": "2026-12-18",
+            "blockers": ["Blocked on Rahul Mehta for backend API documentation"],
+            "dependencies": [],
+        },
+        {
+            "id": 12,
+            "employee_id": 5,
+            "update_date": "2026-12-18",
+            "blockers": ["Waiting on Sneha for QA signoff"],
+            "dependencies": [],
+        },
+    ]
+
+    out = DependencyDetectionSkill().execute(
+        {
+            "names": {str(k): v for k, v in names.items()},
+            "as_of": "2026-12-18",
+            "updates": updates,
+        }
+    )
+    assert edge_calls == 1
+
+    # Direct calls without precomputed_edges still compute their own edges and match skill output
+    edge_calls = 0
+    direct_insights = dependencies.detect(updates, names, as_of="2026-12-18")
+    direct_graph = dependencies.graph(updates, names, as_of="2026-12-18")
+    assert edge_calls == 2
+    assert out == {"insights": direct_insights, "graph": direct_graph}
+
+
+def test_eta_broker_computes_open_asks_and_edges_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.schemas import ExtractedUpdate
+    from app.services import broker, dependencies
+    from app.skills.builtins.eta_broker import EtaBrokerSkill
+
+    orig_edges = dependencies.edges
+    orig_open_asks = broker.open_asks
+    edge_calls = 0
+    ask_calls = 0
+
+    def spy_edges(*args, **kwargs):
+        nonlocal edge_calls
+        edge_calls += 1
+        return orig_edges(*args, **kwargs)
+
+    def spy_open_asks(*args, **kwargs):
+        nonlocal ask_calls
+        ask_calls += 1
+        return orig_open_asks(*args, **kwargs)
+
+    monkeypatch.setattr(dependencies, "edges", spy_edges)
+    monkeypatch.setattr(broker, "open_asks", spy_open_asks)
+
+    roster = {1: "Rahul Mehta", 2: "Priya Nair"}
+    updates = [
+        {
+            "id": 5,
+            "employee_id": 2,
+            "update_date": "2026-12-18",
+            "blockers": ["Waiting on Rahul Mehta for backend API documentation"],
+            "dependencies": [],
+        }
+    ]
+    skill = EtaBrokerSkill()
+
+    # Case 1: With promise candidates and matching open asks
+    out_with_promise = skill.execute(
+        {
+            "employee_id": 1,
+            "update_date": "2026-12-18",
+            "roster": {str(k): v for k, v in roster.items()},
+            "updates": updates,
+            "update": {
+                "employee_name": "Rahul Mehta",
+                "today_plan": "I will share the backend API documentation with Priya Nair by 3 PM.",
+            },
+        }
+    )
+    assert ask_calls == 1
+    assert edge_calls == 1
+    assert len(out_with_promise["promises"]) == 1
+    assert len(out_with_promise["open_asks"]) == 1
+
+    # Case 2: With promise candidates and zero open asks (precomputed_asks=[])
+    edge_calls = 0
+    ask_calls = 0
+    out_empty_asks = skill.execute(
+        {
+            "employee_id": 1,
+            "update_date": "2026-12-18",
+            "roster": {str(k): v for k, v in roster.items()},
+            "updates": [],
+            "update": {
+                "employee_name": "Rahul Mehta",
+                "today_plan": "I will share the backend API documentation with Priya Nair by 3 PM.",
+            },
+        }
+    )
+    assert ask_calls == 1
+    assert edge_calls == 1
+    assert out_empty_asks["open_asks"] == []
+    assert len(out_empty_asks["promises"]) == 1
+
+    # Case 3: Without promise candidates
+    edge_calls = 0
+    ask_calls = 0
+    out_no_promise = skill.execute(
+        {
+            "employee_id": 1,
+            "update_date": "2026-12-18",
+            "roster": {str(k): v for k, v in roster.items()},
+            "updates": updates,
+            "update": {
+                "employee_name": "Rahul Mehta",
+                "today_plan": "Working on unit tests today.",
+            },
+        }
+    )
+    assert ask_calls == 1
+    assert edge_calls == 1
+    assert out_no_promise["promises"] == []
+    assert len(out_no_promise["open_asks"]) == 1
+
+    # Direct call to extract_promises without precomputed_asks still computes open_asks and matches
+    edge_calls = 0
+    ask_calls = 0
+    ext = ExtractedUpdate(
+        employee_name="Rahul Mehta",
+        today_plan="I will share the backend API documentation with Priya Nair by 3 PM.",
+    )
+    direct_promises = broker.extract_promises(1, ext, "2026-12-18", roster, updates=updates)
+    assert ask_calls == 1
+    assert edge_calls == 1
+    assert direct_promises == out_with_promise["promises"]
+

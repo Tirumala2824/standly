@@ -70,13 +70,18 @@ def extract_promises(
     roster: dict[int, str],
     updates: list[dict[str, Any]] | None = None,
     aliases: list[tuple[str, int, int | None]] | None = None,
+    precomputed_asks: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Find 'I'll send X to Y by <time>' statements and propose ETA relays for human approval."""
     text = " ".join(t for t in (ext.today_plan, ext.yesterday_update, ext.notes) if t)
     candidates = [s for s in sentences(text) if PROMISE.search(s) and HANDOFF.search(s) and DUE.search(s)]
     if not candidates:
         return []
-    asks = open_asks(updates or [], roster, employee_id, update_date, aliases)
+    asks = (
+        precomputed_asks
+        if precomputed_asks is not None
+        else open_asks(updates or [], roster, employee_id, update_date, aliases)
+    )
     out: list[dict[str, Any]] = []
     for sentence in candidates:
         mentioned = {m.employee_id for m in people.resolve(sentence, roster, employee_id, aliases) if not m.ambiguous}
