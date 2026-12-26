@@ -183,9 +183,10 @@ export default function AgentStage({
   const [lastHeard, setLastHeard] = useState<string>("");
   const [reply, setReply] = useState<AgentReply | null>(null);
   const [speakTypedReplies, setSpeakTypedReplies] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
+  const filterMountedRef = useRef(false);
+  const filterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const abortRef = useRef<AbortController | null>(null);
-  const querySeqRef = useRef(0);
   const runQueryRef = useRef<(q: string, shouldSpeak: boolean) => void>(() => {});
 
   const voice = useVoice({
@@ -196,48 +197,69 @@ export default function AgentStage({
     },
   });
 
+  const {
+    state: voiceState,
+    setState: setVoiceState,
+    recognitionSupported,
+    notice: voiceNotice,
+    interimTranscript,
+    getLevel,
+    subscribeLevel,
+    toggleListening,
+    speak,
+    interrupt,
+    clearNotice,
+  } = voice;
+
+  const voiceStateRef = useRef<AgentState>(voiceState);
+  useEffect(() => {
+    voiceStateRef.current = voiceState;
+  }, [voiceState]);
+
+  const queryAbortRef = useRef<AbortController | null>(null);
+  const querySeqRef = useRef(0);
+
+  const abortActiveQuery = useCallback(() => {
+    querySeqRef.current += 1;
+    queryAbortRef.current?.abort();
+    queryAbortRef.current = null;
+  }, []);
+
   const cancelActiveQuery = useCallback(
     (caption = "Query cancelled.") => {
-      const hadInFlightQuery = abortRef.current !== null || voice.state === "thinking";
-      querySeqRef.current += 1;
-      if (abortRef.current) {
-        abortRef.current.abort();
-        abortRef.current = null;
-      }
-      voice.interrupt();
+      const hadInFlightQuery =
+        queryAbortRef.current !== null || voiceStateRef.current === "thinking";
+      abortActiveQuery();
+      interrupt();
       setActiveItemId(null);
       if (hadInFlightQuery) {
-        voice.setState("cancelled");
+        setVoiceState("cancelled");
         setAgentCaption(caption);
       }
     },
-    [voice]
+    [abortActiveQuery, interrupt, setVoiceState]
   );
 
   useEffect(() => {
     return () => {
-      querySeqRef.current += 1;
-      abortRef.current?.abort();
-      abortRef.current = null;
+      abortActiveQuery();
     };
-  }, []);
+  }, [abortActiveQuery]);
 
   const runQuery = useCallback(
     (raw: string, shouldSpeak: boolean) => {
       const cleaned = raw.trim();
       if (!cleaned) return;
-      const seq = ++querySeqRef.current;
-      if (abortRef.current) {
-        abortRef.current.abort();
-      }
+      abortActiveQuery();
+      const seq = querySeqRef.current;
       const controller = new AbortController();
-      abortRef.current = controller;
+      queryAbortRef.current = controller;
 
-      voice.interrupt();
-      voice.clearNotice();
+      interrupt();
+      clearNotice();
       setLastHeard(cleaned);
       setQuestion("");
-      voice.setState("thinking");
+      setVoiceState("thinking");
       setAgentCaption(`Checking ${dayUpdates.length} updates for “${cleaned}”`);
 
       void (async () => {
@@ -252,13 +274,13 @@ export default function AgentStage({
             },
             { signal: controller.signal }
           );
-          if (seq !== querySeqRef.current || controller.signal.aborted || res.aborted) {
+          if (controller.signal.aborted || querySeqRef.current !== seq) {
             endedWithStatus = true;
             return;
           }
           if (!res.ok) {
             endedWithStatus = true;
-            voice.setState("error");
+            setVoiceState("error");
             setAgentCaption(errorText(res.data, `Voice query failed (${res.status})`));
             return;
           }
@@ -266,34 +288,45 @@ export default function AgentStage({
           setReply(result);
           setActiveItemId(result.matchedInsightId ?? null);
           setAgentCaption(result.spoken);
+          if (filterTimerRef.current) {
+            clearTimeout(filterTimerRef.current);
+            filterTimerRef.current = null;
+          }
+          const sourceCount = result.sources.length;
+          const sourceSummary = sourceCount === 1 ? "1 source" : `${sourceCount} sources`;
+          setLiveAnnouncement(`${result.lead} (${sourceSummary})`);
           if (shouldSpeak) {
             startedSpeaking = true;
-            voice.speak(result.spoken, () => setActiveItemId(null));
+            speak(result.spoken, () => setActiveItemId(null));
           }
-        } catch {
-          if (seq !== querySeqRef.current || controller.signal.aborted) {
+        } catch (err) {
+          const isAbort =
+            controller.signal.aborted ||
+            querySeqRef.current !== seq ||
+            (err instanceof Error && err.name === "AbortError");
+          if (isAbort) {
             endedWithStatus = true;
             return;
           }
           endedWithStatus = true;
-          voice.setState("error");
+          setVoiceState("error");
           setAgentCaption("Could not reach the voice service. Please try again.");
         } finally {
-          if (abortRef.current === controller) {
-            abortRef.current = null;
+          if (queryAbortRef.current === controller) {
+            queryAbortRef.current = null;
           }
           if (
             !startedSpeaking &&
             !endedWithStatus &&
-            seq === querySeqRef.current &&
-            !controller.signal.aborted
+            !controller.signal.aborted &&
+            querySeqRef.current === seq
           ) {
-            voice.setState("idle");
+            setVoiceState("idle");
           }
         }
       })();
     },
-    [date, dayUpdates.length, voice]
+    [abortActiveQuery, clearNotice, date, dayUpdates.length, interrupt, setVoiceState, speak]
   );
 
   useEffect(() => {
@@ -301,8 +334,9 @@ export default function AgentStage({
   }, [runQuery]);
 
   const readBriefAloud = useCallback(() => {
-    if (voice.state === "speaking") {
-      voice.interrupt();
+    abortActiveQuery();
+    if (voiceStateRef.current === "speaking") {
+      interrupt();
       setActiveItemId(null);
       return;
     }
@@ -312,17 +346,18 @@ export default function AgentStage({
         : `${openingFull} Top ${Math.min(4, dedupedInsights.length)} items are highlighted on screen.`;
     setActiveItemId(dedupedInsights[0]?.id ?? null);
     setAgentCaption(lead);
-    voice.speak(lead, () => setActiveItemId(null));
-  }, [dedupedInsights, openingFull, voice]);
+    speak(lead, () => setActiveItemId(null));
+  }, [abortActiveQuery, dedupedInsights, interrupt, openingFull, speak]);
 
   const readSingleItem = useCallback(
     (item: Insight) => {
+      abortActiveQuery();
       const text = summarizeForSpeech(item);
       setActiveItemId(item.id);
       setAgentCaption(text);
-      voice.speak(text, () => setActiveItemId(null));
+      speak(text, () => setActiveItemId(null));
     },
-    [voice]
+    [abortActiveQuery, speak]
   );
 
   // Keyboard shortcuts
@@ -418,16 +453,44 @@ export default function AgentStage({
 
   const hiddenCount = filteredInsights.length - visibleInsights.length;
 
+  useEffect(() => {
+    if (!filterMountedRef.current) {
+      filterMountedRef.current = true;
+      return;
+    }
+    if (filterTimerRef.current) {
+      clearTimeout(filterTimerRef.current);
+    }
+    filterTimerRef.current = setTimeout(() => {
+      const count = filteredInsights.length;
+      const noun = count === 1 ? "item" : "items";
+      if (selectedPerson) {
+        setLiveAnnouncement(`${selectedPerson}: ${count} ${noun}`);
+      } else if (selectedTeam !== "all" || selectedKind !== "all" || searchText.trim()) {
+        setLiveAnnouncement(`${count} open ${noun} matching current filters`);
+      } else {
+        setLiveAnnouncement(`Showing all ${count} open ${noun}`);
+      }
+      filterTimerRef.current = null;
+    }, 350);
+    return () => {
+      if (filterTimerRef.current) {
+        clearTimeout(filterTimerRef.current);
+        filterTimerRef.current = null;
+      }
+    };
+  }, [filteredInsights.length, searchText, selectedKind, selectedPerson, selectedTeam]);
+
   const speakerTag =
-    voice.state === "listening"
+    voiceState === "listening"
       ? "You"
-      : voice.state === "thinking"
+      : voiceState === "thinking"
       ? "Checking"
-      : voice.state === "speaking"
+      : voiceState === "speaking"
       ? "Standly"
-      : voice.state === "cancelled"
+      : voiceState === "cancelled"
       ? "Cancelled"
-      : voice.state === "error"
+      : voiceState === "error"
       ? "Error"
       : reply
       ? "Answer"
@@ -436,21 +499,24 @@ export default function AgentStage({
       : "Ready";
 
   const deckCaption =
-    voice.state === "listening"
-      ? voice.interimTranscript || agentCaption
+    voiceState === "listening"
+      ? interimTranscript || agentCaption
       : agentCaption;
 
   const pttText =
-    voice.state === "listening"
+    voiceState === "listening"
       ? "Stop listening"
-      : voice.state === "thinking"
+      : voiceState === "thinking"
       ? "Cancel"
-      : voice.state === "speaking"
+      : voiceState === "speaking"
       ? "Interrupt"
       : "Push to talk";
 
   return (
     <div>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
       {/* Hero: the day's headline | the voice line */}
       <section className="hero-grid" aria-label="Voice brief">
         <div className="verdict-card">
@@ -488,15 +554,15 @@ export default function AgentStage({
             <button
               type="button"
               className="ptt-btn"
-              data-mode={voice.state}
+              data-mode={voiceState}
               onClick={() => {
-                if (voice.state === "thinking") {
+                if (voiceState === "thinking") {
                   cancelActiveQuery();
                   return;
                 }
-                void voice.toggleListening();
+                void toggleListening();
               }}
-              aria-pressed={voice.state === "listening"}
+              aria-pressed={voiceState === "listening"}
             >
               <span className="ptt-dot" aria-hidden="true" />
               {pttText}
@@ -539,18 +605,19 @@ export default function AgentStage({
             >
               Shortcuts: {shortcutsEnabled ? "On" : "Off"}
             </button>
-            {!voice.recognitionSupported && (
+            {!recognitionSupported && (
               <span>Typing only, no microphone in this browser</span>
             )}
           </div>
         </div>
 
         <VoiceDeck
-          state={voice.state}
-          level={voice.level}
+          state={voiceState}
+          getLevel={getLevel}
+          subscribeLevel={subscribeLevel}
           speakerTag={speakerTag}
           caption={deckCaption}
-          notice={voice.notice}
+          notice={voiceNotice}
           line={voiceLine}
           shortcutsEnabled={shortcutsEnabled}
           onReadToggle={readBriefAloud}
@@ -718,8 +785,8 @@ export default function AgentStage({
       ) : (
         <div className="brief-grid">
           {visibleInsights.map((item, idx) => {
-            const isReading = activeItemId === item.id && voice.state === "speaking";
-            const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voice.state === "speaking";
+            const isReading = activeItemId === item.id && voiceState === "speaking";
+            const isDimmed = Boolean(activeItemId) && activeItemId !== item.id && voiceState === "speaking";
             const teamLabel = item.employees.map((n) => empMeta[n]?.team).find(Boolean);
             const firstQuote = item.evidence[0]?.quote;
             const href = `/items/${item.id}?date=${encodeURIComponent(date)}`;

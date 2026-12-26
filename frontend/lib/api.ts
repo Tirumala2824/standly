@@ -47,21 +47,31 @@ export async function getJSONOr<T>(path: string, cookieHeader: string, fallback:
   }
 }
 
-type SendOptions = { signal?: AbortSignal };
-type SendResult<T> = { ok: boolean; status: number; aborted?: boolean; data: T | { detail: string } };
+type SendResult<T> = { ok: boolean; status: number; data: T | { detail: string } };
+export type SendOptions = { signal?: AbortSignal };
 
-function combineSignals(callerSignal?: AbortSignal): AbortSignal {
-  const timeoutSignal = AbortSignal.timeout(CLIENT_TIMEOUT_MS);
-  if (!callerSignal) return timeoutSignal;
+function createAbortError(reason?: unknown): Error {
+  if (reason instanceof Error && reason.name === "AbortError") return reason;
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+function buildRequestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeoutSignal;
   if (typeof AbortSignal.any === "function") {
-    return AbortSignal.any([callerSignal, timeoutSignal]);
+    return AbortSignal.any([signal, timeoutSignal]);
   }
   const controller = new AbortController();
   const onAbort = () => controller.abort();
-  if (callerSignal.aborted || timeoutSignal.aborted) {
+  if (signal.aborted || timeoutSignal.aborted) {
     controller.abort();
   } else {
-    callerSignal.addEventListener("abort", onAbort, { once: true });
+    signal.addEventListener("abort", onAbort, { once: true });
     timeoutSignal.addEventListener("abort", onAbort, { once: true });
   }
   return controller.signal;
@@ -73,6 +83,9 @@ async function send<T>(
   body?: unknown,
   options?: SendOptions
 ): Promise<SendResult<T>> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal.reason);
+  }
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const csrf = readCsrfToken();
   if (csrf) headers["X-CSRF-Token"] = csrf;
@@ -82,18 +95,16 @@ async function send<T>(
       credentials: "include",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: combineSignals(options?.signal),
+      signal: buildRequestSignal(CLIENT_TIMEOUT_MS, options?.signal),
     });
     const data = await res.json().catch(() => ({}));
+    if (options?.signal?.aborted) {
+      throw createAbortError(options.signal.reason);
+    }
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
     if (options?.signal?.aborted) {
-      return {
-        ok: false,
-        status: 499,
-        aborted: true,
-        data: { detail: "Request cancelled." },
-      };
+      throw createAbortError(err);
     }
     const isTimeout =
       err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
