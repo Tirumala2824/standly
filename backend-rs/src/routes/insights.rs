@@ -36,87 +36,99 @@ pub async fn compute_scoped_insights(
     allowed_names: &HashSet<String>,
     allowed_ids: &HashSet<i64>,
 ) -> AppResult<Vec<Insight>> {
-    let (updates_json, names_map) =
+    let (dep_updates_json, dep_names_map) =
         standly_storage::updates::list_updates_for_ai(&state.pool, as_of).await?;
 
     let mut candidates: Vec<Insight> = Vec::new();
 
-    let mut dep_input = HashMap::new();
-    dep_input.insert("updates".into(), Value::Array(updates_json.clone()));
-    dep_input.insert(
-        "names".into(),
-        Value::Object(names_map.clone().into_iter().collect()),
-    );
-    dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
-    match state
-        .ai
-        .execute_skill(
-            "dependency-detection",
-            &SkillExecuteRequest {
-                input: dep_input,
-                config: None,
-                context: None,
-            },
-        )
-        .await
-    {
-        Ok(dep_res) => {
-            if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
-                        candidates.push(ins);
+    if !dep_updates_json.is_empty() {
+        let mut dep_input = HashMap::new();
+        dep_input.insert("updates".into(), Value::Array(dep_updates_json));
+        dep_input.insert(
+            "names".into(),
+            Value::Object(dep_names_map.into_iter().collect()),
+        );
+        dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
+        match state
+            .ai
+            .execute_skill(
+                "dependency-detection",
+                &SkillExecuteRequest {
+                    input: dep_input,
+                    config: None,
+                    context: None,
+                },
+            )
+            .await
+        {
+            Ok(dep_res) => {
+                if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
+                            candidates.push(ins);
+                        }
                     }
                 }
             }
-        }
-        Err(err) => {
-            tracing::warn!(
-                route = "compute_scoped_insights",
-                skill = "dependency-detection",
-                as_of = %as_of,
-                error = %err,
-                "ai-service skill execution failed; skipping dependency insights"
-            );
+            Err(err) => {
+                tracing::warn!(
+                    route = "compute_scoped_insights",
+                    skill = "dependency-detection",
+                    as_of = %as_of,
+                    error = %err,
+                    "ai-service skill execution failed; skipping dependency insights"
+                );
+            }
         }
     }
 
-    let mut blk_input = HashMap::new();
-    blk_input.insert("updates".into(), Value::Array(updates_json));
-    blk_input.insert(
-        "names".into(),
-        Value::Object(names_map.into_iter().collect()),
-    );
-    match state
-        .ai
-        .execute_skill(
-            "blocker-clustering",
-            &SkillExecuteRequest {
-                input: blk_input,
-                config: None,
-                context: None,
-            },
+    let (blocker_updates_json, blocker_names_map) =
+        standly_storage::updates::list_updates_for_blocker_clustering(
+            &state.pool,
+            as_of,
+            allowed_ids,
         )
-        .await
-    {
-        Ok(blk_res) => {
-            if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
-                for rb in arr {
-                    if let Some(ins) =
-                        standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
-                    {
-                        candidates.push(ins);
+        .await?;
+
+    if !blocker_updates_json.is_empty() {
+        let mut blk_input = HashMap::new();
+        blk_input.insert("updates".into(), Value::Array(blocker_updates_json));
+        blk_input.insert(
+            "names".into(),
+            Value::Object(blocker_names_map.into_iter().collect()),
+        );
+        match state
+            .ai
+            .execute_skill(
+                "blocker-clustering",
+                &SkillExecuteRequest {
+                    input: blk_input,
+                    config: None,
+                    context: None,
+                },
+            )
+            .await
+        {
+            Ok(blk_res) => {
+                if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
+                    for rb in arr {
+                        if let Some(ins) =
+                            standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
+                        {
+                            candidates.push(ins);
+                        }
                     }
                 }
             }
-        }
-        Err(err) => {
-            tracing::warn!(
-                route = "compute_scoped_insights",
-                skill = "blocker-clustering",
-                as_of = %as_of,
-                error = %err,
-                "ai-service skill execution failed; skipping recurring blocker insights"
-            );
+            Err(err) => {
+                tracing::warn!(
+                    route = "compute_scoped_insights",
+                    skill = "blocker-clustering",
+                    as_of = %as_of,
+                    error = %err,
+                    "ai-service skill execution failed; skipping recurring blocker insights"
+                );
+            }
         }
     }
 

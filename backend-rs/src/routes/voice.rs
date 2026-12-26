@@ -6,7 +6,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use standly_domain::{AgentReply, SkillExecuteRequest, VoiceQueryRequest, VoiceStatusResponse};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::auth::rbac::{self, ApiAuthUser};
 use crate::db::audit_log;
@@ -60,9 +60,22 @@ async fn voice_query(
         false,
     )
     .await?;
+    let mut cited_update_ids: HashSet<i64> = HashSet::new();
+    for ins in &insights {
+        for ev in &ins.evidence {
+            cited_update_ids.insert(ev.update_id);
+        }
+    }
+    for c in &commits {
+        if let Some(uid) = c.source_update_id {
+            cited_update_ids.insert(uid);
+        }
+    }
     let updates = standly_storage::updates::list_scoped_updates_for_voice(
         &state.pool,
         &dir.allowed_backend_ids,
+        &day,
+        &cited_update_ids,
     )
     .await?;
 

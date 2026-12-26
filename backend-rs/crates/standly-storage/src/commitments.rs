@@ -16,30 +16,40 @@ pub async fn fetch_commitments(
     filter_emp: Option<i64>,
     include_events: bool,
 ) -> AppResult<Vec<Commitment>> {
-    let rows = sqlx::query(
+    if allowed_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let (emp_clause, emp_ids): (String, Vec<i64>) = if let Some(feid) = filter_emp {
+        if !allowed_ids.contains(&feid) {
+            return Ok(Vec::new());
+        }
+        ("c.employee_id = ?".to_string(), vec![feid])
+    } else {
+        let mut ids: Vec<i64> = allowed_ids.iter().copied().collect();
+        ids.sort_unstable();
+        let placeholders = vec!["?"; ids.len()].join(",");
+        (format!("c.employee_id IN ({placeholders})"), ids)
+    };
+
+    let sql = format!(
         "SELECT c.*, e.name AS employee_name, u.update_date AS source_date
          FROM commitments c
          JOIN employees e ON e.id = c.employee_id
          LEFT JOIN updates u ON u.id = c.source_update_id
          WHERE (u.update_date IS NULL OR u.update_date <= ?)
-         ORDER BY c.employee_id, c.id",
-    )
-    .bind(as_of)
-    .fetch_all(pool)
-    .await
-    .map_err(map_sqlx_err)?;
+           AND {emp_clause}
+         ORDER BY c.employee_id, c.id"
+    );
+    let mut q = sqlx::query(&sql).bind(as_of);
+    for id in &emp_ids {
+        q = q.bind(*id);
+    }
+    let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
 
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         let eid: i64 = r.get("employee_id");
-        if !allowed_ids.contains(&eid) {
-            continue;
-        }
-        if let Some(feid) = filter_emp {
-            if eid != feid {
-                continue;
-            }
-        }
         let cid: i64 = r.get("id");
         let status: String = r.get("status");
         let expected: Option<String> = r.get("expected_date");
