@@ -83,6 +83,19 @@
           },
           "updatedAt": {
             "type": "string"
+          },
+          "linkedEmployeeId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "linkedEmployeeName": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1558,6 +1571,52 @@
           },
           "passcode": {
             "type": "string"
+          },
+          "standupProfile": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateAccountStandupProfile"
+              }
+            ]
+          }
+        }
+      },
+      "CreateAccountStandupProfile": {
+        "type": "object",
+        "required": [
+          "phone"
+        ],
+        "properties": {
+          "phone": {
+            "type": "string"
+          },
+          "consent": {
+            "type": "boolean"
+          },
+          "callingWindowStart": {
+            "type": "string"
+          },
+          "callingWindowEnd": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -1633,6 +1692,12 @@
             "type": "string"
           },
           "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account_id": {
             "type": [
               "string",
               "null"
@@ -2201,6 +2266,12 @@
               "null"
             ],
             "format": "int64"
+          },
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2277,6 +2348,12 @@
           "team_id": {
             "type": "integer",
             "format": "int64"
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -4588,6 +4665,12 @@
             ]
           },
           "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account_id": {
             "type": [
               "string",
               "null"

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 const INIT_SQL: &str = include_str!("../../../migrations/001_init.sql");
 const CONNECTOR_SCOPING_SQL: &str = include_str!("../../../migrations/002_connector_scoping.sql");
+const EMPLOYEE_ACCOUNT_LINK_SQL: &str =
+    include_str!("../../../migrations/003_employee_account_link.sql");
 
 pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     if let Some(parent) = db_path.parent() {
@@ -94,6 +96,66 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .await?;
     }
 
+    let applied_003: Option<(String,)> = sqlx::query_as(
+        "SELECT version FROM schema_migrations WHERE version = '003_employee_account_link'",
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    if applied_003.is_none() {
+        let emp_cols: Vec<(String,)> =
+            sqlx::query_as("SELECT name FROM pragma_table_info('employees')")
+                .fetch_all(pool)
+                .await?;
+        let emp_col_names: std::collections::HashSet<String> =
+            emp_cols.into_iter().map(|(c,)| c).collect();
+        if !emp_col_names.contains("account_id") {
+            sqlx::raw_sql(EMPLOYEE_ACCOUNT_LINK_SQL)
+                .execute(pool)
+                .await?;
+        } else {
+            sqlx::query(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_account_id
+                 ON employees(account_id)
+                 WHERE account_id IS NOT NULL",
+            )
+            .execute(pool)
+            .await?;
+            backfill_employee_account_links(pool).await?;
+        }
+        sqlx::query(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('003_employee_account_link')",
+        )
+        .execute(pool)
+        .await?;
+    }
+
+    Ok(())
+}
+
+pub async fn backfill_employee_account_links(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE employees
+         SET account_id = (
+             SELECT a.id
+             FROM auth_accounts a
+             WHERE lower(trim(a.name)) = lower(trim(employees.name))
+               AND (SELECT COUNT(*) FROM auth_accounts a2 WHERE lower(trim(a2.name)) = lower(trim(employees.name))) = 1
+               AND (SELECT COUNT(*) FROM employees e2 WHERE lower(trim(e2.name)) = lower(trim(employees.name))) = 1
+               AND NOT EXISTS (SELECT 1 FROM employees e3 WHERE e3.account_id = a.id)
+         )
+         WHERE account_id IS NULL
+           AND EXISTS (
+             SELECT 1
+             FROM auth_accounts a
+             WHERE lower(trim(a.name)) = lower(trim(employees.name))
+               AND (SELECT COUNT(*) FROM auth_accounts a2 WHERE lower(trim(a2.name)) = lower(trim(employees.name))) = 1
+               AND (SELECT COUNT(*) FROM employees e2 WHERE lower(trim(e2.name)) = lower(trim(employees.name))) = 1
+               AND NOT EXISTS (SELECT 1 FROM employees e3 WHERE e3.account_id = a.id)
+           )",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

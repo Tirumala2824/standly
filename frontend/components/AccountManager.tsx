@@ -11,10 +11,12 @@ export default function AccountManager({
   accounts,
   roles,
   currentUserId,
+  canManageTeam = false,
 }: {
   accounts: AccountView[];
   roles: ResolvedRole[];
   currentUserId: string;
+  canManageTeam?: boolean;
 }) {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -23,6 +25,11 @@ export default function AccountManager({
   const [team, setTeam] = useState("");
   const [roleId, setRoleId] = useState(roles[0]?.id ?? "team");
   const [passcode, setPasscode] = useState("");
+  const [enrollStandup, setEnrollStandup] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [callingWindowStart, setCallingWindowStart] = useState("10:00");
+  const [callingWindowEnd, setCallingWindowEnd] = useState("18:00");
+  const [callConsent, setCallConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [resetTarget, setResetTarget] = useState<string | null>(null);
@@ -33,27 +40,56 @@ export default function AccountManager({
 
   async function onCreate(ev: React.FormEvent) {
     ev.preventDefault();
+    if (enrollStandup) {
+      if (phone.trim().length < 6) {
+        setMsg({ kind: "err", text: "Valid phone number is required for standup participants." });
+        return;
+      }
+      if (!callingWindowStart || !callingWindowEnd || callingWindowStart >= callingWindowEnd) {
+        setMsg({ kind: "err", text: "Calling window start time must be earlier than end time." });
+        return;
+      }
+    }
     setBusy(true);
     setMsg(null);
     try {
-      const res = await postJSON<{ account: AccountView }>("/api/accounts", {
+      const payload: Record<string, unknown> = {
         name,
         email,
         title,
         team,
         roleId,
         passcode,
-      });
+      };
+      if (enrollStandup) {
+        payload.standupProfile = {
+          phone: phone.trim(),
+          callingWindowStart,
+          callingWindowEnd,
+          consent: callConsent,
+        };
+      }
+      const res = await postJSON<{ account: AccountView }>("/api/accounts", payload);
       if (!res.ok) {
         setMsg({ kind: "err", text: errorText(res.data, "Could not create account") });
         return;
       }
-      setMsg({ kind: "ok", text: `Created account for ${email}.` });
+      setMsg({
+        kind: "ok",
+        text: enrollStandup
+          ? `Created account and linked standup profile for ${email}.`
+          : `Created account for ${email}.`,
+      });
       setName("");
       setEmail("");
       setTitle("");
       setTeam("");
       setPasscode("");
+      setEnrollStandup(false);
+      setPhone("");
+      setCallingWindowStart("10:00");
+      setCallingWindowEnd("18:00");
+      setCallConsent(false);
       router.refresh();
     } finally {
       setBusy(false);
@@ -187,9 +223,65 @@ export default function AccountManager({
               />
             </label>
           </div>
+          {canManageTeam ? (
+            <div className="stack-sm">
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={enrollStandup}
+                  onChange={(e) => setEnrollStandup(e.target.checked)}
+                />{" "}
+                Also enroll as standup participant (creates linked voice standup profile in one step)
+              </label>
+              {enrollStandup ? (
+                <div className="form-grid">
+                  <label className="field-label">
+                    Phone
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      required
+                    />
+                  </label>
+                  <label className="field-label">
+                    Calling window start
+                    <input
+                      type="time"
+                      value={callingWindowStart}
+                      onChange={(e) => setCallingWindowStart(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field-label">
+                    Calling window end
+                    <input
+                      type="time"
+                      value={callingWindowEnd}
+                      onChange={(e) => setCallingWindowEnd(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={callConsent}
+                      onChange={(e) => setCallConsent(e.target.checked)}
+                    />{" "}
+                    Explicit consent to voice standup calls
+                  </label>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <div>
             <button type="submit" className="btn-ink" disabled={busy}>
-              {busy ? "Creating…" : "Create account"}
+              {busy
+                ? "Creating…"
+                : enrollStandup
+                  ? "Create account & standup profile"
+                  : "Create account"}
             </button>
           </div>
         </form>
@@ -214,12 +306,20 @@ export default function AccountManager({
                       <span className="side-title">
                         {a.name}{" "}
                         {role ? <RoleTag label={role.label} tone={role.tone} /> : <Tag tone="quiet">{a.roleId}</Tag>}{" "}
-                        {a.active ? <Tag tone="pos">Active</Tag> : <Tag tone="neg">Deactivated</Tag>}
-                        {isSelf ? <Tag tone="quiet">You</Tag> : null}
+                        {a.active ? <Tag tone="pos">Active</Tag> : <Tag tone="neg">Deactivated</Tag>}{" "}
+                        {a.linkedEmployeeId ? (
+                          <Tag tone="pos">Standup linked</Tag>
+                        ) : (
+                          <Tag tone="quiet">Account only</Tag>
+                        )}
+                        {isSelf ? <> <Tag tone="quiet">You</Tag></> : null}
                       </span>
                       <span className="side-sub">
                         <span className="mono">{a.email}</span> · {a.title}
                         {a.team ? ` · ${a.team}` : ""}
+                        {a.linkedEmployeeName && a.linkedEmployeeName !== a.name
+                          ? ` · Roster: ${a.linkedEmployeeName}`
+                          : ""}
                       </span>
                     </div>
                     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

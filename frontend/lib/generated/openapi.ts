@@ -26,6 +26,9 @@ export interface components {
             source: string;
             createdAt: string;
             updatedAt: string;
+            /** Format: int64 */
+            linkedEmployeeId?: number | null;
+            linkedEmployeeName?: string | null;
         };
         AccountsListResponse: {
             accounts: components["schemas"]["AccountView"][];
@@ -379,6 +382,18 @@ export interface components {
             team?: string;
             roleId: string;
             passcode: string;
+            standupProfile?: null | components["schemas"]["CreateAccountStandupProfile"];
+        };
+        CreateAccountStandupProfile: {
+            phone: string;
+            consent?: boolean;
+            callingWindowStart?: string;
+            callingWindowEnd?: string;
+            timezone?: string;
+            language?: string;
+            role?: string | null;
+            /** Format: int64 */
+            teamId?: number;
         };
         CreateConnectorRequest: {
             kind: string;
@@ -397,6 +412,7 @@ export interface components {
             name: string;
             phone: string;
             role?: string | null;
+            account_id?: string | null;
             /** Format: int64 */
             team_id?: number;
             consent?: boolean;
@@ -527,6 +543,7 @@ export interface components {
             callingWindow?: string | null;
             /** Format: int64 */
             backendEmployeeId?: number | null;
+            accountId?: string | null;
         };
         /** @enum {string} */
         DismissReason: "not_a_dependency" | "not_a_blocker" | "already_resolved" | "wrong_person" | "wrong_commitment" | "duplicate" | "wrong_recommendation" | "other";
@@ -544,6 +561,7 @@ export interface components {
             id: number;
             /** Format: int64 */
             team_id: number;
+            account_id?: string | null;
             name: string;
             phone: string;
             role?: string | null;
@@ -1094,6 +1112,7 @@ export interface components {
             name?: string | null;
             phone?: string | null;
             role?: string | null;
+            account_id?: string | null;
             consent?: boolean | null;
             calling_window_start?: string | null;
             calling_window_end?: string | null;

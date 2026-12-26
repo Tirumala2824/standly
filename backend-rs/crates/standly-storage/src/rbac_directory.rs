@@ -52,7 +52,10 @@ fn evaluate_visibility(actor: &AuthUser, target: &DirectoryUser) -> (bool, Optio
             {
                 return (true, None);
             }
-            if target.name.eq_ignore_ascii_case(&actor.name) {
+            if target.account_id.as_deref() == Some(actor.account_id.as_str())
+                || target.id == actor.account_id
+                || target.name.eq_ignore_ascii_case(&actor.name)
+            {
                 return (true, None);
             }
             (
@@ -73,7 +76,10 @@ fn evaluate_visibility(actor: &AuthUser, target: &DirectoryUser) -> (bool, Optio
             )
         }
         _ => {
-            if target.name.eq_ignore_ascii_case(&actor.name) {
+            if target.account_id.as_deref() == Some(actor.account_id.as_str())
+                || target.id == actor.account_id
+                || target.name.eq_ignore_ascii_case(&actor.name)
+            {
                 (true, None)
             } else {
                 (
@@ -123,7 +129,10 @@ pub async fn build_directory(pool: &SqlitePool, actor: &AuthUser) -> AppResult<D
         })
     };
 
-    let mut merged: HashMap<String, DirectoryUser> = HashMap::new();
+    let mut entries: Vec<DirectoryUser> = Vec::new();
+    let mut by_account_id: HashMap<String, usize> = HashMap::new();
+    let mut unlinked_by_name: HashMap<String, usize> = HashMap::new();
+
     let emp_rows = sqlx::query("SELECT * FROM employees ORDER BY id")
         .fetch_all(pool)
         .await
@@ -136,27 +145,33 @@ pub async fn build_directory(pool: &SqlitePool, actor: &AuthUser) -> AppResult<D
         let consent: i64 = row.get("consent");
         let cw_start: String = row.get("calling_window_start");
         let cw_end: String = row.get("calling_window_end");
+        let emp_account_id: Option<String> = row.get("account_id");
         let matched = classify(role_opt.as_deref());
-        merged.insert(
-            name.trim().to_lowercase(),
-            DirectoryUser {
-                id: format!("emp-{id}"),
-                name,
-                title: role_opt.clone().unwrap_or_else(|| matched.label.clone()),
-                team: parse_team(role_opt.as_deref()),
-                role_id: matched.id,
-                role_label: matched.label,
-                role_group: matched.group,
-                role_tier: matched.tier,
-                role_tone: matched.tone,
-                source: "backend_api".into(),
-                email: None,
-                phone: Some(phone),
-                consent: Some(consent != 0),
-                calling_window: Some(format!("{cw_start}–{cw_end}")),
-                backend_employee_id: Some(id),
-            },
-        );
+        let idx = entries.len();
+        let name_key = name.trim().to_lowercase();
+        entries.push(DirectoryUser {
+            id: format!("emp-{id}"),
+            name,
+            title: role_opt.clone().unwrap_or_else(|| matched.label.clone()),
+            team: parse_team(role_opt.as_deref()),
+            role_id: matched.id,
+            role_label: matched.label,
+            role_group: matched.group,
+            role_tier: matched.tier,
+            role_tone: matched.tone,
+            source: "backend_api".into(),
+            email: None,
+            phone: Some(phone),
+            consent: Some(consent != 0),
+            calling_window: Some(format!("{cw_start}–{cw_end}")),
+            backend_employee_id: Some(id),
+            account_id: emp_account_id.clone(),
+        });
+        if let Some(aid) = emp_account_id {
+            by_account_id.insert(aid, idx);
+        } else {
+            unlinked_by_name.entry(name_key).or_insert(idx);
+        }
     }
 
     let acc_rows = sqlx::query(
@@ -177,7 +192,12 @@ pub async fn build_directory(pool: &SqlitePool, actor: &AuthUser) -> AppResult<D
             .cloned()
             .unwrap_or_else(|| classify(Some(&title)));
         let key = name.trim().to_lowercase();
-        if let Some(existing) = merged.get_mut(&key) {
+        let existing_idx = by_account_id
+            .get(&aid)
+            .copied()
+            .or_else(|| unlinked_by_name.remove(&key));
+        if let Some(idx) = existing_idx {
+            let existing = &mut entries[idx];
             let take_acc_role = r.tier >= existing.role_tier;
             existing.email = Some(email);
             existing.source = "both".into();
@@ -192,30 +212,28 @@ pub async fn build_directory(pool: &SqlitePool, actor: &AuthUser) -> AppResult<D
                 existing.team = team;
             }
         } else {
-            merged.insert(
-                key,
-                DirectoryUser {
-                    id: aid,
-                    name,
-                    title,
-                    team,
-                    role_id: r.id,
-                    role_label: r.label,
-                    role_group: r.group,
-                    role_tier: r.tier,
-                    role_tone: r.tone,
-                    source: "policy_directory".into(),
-                    email: Some(email),
-                    phone: None,
-                    consent: None,
-                    calling_window: None,
-                    backend_employee_id: None,
-                },
-            );
+            entries.push(DirectoryUser {
+                id: aid.clone(),
+                name,
+                title,
+                team,
+                role_id: r.id,
+                role_label: r.label,
+                role_group: r.group,
+                role_tier: r.tier,
+                role_tone: r.tone,
+                source: "policy_directory".into(),
+                email: Some(email),
+                phone: None,
+                consent: None,
+                calling_window: None,
+                backend_employee_id: None,
+                account_id: Some(aid),
+            });
         }
     }
 
-    let mut all_users: Vec<DirectoryUser> = merged.into_values().collect();
+    let mut all_users: Vec<DirectoryUser> = entries;
     all_users.sort_by(|a, b| {
         b.role_tier
             .cmp(&a.role_tier)

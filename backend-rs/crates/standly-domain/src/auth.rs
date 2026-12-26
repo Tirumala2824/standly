@@ -111,6 +111,8 @@ pub struct DirectoryUser {
     pub calling_window: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backend_employee_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -271,6 +273,10 @@ pub struct AccountView {
     pub source: String,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_employee_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_employee_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -285,6 +291,48 @@ pub struct AccountSingleResponse {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct CreateAccountStandupProfile {
+    pub phone: String,
+    #[serde(default)]
+    pub consent: bool,
+    #[serde(
+        default = "default_account_calling_window_start",
+        alias = "calling_window_start"
+    )]
+    pub calling_window_start: String,
+    #[serde(
+        default = "default_account_calling_window_end",
+        alias = "calling_window_end"
+    )]
+    pub calling_window_end: String,
+    #[serde(default = "default_account_timezone")]
+    pub timezone: String,
+    #[serde(default = "default_account_language")]
+    pub language: String,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default = "default_account_team_id", alias = "team_id")]
+    pub team_id: i64,
+}
+
+fn default_account_calling_window_start() -> String {
+    "10:00".into()
+}
+fn default_account_calling_window_end() -> String {
+    "18:00".into()
+}
+fn default_account_timezone() -> String {
+    "Asia/Kolkata".into()
+}
+fn default_account_language() -> String {
+    "en".into()
+}
+fn default_account_team_id() -> i64 {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateAccountRequest {
     pub name: String,
     pub email: String,
@@ -293,6 +341,8 @@ pub struct CreateAccountRequest {
     pub team: String,
     pub role_id: String,
     pub passcode: String,
+    #[serde(default, alias = "standup_profile")]
+    pub standup_profile: Option<CreateAccountStandupProfile>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]

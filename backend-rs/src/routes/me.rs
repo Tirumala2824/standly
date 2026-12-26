@@ -52,11 +52,7 @@ async fn my_check_in(
     ApiAuthUser(user): ApiAuthUser,
     Json(body): Json<CheckInIn>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
-    let emp = sqlx::query("SELECT id, name FROM employees WHERE lower(name) = lower(?)")
-        .bind(&user.name)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("No engineer record is linked to this account".into()))?;
+    let emp = standly_storage::me::find_self_employee(&state.pool, &user).await?;
     let emp_id: i64 = emp.get("id");
     let emp_name: String = emp.get("name");
     let today = state.config.today_ist();

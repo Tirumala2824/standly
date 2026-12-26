@@ -2852,3 +2852,628 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_migration_003_idempotent_and_unambiguous_backfill() {
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::SqlitePool;
+    use std::str::FromStr;
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("legacy.db");
+    let url = format!("sqlite://{}", db_path.to_string_lossy());
+    let opts = SqliteConnectOptions::from_str(&url)
+        .unwrap()
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = SqlitePool::connect_with(opts).await.unwrap();
+
+    // Simulate a pre-003 database (001_init + 002_connector_scoping, without account_id on employees)
+    let init_sql = include_str!("../migrations/001_init.sql");
+    let mig_002 = include_str!("../migrations/002_connector_scoping.sql");
+    sqlx::raw_sql(init_sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(mig_002).execute(&pool).await.unwrap();
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('002_connector_scoping')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query("INSERT INTO roles (id, label, role_group, tier, scope) VALUES ('team', 'Engineer', 'engineering', 20, 'self')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let hash = hash_passcode("secret-pass-1").unwrap();
+    // Unambiguous pair: "Kiran Rao"
+    sqlx::query("INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash) VALUES ('acc-kiran', 'Kiran Rao', 'kiran@example.com', 'Engineer', 'Core', 'team', ?)")
+        .bind(&hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO employees (team_id, name, phone, role) VALUES (1, 'kiran rao', '+919999000001', 'Engineer · Core')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Ambiguous pair: two accounts named "Alex Kim"
+    sqlx::query("INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash) VALUES ('acc-alex-1', 'Alex Kim', 'alex1@example.com', 'Engineer', 'Core', 'team', ?)")
+        .bind(&hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash) VALUES ('acc-alex-2', 'Alex Kim', 'alex2@example.com', 'Engineer', 'Core', 'team', ?)")
+        .bind(&hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO employees (team_id, name, phone, role) VALUES (1, 'Alex Kim', '+919999000002', 'Engineer · Core')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Run migrations twice to verify idempotency
+    standly_storage::db::run_migrations(&pool).await.unwrap();
+    standly_storage::db::run_migrations(&pool).await.unwrap();
+
+    let kiran_link: Option<String> =
+        sqlx::query_scalar("SELECT account_id FROM employees WHERE lower(name) = 'kiran rao'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kiran_link.as_deref(), Some("acc-kiran"));
+
+    let alex_link: Option<String> =
+        sqlx::query_scalar("SELECT account_id FROM employees WHERE lower(name) = 'alex kim'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        alex_link, None,
+        "ambiguous duplicate names must not be auto-linked"
+    );
+}
+
+#[tokio::test]
+async fn test_unified_account_standup_provisioning_atomic_and_rbac() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+
+    let (bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // 1. Validation failure (invalid calling window) rolls back both auth_accounts and employees
+    let bad_window_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Rollback Test",
+                        "email": "rollback@technova.example",
+                        "title": "Backend Engineer",
+                        "team": "Platform",
+                        "roleId": "team",
+                        "passcode": "rollback-pass-123",
+                        "standupProfile": {
+                            "phone": "+919876543210",
+                            "callingWindowStart": "18:00",
+                            "callingWindowEnd": "10:00",
+                            "consent": true
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_window_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let rollback_acc: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM auth_accounts WHERE email = 'rollback@technova.example'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    let rollback_emp: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM employees WHERE name = 'Rollback Test'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(rollback_acc, 0);
+    assert_eq!(rollback_emp, 0);
+
+    // 2. Successful unified provisioning creates both rows linked by account_id, default consent = false
+    let ok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Meera Iyer",
+                        "email": "meera.iyer@technova.example",
+                        "title": "Senior Engineer",
+                        "team": "Platform",
+                        "roleId": "team",
+                        "passcode": "meera-pass-123",
+                        "standupProfile": {
+                            "phone": "+919876543211",
+                            "callingWindowStart": "09:30",
+                            "callingWindowEnd": "17:30"
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::CREATED);
+    let created = body_json(ok_res).await;
+    let acc_id = created["account"]["id"].as_str().unwrap().to_string();
+    let emp_id = created["account"]["linkedEmployeeId"].as_i64().unwrap();
+    assert_eq!(created["account"]["linkedEmployeeName"], "Meera Iyer");
+
+    let (db_account_id, db_consent): (Option<String>, i64) =
+        sqlx::query_as("SELECT account_id, consent FROM employees WHERE id = ?")
+            .bind(emp_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(db_account_id.as_deref(), Some(acc_id.as_str()));
+    assert_eq!(db_consent, 0, "voice call consent must default to false");
+
+    // Audit log must record link creation without passcode or phone number
+    let audit_rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT action, detail FROM audit_log WHERE target_id = ? OR target_id = ?")
+            .bind(&acc_id)
+            .bind(emp_id.to_string())
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    assert!(audit_rows
+        .iter()
+        .any(|(action, detail)| action == "account_employee_linked"
+            && detail.as_deref() == Some(&format!("account_id={acc_id}"))));
+    for (_, detail) in &audit_rows {
+        if let Some(d) = detail {
+            assert!(!d.contains("meera-pass-123"));
+            assert!(!d.contains("+919876543211"));
+        }
+    }
+
+    // 3. Create a custom role with accounts:manage ONLY (no team:manage)
+    let role_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "account_only_admin",
+                        "label": "Account Admin",
+                        "group": "custom",
+                        "tier": 70,
+                        "scope": "all",
+                        "visibleRoleIds": ["*"],
+                        "permissions": ["accounts:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(role_res.status(), StatusCode::CREATED);
+
+    let admin_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Accounts Only",
+                        "email": "accadmin@technova.example",
+                        "title": "IT Admin",
+                        "team": "IT",
+                        "roleId": "account_only_admin",
+                        "passcode": "accadmin-pass-123"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_res.status(), StatusCode::CREATED);
+
+    let (acc_admin_bearer, _, _, _) =
+        login_as(&app, "accadmin@technova.example", "accadmin-pass-123").await;
+
+    // Attempting unified creation without team:manage returns 403
+    let forbidden_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {acc_admin_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Blocked Standup",
+                        "email": "blocked.standup@technova.example",
+                        "title": "Engineer",
+                        "team": "Platform",
+                        "roleId": "team",
+                        "passcode": "blocked-pass-123",
+                        "standupProfile": {
+                            "phone": "+919876543212",
+                            "consent": false
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbidden_res.status(), StatusCode::FORBIDDEN);
+
+    // Account-only creation still succeeds for accounts:manage admin
+    let acct_only_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {acc_admin_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Viewer Only",
+                        "email": "viewer.only@technova.example",
+                        "title": "VP Product",
+                        "team": "Product",
+                        "roleId": "team",
+                        "passcode": "viewer-pass-123"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(acct_only_res.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn test_renamed_linked_account_preserves_me_and_dedupes_directory() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Create unified account + standup profile
+    let create_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Neha Kulkarni",
+                        "email": "neha.k@technova.example",
+                        "title": "Staff Engineer",
+                        "team": "Platform",
+                        "roleId": "team",
+                        "passcode": "neha-pass-123",
+                        "standupProfile": {
+                            "phone": "+919876543215",
+                            "callingWindowStart": "10:00",
+                            "callingWindowEnd": "17:00",
+                            "consent": true
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let created = body_json(create_res).await;
+    let acc_id = created["account"]["id"].as_str().unwrap().to_string();
+    let emp_id = created["account"]["linkedEmployeeId"].as_i64().unwrap();
+
+    // Rename the login account so auth_accounts.name != employees.name
+    let rename_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/accounts/{acc_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "name": "Neha K. Sharma" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rename_res.status(), StatusCode::OK);
+
+    // Log in as the renamed engineer and verify all /api/me* endpoints still work
+    let (neha_bearer, _, _, _) = login_as(&app, "neha.k@technova.example", "neha-pass-123").await;
+
+    let me_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me")
+                .header(header::AUTHORIZATION, format!("Bearer {neha_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_res.status(), StatusCode::OK);
+    let me_json = body_json(me_res).await;
+    assert_eq!(me_json["employee"]["id"], emp_id);
+
+    let checkin_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/check-in")
+                .header(header::AUTHORIZATION, format!("Bearer {neha_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "yesterday_update": "Finished schema migration",
+                        "today_plan": "Run integration suite",
+                        "blockers": []
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(checkin_res.status(), StatusCode::CREATED);
+
+    let consent_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/consent")
+                .header(header::AUTHORIZATION, format!("Bearer {neha_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "consent": false }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(consent_res.status(), StatusCode::OK);
+
+    let skip_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/skip-today")
+                .header(header::AUTHORIZATION, format!("Bearer {neha_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(skip_res.status(), StatusCode::OK);
+
+    let export_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me/export")
+                .header(header::AUTHORIZATION, format!("Bearer {neha_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(export_res.status(), StatusCode::OK);
+
+    let del_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/deletion-request")
+                .header(header::AUTHORIZATION, format!("Bearer {neha_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_res.status(), StatusCode::ACCEPTED);
+
+    // Directory must contain Neha ONCE with both email and calling preferences intact
+    let dir_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/auth/directory")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dir_res.status(), StatusCode::OK);
+    let dir_json = body_json(dir_res).await;
+    let matches: Vec<&Value> = dir_json["visibleUsers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| {
+            u["email"].as_str() == Some("neha.k@technova.example")
+                || u["backendEmployeeId"].as_i64() == Some(emp_id)
+        })
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "renamed linked engineer must appear exactly once in directory"
+    );
+    assert_eq!(matches[0]["email"], "neha.k@technova.example");
+    assert_eq!(matches[0]["backendEmployeeId"], emp_id);
+    assert_eq!(matches[0]["callingWindow"], "10:00–17:00");
+    assert_eq!(matches[0]["source"], "both");
+}
+
+#[tokio::test]
+async fn test_employee_account_linking_and_409_conflict() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Create an unlinked login account
+    let acc_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Devika Sen",
+                        "email": "devika.sen@technova.example",
+                        "title": "Engineer",
+                        "team": "Core",
+                        "roleId": "team",
+                        "passcode": "devika-pass-123"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(acc_res.status(), StatusCode::CREATED);
+    let acc_id = body_json(acc_res).await["account"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Link via POST /api/employees
+    let emp1_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Devika Sen",
+                        "phone": "+919876543220",
+                        "role": "Engineer · Core",
+                        "account_id": acc_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(emp1_res.status(), StatusCode::CREATED);
+    assert_eq!(body_json(emp1_res).await["account_id"], acc_id);
+
+    // Attempting to link a second employee to the same account via POST returns 409 Conflict
+    let conflict_post = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Duplicate Link",
+                        "phone": "+919876543221",
+                        "account_id": acc_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_post.status(), StatusCode::CONFLICT);
+
+    // Create an unlinked second employee, then attempt PATCH to the already-linked account -> 409
+    let emp2_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Unlinked Eng",
+                        "phone": "+919876543222"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(emp2_res.status(), StatusCode::CREATED);
+    let emp2_id = body_json(emp2_res).await["id"].as_i64().unwrap();
+
+    let conflict_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp2_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "account_id": acc_id }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_patch.status(), StatusCode::CONFLICT);
+}
