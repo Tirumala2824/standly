@@ -1,0 +1,678 @@
+/* =====================================================================
+   Verdo Carbon Desk — quiet grey-paper layout primitives
+   Exclusively reuses frontend/app/globals.css tokens.
+   Zero gradients, zero box shadows, tabular numerals throughout.
+   ===================================================================== */
+
+.skip-link {
+  box-shadow: none;
+}
+
+.topbar {
+  background: var(--bg);
+  backdrop-filter: none;
+}
+
+.topbar-inner {
+  gap: 20px;
+}
+
+.brand-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: var(--lime);
+  border: 1px solid var(--line-strong);
+  font-family: var(--f-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+
+.nav-tabs {
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+
+.nav-tab {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 13px;
+  white-space: nowrap;
+  gap: 6px;
+}
+
+.nav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-family: var(--f-mono);
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.nav-tab.active .nav-count {
+  background: var(--lime);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.desk-operator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.desk-operator strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* ---- Page header ---- */
+.verdo-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.verdo-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.verdo-eyebrow {
+  font-family: var(--f-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+
+.verdo-head h1 {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.verdo-lede {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-2);
+  max-width: 68ch;
+}
+
+.verdo-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---- KPI strip ---- */
+.verdo-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.verdo-kpi {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.verdo-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.verdo-kpi-label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+
+.verdo-kpi-value {
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.verdo-kpi[data-tone="neg"] .verdo-kpi-value a {
+  color: var(--neg-text);
+}
+
+.verdo-kpi[data-tone="warn"] .verdo-kpi-value a {
+  color: var(--warn-text);
+}
+
+.verdo-kpi[data-tone="pos"] .verdo-kpi-value a {
+  color: var(--pos-text);
+}
+
+.verdo-kpi-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* ---- Two-column overview grid ---- */
+.verdo-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.verdo-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 20px;
+  min-width: 0;
+}
+
+.verdo-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.verdo-panel-head h2 {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.verdo-panel-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.verdo-panel-link:hover {
+  color: var(--ink);
+}
+
+/* ---- Filter bar ---- */
+.verdo-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+}
+
+.verdo-filter-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.verdo-filter-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.verdo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 160px;
+}
+
+.verdo-field-search {
+  flex: 1;
+  min-width: 220px;
+  max-width: 340px;
+}
+
+.verdo-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.verdo-field input,
+.verdo-field select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 13px;
+}
+
+.verdo-pills-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.verdo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.verdo-pill:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.verdo-pill.active,
+.verdo-pill[aria-pressed="true"] {
+  background: var(--lime);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.verdo-filter-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---- Evidence link ---- */
+.evidence-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.evidence-link:hover {
+  background: var(--lime-wash);
+  text-decoration-color: var(--ink);
+}
+
+.evidence-id {
+  font-family: var(--f-mono);
+  font-size: 11px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+/* ---- Evidence detail provenance ---- */
+.provenance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px 20px;
+  margin: 0;
+}
+
+.provenance-grid dt {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.provenance-grid dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.evidence-excerpt {
+  margin: 0;
+  padding: 16px 18px;
+  border-left: 3px solid var(--ink);
+  background: var(--raised);
+  border-radius: var(--r-control);
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--ink);
+}
+
+/* ---- Approvals queue cards ---- */
+.approval-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.approval-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.approval-card[data-risk="high"] {
+  border-left: 3px solid var(--neg);
+}
+
+.approval-card[data-risk="medium"] {
+  border-left: 3px solid var(--warn);
+}
+
+.approval-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.approval-card-title {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.approval-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.approval-confirm-box {
+  padding: 12px 14px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.approval-confirm-box input {
+  height: 34px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 13px;
+}
+
+.live-banner {
+  padding: 10px 14px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--lime-wash);
+  color: var(--ink);
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+/* ---- Ask desk ---- */
+.ask-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ask-input {
+  flex: 1;
+  min-width: 240px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 14px;
+}
+
+.ask-findings {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ask-findings li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  background: var(--raised);
+}
+
+/* ---- State panels ---- */
+.verdo-state-box {
+  background: var(--surface);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-card);
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.verdo-state-box h2,
+.verdo-state-box h1 {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.verdo-state-box p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-2);
+  max-width: 60ch;
+}
+
+.verdo-skeleton-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.verdo-skeleton-row {
+  height: 14px;
+  border-radius: 4px;
+  background: var(--raised-2);
+  width: 100%;
+}
+
+.verdo-skeleton-row.short {
+  width: 58%;
+}
+
+/* ---- Compact list rows ---- */
+.compact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.compact-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.compact-list li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.compact-list li:last-child {
+  padding-bottom: 0;
+}
+
+.compact-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.compact-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.compact-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.compact-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ---- Responsive ---- */
+@media (max-width: 1120px) {
+  .desk-operator {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .verdo-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .verdo-two-col {
+    grid-template-columns: 1fr;
+  }
+  .topbar-inner {
+    flex-wrap: wrap;
+    gap: 0 16px;
+    padding: 0 16px;
+  }
+  .menu-btn {
+    display: inline-flex;
+    align-items: center;
+    margin-left: auto;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--r-control);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .topbar-nav {
+    display: none;
+    flex-basis: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 0 16px;
+  }
+  .topbar[data-menu="open"] .topbar-nav {
+    display: flex;
+  }
+  .nav-tabs {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .nav-tab {
+    height: 36px;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 640px) {
+  .verdo-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}

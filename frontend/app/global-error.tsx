@@ -1,7 +1,7 @@
 "use client";
 
 import "./globals.css";
-import "./product.css";
+import "./verdo.css";
 
 export default function GlobalError({
   error,
@@ -15,37 +15,36 @@ export default function GlobalError({
       <body>
         <header className="topbar">
           <div className="topbar-inner">
-            {/* Full-document navigation is intentional in global-error.tsx when the root layout fails */}
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-            <a href="/" className="brand">
+            <a href="/" className="brand" aria-label="Verdo home">
               <span className="brand-mark" aria-hidden="true">
                 <span />
                 <span />
                 <span />
               </span>
-              <span className="brand-word">Standly</span>
+              <span className="brand-word">Verdo</span>
             </a>
           </div>
         </header>
         <main className="shell">
-          <section className="hero-panel" role="alert" aria-label="Application error">
+          <section className="verdo-state-box" role="alert" aria-label="Application error">
             <div className="context-tags">
               <span className="tag" data-tone="neg">
-                Service issue
+                Desk error
               </span>
               {error.digest ? <span className="tag">Ref {error.digest}</span> : null}
             </div>
-            <h1>Standly could not finish loading</h1>
+            <h1>Verdo could not finish loading</h1>
             <p>
-              Something unexpected interrupted the page. Try reloading the view or return to the morning brief.
+              Something unexpected interrupted the workspace. Retry loading or return to the daily carbon desk overview.
             </p>
-            <div className="hero-actions form-actions">
+            <div className="form-actions">
               <button type="button" className="btn-ink" onClick={() => reset()}>
                 Try again
               </button>
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a href="/" className="back-pill">
-                ← Back to the brief
+              <a href="/" className="btn-ghost">
+                Return to overview
               </a>
             </div>
           </section>

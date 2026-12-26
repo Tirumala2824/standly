@@ -3,35 +3,31 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import LogoutButton from "./LogoutButton";
-import { RoleTag } from "./Tags";
+import type { ShellCounts } from "@/lib/data";
 
 type Props = {
-  user: {
+  counts: ShellCounts;
+  operator: {
     name: string;
-    roleLabel: string;
-    roleTone: string;
-    permissions: string[];
-  } | null;
-  visiblePeopleCount: number;
-  callsCount: number;
+    role: string;
+  };
 };
 
-function Brand({ href }: { href: string }) {
+function Brand() {
   return (
-    <Link href={href} className="brand" aria-label="Standly home">
+    <Link href="/" className="brand" aria-label="Verdo home">
       <span className="brand-mark" aria-hidden="true">
         <span />
         <span />
         <span />
       </span>
-      <span className="brand-word">Standly</span>
+      <span className="brand-word">Verdo</span>
     </Link>
   );
 }
 
-export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Props) {
-  const pathname = usePathname() ?? "";
+export default function SiteHeader({ counts, operator }: Props) {
+  const pathname = usePathname() ?? "/";
   const [openPath, setOpenPath] = useState<string | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuOpen = openPath === pathname;
@@ -48,43 +44,23 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
 
-  if (pathname === "/login") {
-    return (
-      <header className="topbar">
-        <div className="topbar-inner">
-          <Brand href="/login" />
-        </div>
-      </header>
-    );
-  }
-
-  const perms = new Set(user?.permissions ?? []);
-  const canSeeExec = perms.has("executive:view");
-  const canManageRoles = perms.has("roles:manage");
-  const canManageAccounts = perms.has("accounts:manage") || canManageRoles;
-  const canSeeIntegrations = perms.has("connectors:manage") || perms.has("skills:run");
-  const canSeeCalls = perms.has("calls:read_all") || perms.has("calls:read_own");
-
-  const tabs: { href: string; label: string; count?: number; active: boolean; show: boolean }[] = [
-    { href: "/", label: "Today", active: pathname === "/" || pathname.startsWith("/items/"), show: true },
-    { href: "/review", label: "Review", active: pathname.startsWith("/review"), show: true },
-    { href: "/dependencies", label: "Blockers", active: pathname.startsWith("/dependencies"), show: true },
-    { href: "/commitments", label: "Commitments", active: pathname.startsWith("/commitments"), show: true },
-    { href: "/calls", label: "Calls", count: callsCount, active: pathname.startsWith("/calls"), show: canSeeCalls },
-    { href: "/team", label: "Team", count: visiblePeopleCount, active: pathname.startsWith("/team"), show: true },
-    { href: "/brief", label: "Brief", active: pathname.startsWith("/brief"), show: true },
-    { href: "/ask", label: "Ask", active: pathname.startsWith("/ask"), show: perms.has("voice:use") },
-    { href: "/me", label: "Me", active: pathname.startsWith("/me"), show: true },
-    { href: "/executive", label: "Exec", active: pathname.startsWith("/executive"), show: canSeeExec },
-    { href: "/integrations", label: "Integrations", active: pathname.startsWith("/integrations"), show: canSeeIntegrations },
-    { href: "/accounts", label: "Accounts", active: pathname.startsWith("/accounts"), show: canManageAccounts },
-    { href: "/access", label: "Roles", active: pathname.startsWith("/access"), show: canManageRoles },
+  const tabs: { href: string; label: string; count?: number; active: boolean }[] = [
+    { href: "/", label: "Overview", active: pathname === "/" },
+    { href: "/inventories", label: "Inventories", active: pathname.startsWith("/inventories") },
+    { href: "/batches", label: "Batches", active: pathname.startsWith("/batches") },
+    { href: "/orders", label: "Orders", count: counts.openOrders, active: pathname.startsWith("/orders") },
+    { href: "/retirements", label: "Retirements", active: pathname.startsWith("/retirements") },
+    { href: "/mrv", label: "MRV", count: counts.activeMrvRounds, active: pathname.startsWith("/mrv") },
+    { href: "/partners", label: "Partners", active: pathname.startsWith("/partners") },
+    { href: "/approvals", label: "Approvals", count: counts.pendingApprovals, active: pathname.startsWith("/approvals") },
+    { href: "/audit", label: "Audit", active: pathname.startsWith("/audit") },
+    { href: "/ask", label: "Ask", active: pathname.startsWith("/ask") },
   ];
 
   return (
     <header className="topbar" data-menu={menuOpen ? "open" : "closed"}>
       <div className="topbar-inner">
-        <Brand href="/" />
+        <Brand />
 
         <button
           ref={menuBtnRef}
@@ -99,28 +75,25 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
 
         <div className="topbar-nav" id="primary-nav">
           <nav className="nav-tabs" aria-label="Primary">
-            {tabs
-              .filter((t) => t.show)
-              .map((t) => (
-                <Link
-                  key={t.href}
-                  href={t.href}
-                  className={`nav-tab${t.active ? " active" : ""}`}
-                  aria-current={t.active ? "page" : undefined}
-                >
-                  {t.label}
-                  {t.count ? <span className="nav-count">{t.count}</span> : null}
-                </Link>
-              ))}
+            {tabs.map((tab) => (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                className={`nav-tab${tab.active ? " active" : ""}`}
+                aria-current={tab.active ? "page" : undefined}
+              >
+                <span>{tab.label}</span>
+                {tab.count !== undefined && tab.count > 0 ? (
+                  <span className="nav-count">{tab.count}</span>
+                ) : null}
+              </Link>
+            ))}
           </nav>
 
-          {user && (
-            <div className="topbar-user">
-              <span className="topbar-name">{user.name}</span>
-              <RoleTag label={user.roleLabel} tone={user.roleTone} />
-              <LogoutButton />
-            </div>
-          )}
+          <div className="desk-operator" aria-label="Active desk operator">
+            <strong>{operator.name}</strong>
+            <span>{operator.role}</span>
+          </div>
         </div>
       </div>
     </header>

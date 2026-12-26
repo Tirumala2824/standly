@@ -1,13 +1,10 @@
-import { Tag } from "@/components/Tags";
+import { VerdoLoadingState } from "@/components/verdo/StateViews";
 
 export default function Loading() {
   return (
-    <section className="hero-panel" role="status" aria-live="polite" aria-label="Loading">
-      <div className="context-tags">
-        <Tag tone="quiet">Loading</Tag>
-      </div>
-      <h1>Loading standup brief…</h1>
-      <p>Fetching the latest updates, commitments, and team status.</p>
-    </section>
+    <VerdoLoadingState
+      title="Loading Verdo carbon desk"
+      description="Preparing portfolio emissions, credit batches, approvals, and source-evidence records."
+    />
   );
 }
