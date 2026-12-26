@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { buildUpstreamProxyUrl } from "@/lib/api-proxy";
+
 export const dynamic = "force-dynamic";
 
 const HOP_BY_HOP_REQUEST_HEADERS = new Set([
@@ -37,8 +39,14 @@ async function proxy(
   context: { params: Promise<{ path: string[] }> }
 ): Promise<NextResponse> {
   const { path: pathSegments } = await context.params;
-  const path = pathSegments.join("/");
-  const targetUrl = `${getUpstreamBase()}/api/${path}${request.nextUrl.search}`;
+  const targetUrl = buildUpstreamProxyUrl(
+    getUpstreamBase(),
+    pathSegments,
+    request.nextUrl.search,
+  );
+  if (!targetUrl) {
+    return NextResponse.json({ detail: "Invalid API proxy path" }, { status: 400 });
+  }
 
   const forwardHeaders = new Headers();
   request.headers.forEach((value, key) => {

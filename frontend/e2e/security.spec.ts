@@ -1,6 +1,37 @@
+import http from "node:http";
+import https from "node:https";
+
 import { expect, test } from "@playwright/test";
 
 const CORE_ROUTES = ["/", "/brief", "/review", "/dependencies", "/commitments", "/calls", "/team"];
+
+function rawGet(baseUrl: string, rawPath: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(baseUrl);
+    const transport = parsed.protocol === "https:" ? https : http;
+    const req = transport.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === "https:" ? 443 : 80),
+        method: "GET",
+        path: rawPath,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
 
 test.describe("security headers, redirect validation, and CSP", () => {
   test("home and login responses include security headers and omit X-Powered-By", async ({ request }) => {
@@ -79,5 +110,31 @@ test.describe("security headers, redirect validation, and CSP", () => {
     }
 
     expect(cspErrors).toEqual([]);
+  });
+
+  test("API proxy forwards /api/health and rejects traversal and delimiter injection", async ({
+    baseURL,
+  }) => {
+    const origin = baseURL ?? "http://localhost:3010";
+
+    const health = await rawGet(origin, "/api/health");
+    expect(health.status).toBe(200);
+
+    for (const invalidPath of [
+      "/api/..%2fopenapi.json",
+      "/api/%2e%2e%2fopenapi.json",
+      "/api/health%5ctest",
+      "/api/health%3finjected=1",
+      "/api/health%23/nonexistent",
+    ]) {
+      const res = await rawGet(origin, invalidPath);
+      expect(res.status, `expected 400 for ${invalidPath}`).toBe(400);
+    }
+
+    // Next.js normalizes `/api/%2e%2e/openapi.json` before route dispatch (404),
+    // and any dot-segment reaching the proxy is rejected with 400.
+    const dotSegmentRes = await rawGet(origin, "/api/%2e%2e/openapi.json");
+    expect([400, 404]).toContain(dotSegmentRes.status);
+    expect(dotSegmentRes.body).not.toContain('"openapi"');
   });
 });
