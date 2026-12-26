@@ -168,6 +168,14 @@ fn demo_config(dir: &TempDir, mode: RunMode, ai_url: String) -> Config {
         mcp_max_timeout_ms: 60000,
         mcp_stdio_max_memory_mb: 256,
         mcp_require_approval_writes: true,
+        request_timeout_secs: 25,
+        max_body_bytes: 256 * 1024,
+        max_large_body_bytes: 2 * 1024 * 1024,
+        ai_connect_timeout_ms: 2_000,
+        ai_request_timeout_ms: 10_000,
+        ai_max_retries: 0,
+        ai_cb_failure_threshold: 3,
+        ai_cb_open_secs: 30,
     }
 }
 

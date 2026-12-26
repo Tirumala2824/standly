@@ -37,7 +37,17 @@ pub async fn build_app(
         }
     }
 
-    let ai = AiServiceClient::new(cfg.ai_service_url.clone(), cfg.internal_token.clone());
+    let ai = AiServiceClient::with_config(
+        cfg.ai_service_url.clone(),
+        cfg.internal_token.clone(),
+        ai_client::AiClientConfig {
+            connect_timeout: std::time::Duration::from_millis(cfg.ai_connect_timeout_ms),
+            request_timeout: std::time::Duration::from_millis(cfg.ai_request_timeout_ms),
+            max_retries: cfg.ai_max_retries,
+            cb_failure_threshold: cfg.ai_cb_failure_threshold,
+            cb_open_duration: std::time::Duration::from_secs(cfg.ai_cb_open_secs),
+        },
+    );
     let state = AppState {
         pool,
         config: Arc::new(cfg),

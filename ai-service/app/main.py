@@ -4,8 +4,9 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -15,6 +16,83 @@ from .config import load_settings, validate_production_config
 from .mcp_adapter import SkillMcpAdapter
 from .routes import intelligence, mcp, mcp_server, plugins, skills, voice
 from .skills import SkillRegistry, registry
+
+ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
+ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
+ASGIApp = Callable[[dict[str, Any], ASGIReceive, ASGISend], Awaitable[None]]
+
+
+class RequestSizeLimitMiddleware:
+    """Pure ASGI middleware capping request body bytes before downstream parsing."""
+
+    def __init__(self, app: ASGIApp, max_body_bytes: int) -> None:
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        for raw_name, raw_value in scope.get("headers", []):
+            if raw_name.lower() == b"content-length":
+                try:
+                    declared = int(raw_value.decode("ascii").strip())
+                except (UnicodeDecodeError, ValueError):
+                    response = JSONResponse(
+                        status_code=400,
+                        content={"detail": "Invalid Content-Length header"},
+                    )
+                    await response(scope, receive, send)
+                    return
+                if declared > self.max_body_bytes:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={"detail": "Request body too large"},
+                    )
+                    await response(scope, receive, send)
+                    return
+                break
+
+        method = str(scope.get("method", "GET")).upper()
+        if method in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+
+        chunks: list[bytes] = []
+        bytes_received = 0
+        more_body = True
+        while more_body:
+            message = await receive()
+            msg_type = message.get("type")
+            if msg_type == "http.disconnect":
+                return
+            if msg_type != "http.request":
+                break
+            chunk = message.get("body", b"")
+            if chunk:
+                bytes_received += len(chunk)
+                if bytes_received > self.max_body_bytes:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={"detail": "Request body too large"},
+                    )
+                    await response(scope, receive, send)
+                    return
+                chunks.append(chunk)
+            more_body = bool(message.get("more_body", False))
+
+        buffered = b"".join(chunks)
+        body_sent = False
+
+        async def replay_receive() -> dict[str, Any]:
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": buffered, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
 
 
 def _configure_logging() -> None:
@@ -54,9 +132,17 @@ def _make_lifespan(skill_registry: SkillRegistry):
     return lifespan
 
 
-def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
+def create_app(
+    skill_registry: SkillRegistry | None = None,
+    max_request_body_bytes: int | None = None,
+) -> FastAPI:
     _configure_logging()
     active_registry = skill_registry if skill_registry is not None else registry
+    body_limit = (
+        max_request_body_bytes
+        if max_request_body_bytes is not None
+        else load_settings().max_request_body_bytes
+    )
     app = FastAPI(
         title="Standly AI, Plugins, Skills, MCP & Voice Service",
         version="2.0.0",
@@ -64,6 +150,7 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
     )
     app.state.skill_registry = active_registry
     app.state.mcp_adapter = SkillMcpAdapter(active_registry)
+    app.add_middleware(RequestSizeLimitMiddleware, max_body_bytes=body_limit)
 
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
