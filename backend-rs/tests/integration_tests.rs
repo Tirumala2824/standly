@@ -2852,3 +2852,266 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_employee_rbac_scope_role_update_and_call_read_permissions() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    // Ensure a team row exists for employee foreign key.
+    sqlx::query("INSERT OR IGNORE INTO teams (id, name) VALUES (1, 'Engineering')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    // Create a custom team-scoped role that has team:manage but lacks calls:read_all & calls:read_own.
+    sqlx::query(
+        "INSERT INTO roles (id, label, role_group, tier, inherits, scope, visible_role_ids, tone, permissions)
+         VALUES ('team_mgr_be', 'Team Manager', 'leadership', 45, '[]', 'team', '[\"team_mgr_be\",\"team_lead\",\"team\"]', '#9ce8ff', '[\"dashboard:view\",\"team:read_own\",\"team:manage\"]')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let hash = hash_passcode("mgr-be-pass").unwrap();
+    sqlx::query(
+        "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
+         VALUES ('acc-team-mgr-be', 'Asha Verma', 'asha.verma@technova.example', 'Backend Lead Manager', 'Backend Development', 'team_mgr_be', ?, 1, 'custom')",
+    )
+    .bind(&hash)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // Insert an in-scope Backend employee, an out-of-scope Frontend employee, and a self-named employee.
+    let emp_be: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent)
+         VALUES (1, 'Priya Nair', '+919000000101', 'Backend Engineer · Backend Development', 1)",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let emp_fe: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent)
+         VALUES (1, 'Arjun Mehta', '+919000000102', 'Frontend Developer · Frontend Development', 1)",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let emp_self: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent)
+         VALUES (1, 'Asha Verma', '+919000000103', 'Backend Lead · Backend Development', 1)",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let (mgr_bearer, _, _, _) = login_as(&app, "asha.verma@technova.example", "mgr-be-pass").await;
+
+    // 1. Patching an out-of-scope employee returns 404 (prevents ID enumeration) and does not mutate.
+    let out_of_scope_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp_fe}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "name": "Hijacked Name" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out_of_scope_res.status(), StatusCode::NOT_FOUND);
+    let fe_name: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
+        .bind(emp_fe)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(fe_name, "Arjun Mehta");
+
+    // 2. Patching an in-scope employee within team and visible roles succeeds (200 OK).
+    let in_scope_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp_be}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "role": "Senior Backend Engineer · Backend Development" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(in_scope_ok.status(), StatusCode::OK);
+    let updated_be = body_json(in_scope_ok).await;
+    assert_eq!(
+        updated_be["role"],
+        "Senior Backend Engineer · Backend Development"
+    );
+
+    // 3. Promoting an in-scope employee to a role outside effective_visible_role_ids returns 403.
+    let role_escalation = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp_be}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "role": "VP of Engineering · Backend Development" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(role_escalation.status(), StatusCode::FORBIDDEN);
+
+    // 4. Moving an in-scope employee to another team returns 403 and does not partially mutate name.
+    let cross_team_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp_be}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Priya Should Not Change",
+                        "role": "Frontend Developer · Frontend Development"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross_team_patch.status(), StatusCode::FORBIDDEN);
+    let (be_name_after, be_role_after): (String, String) =
+        sqlx::query_as("SELECT name, role FROM employees WHERE id = ?")
+            .bind(emp_be)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(be_name_after, "Priya Nair");
+    assert_eq!(
+        be_role_after,
+        "Senior Backend Engineer · Backend Development"
+    );
+
+    // 5. Updating name and role together on caller's own record evaluates visibility against the proposed new name.
+    let self_rename_out_of_scope = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp_self}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Other Person",
+                        "role": "Frontend Developer · Frontend Development"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(self_rename_out_of_scope.status(), StatusCode::FORBIDDEN);
+    let self_name_after: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
+        .bind(emp_self)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(self_name_after, "Asha Verma");
+
+    // 6. Role lacking calls:read_all and calls:read_own gets 403 on GET /api/employees/:id/calls even for in-scope employee.
+    let calls_forbidden = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/employees/{emp_be}/calls"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(calls_forbidden.status(), StatusCode::FORBIDDEN);
+
+    // 7. Team lead with calls:read_own can read in-scope employee calls (200) and gets 404 for out-of-scope employee.
+    let (lead_bearer, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let lead_in_scope_calls = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/employees/{emp_be}/calls"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_in_scope_calls.status(), StatusCode::OK);
+
+    let lead_out_of_scope_calls = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/employees/{emp_fe}/calls"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_out_of_scope_calls.status(), StatusCode::NOT_FOUND);
+
+    // 8. All-scoped role (c_level) with team:manage and calls:read_all keeps full existing behavior.
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let cto_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{emp_fe}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "role": "Director of Frontend · Frontend Development" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_patch.status(), StatusCode::OK);
+
+    let cto_calls = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/employees/{emp_fe}/calls"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_calls.status(), StatusCode::OK);
+}
