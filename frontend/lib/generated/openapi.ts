@@ -488,7 +488,7 @@ export interface components {
             as_of: string;
             nodes: components["schemas"]["GraphNode"][];
             edges: components["schemas"]["GraphEdge"][];
-            promises: components["schemas"]["PromiseRow"][];
+            promises?: components["schemas"]["PromiseRow"][];
         };
         DirectoryActorView: {
             name: string;
@@ -637,7 +637,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
-            team: string;
+            team?: string;
         };
         HealthResponse: {
             status: string;

@@ -130,13 +130,36 @@ pub async fn compute_scoped_insights(
         commits,
     ));
 
-    Ok(standly_storage::insights::finalize_scoped_insights(
+    let insights = standly_storage::insights::finalize_scoped_insights(
         &state.pool,
         as_of,
         allowed_names,
         candidates,
     )
-    .await?)
+    .await?;
+
+    for ins in &insights {
+        if ins.kind == standly_domain::InsightKind::CircularDependency && ins.employees.len() >= 2 {
+            let a = &ins.employees[0];
+            let b = &ins.employees[1];
+            let desc = format!(
+                "Hold a 15-minute sync between {a} and {b} to agree the interface they are both waiting on."
+            );
+            let _ = crate::db::propose_action(
+                &state.pool,
+                "coordinate_sync",
+                &desc,
+                Some(&ins.id),
+                None,
+                None,
+                &serde_json::json!({ "employees": ins.employees }),
+                Some(as_of),
+            )
+            .await;
+        }
+    }
+
+    Ok(insights)
 }
 
 async fn list_insights(

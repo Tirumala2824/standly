@@ -50,9 +50,15 @@ pub async fn list_actions(
             let state_s: String = r.get("state");
             let kind = ActionKind::from_db(&kind_s);
             let executes = match kind {
-                ActionKind::CoordinateSync => "manual_lead_sync",
-                ActionKind::FollowUpQuestion => "next_call_context",
-                ActionKind::RelayEta => "next_call_context",
+                ActionKind::CoordinateSync => {
+                    "Records your approval only. No calendar is connected; book the sync yourself."
+                }
+                ActionKind::FollowUpQuestion => {
+                    "Adds this question to the engineer's next Standly call."
+                }
+                ActionKind::RelayEta => {
+                    "Adds a short paraphrase of the ETA to the waiting engineer's next Standly call."
+                }
             }
             .to_string();
             let payload: HashMap<String, Value> = serde_json::from_str(&p).unwrap_or_default();

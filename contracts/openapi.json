@@ -2008,8 +2008,7 @@
         "required": [
           "as_of",
           "nodes",
-          "edges",
-          "promises"
+          "edges"
         ],
         "properties": {
           "as_of": {
@@ -2652,8 +2651,7 @@
         "type": "object",
         "required": [
           "id",
-          "name",
-          "team"
+          "name"
         ],
         "properties": {
           "id": {
