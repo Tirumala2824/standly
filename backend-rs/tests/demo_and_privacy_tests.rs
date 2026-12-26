@@ -235,7 +235,7 @@ fn test_redact_pii_cross_language_parity_with_ai_service() {
     };
     let script = r#"
 import json, sys
-sys.path.insert(0, "../ai-service")
+sys.path[:0] = ["../ai-service", "../packages/standly-core"]
 from app.services.privacy import redact
 cases = json.loads(sys.stdin.read())
 print(json.dumps([redact(c) for c in cases]))
