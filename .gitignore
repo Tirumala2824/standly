@@ -42,3 +42,4 @@ debug.log
 *.log
 .DS_Store
 .superpowers/
+*.egg-info/

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "standly-core"
+version = "1.0.0"
+description = "Shared domain guards, PII redaction, and non-negotiable Standly product rules."
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["standly_core*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

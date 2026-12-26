@@ -8,6 +8,16 @@ from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+from standly_extensions import (
+    ApprovalProposal,
+    ExecutionContext,
+    ExtensionHealth,
+    LifecycleState,
+    PluginExecuteResponse,
+    PluginManifest,
+    SkillExecuteResponse,
+    SkillMetadata,
+)
 
 CommitmentStatus = Literal["completed", "in_progress", "not_completed", "unknown"]
 
@@ -34,30 +44,19 @@ class ExtractedUpdate(BaseModel):
         return v
 
 
-class SkillMetadata(BaseModel):
-    id: str
-    name: str
-    version: str
-    description: str
-    category: str = "standup"
-    input_schema: dict[str, Any]
-    output_schema: dict[str, Any]
-    config_schema: dict[str, Any] = Field(default_factory=dict)
-    enabled: bool = True
-
-
 class SkillExecuteRequest(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     config: dict[str, Any] | None = None
+    context: ExecutionContext | None = None
 
 
-class SkillExecuteResponse(BaseModel):
-    skill_id: str
-    version: str
-    ok: bool
-    output: dict[str, Any]
-    duration_ms: float
-    warnings: list[str] = Field(default_factory=list)
+class PluginConfigureRequest(BaseModel):
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class PluginExecuteRequest(BaseModel):
+    input: dict[str, Any] = Field(default_factory=dict)
+    context: ExecutionContext | None = None
 
 
 class RedactRequest(BaseModel):
@@ -82,3 +81,24 @@ class ExtractResponse(BaseModel):
     update: ExtractedUpdate
     method: str
     redacted_transcript: str
+
+
+__all__ = [
+    "ApprovalProposal",
+    "CommitmentStatus",
+    "ExecutionContext",
+    "ExtensionHealth",
+    "ExtractRequest",
+    "ExtractResponse",
+    "ExtractedUpdate",
+    "LifecycleState",
+    "PluginConfigureRequest",
+    "PluginExecuteRequest",
+    "PluginExecuteResponse",
+    "PluginManifest",
+    "RedactRequest",
+    "RedactResponse",
+    "SkillExecuteRequest",
+    "SkillExecuteResponse",
+    "SkillMetadata",
+]

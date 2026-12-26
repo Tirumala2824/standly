@@ -1,6 +1,7 @@
 use reqwest::Client;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{json, Value};
 use standly_domain::{
     AppError, AppResult, ExtractRequest, ExtractResponse, SkillExecuteRequest,
     SkillExecuteResponse, SkillMetadata,
@@ -19,7 +20,7 @@ pub struct AiServiceClient {
 impl AiServiceClient {
     pub fn new(base_url: String, internal_token: String) -> Self {
         let http = Client::builder()
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(20))
             .build()
             .expect("reqwest client");
         Self {
@@ -43,8 +44,8 @@ impl AiServiceClient {
         }
     }
 
-    pub async fn list_skills(&self) -> AppResult<Vec<SkillMetadata>> {
-        let url = format!("{}/internal/skills", self.base_url);
+    async fn get_internal<T: DeserializeOwned>(&self, path: &str) -> AppResult<T> {
+        let url = format!("{}{}", self.base_url, path);
         let resp = self
             .http
             .get(&url)
@@ -55,16 +56,41 @@ impl AiServiceClient {
         self.decode_response(resp).await
     }
 
-    pub async fn describe_skill(&self, skill_id: &str) -> AppResult<SkillMetadata> {
-        let url = format!("{}/internal/skills/{skill_id}", self.base_url);
+    async fn post_internal<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> AppResult<T> {
+        let url = format!("{}{}", self.base_url, path);
         let resp = self
             .http
-            .get(&url)
+            .post(&url)
             .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+            .json(body)
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
         self.decode_response(resp).await
+    }
+
+    pub async fn list_skills(&self) -> AppResult<Vec<SkillMetadata>> {
+        self.get_internal("/internal/skills").await
+    }
+
+    pub async fn describe_skill(&self, skill_id: &str) -> AppResult<SkillMetadata> {
+        self.get_internal(&format!("/internal/skills/{skill_id}"))
+            .await
+    }
+
+    pub async fn skill_health(&self, skill_id: &str) -> AppResult<Value> {
+        self.get_internal(&format!("/internal/skills/{skill_id}/health"))
+            .await
+    }
+
+    pub async fn toggle_skill(&self, skill_id: &str, enabled: bool) -> AppResult<Value> {
+        let action = if enabled { "enable" } else { "disable" };
+        self.post_internal(&format!("/internal/skills/{skill_id}/{action}"), &json!({}))
+            .await
     }
 
     pub async fn execute_skill(
@@ -72,29 +98,83 @@ impl AiServiceClient {
         skill_id: &str,
         request: &SkillExecuteRequest,
     ) -> AppResult<SkillExecuteResponse> {
-        let url = format!("{}/internal/skills/{skill_id}/execute", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(request)
-            .send()
+        self.post_internal(&format!("/internal/skills/{skill_id}/execute"), request)
             .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+    }
+
+    pub async fn list_plugins(&self) -> AppResult<Value> {
+        self.get_internal("/internal/plugins").await
+    }
+
+    pub async fn describe_plugin(&self, plugin_id: &str) -> AppResult<Value> {
+        self.get_internal(&format!("/internal/plugins/{plugin_id}"))
+            .await
+    }
+
+    pub async fn plugin_health(&self, plugin_id: &str) -> AppResult<Value> {
+        self.get_internal(&format!("/internal/plugins/{plugin_id}/health"))
+            .await
+    }
+
+    pub async fn configure_plugin(&self, plugin_id: &str, config: Value) -> AppResult<Value> {
+        self.post_internal(
+            &format!("/internal/plugins/{plugin_id}/configure"),
+            &json!({ "config": config }),
+        )
+        .await
+    }
+
+    pub async fn toggle_plugin(&self, plugin_id: &str, enabled: bool) -> AppResult<Value> {
+        let action = if enabled { "enable" } else { "disable" };
+        self.post_internal(
+            &format!("/internal/plugins/{plugin_id}/{action}"),
+            &json!({}),
+        )
+        .await
+    }
+
+    pub async fn execute_plugin(
+        &self,
+        plugin_id: &str,
+        input: Value,
+        context: Option<Value>,
+    ) -> AppResult<Value> {
+        self.post_internal(
+            &format!("/internal/plugins/{plugin_id}/execute"),
+            &json!({ "input": input, "context": context }),
+        )
+        .await
+    }
+
+    pub async fn mcp_info(&self) -> AppResult<Value> {
+        self.get_internal("/internal/mcp/info").await
+    }
+
+    pub async fn mcp_rpc(&self, request: Value, context: Option<Value>) -> AppResult<Value> {
+        self.post_internal(
+            "/internal/mcp/rpc",
+            &json!({ "request": request, "context": context }),
+        )
+        .await
+    }
+
+    pub async fn voice_providers(&self) -> AppResult<Value> {
+        self.get_internal("/internal/voice/providers").await
+    }
+
+    pub async fn voice_transcribe(&self, payload: Value) -> AppResult<Value> {
+        self.post_internal("/internal/voice/transcribe", &payload)
+            .await
+    }
+
+    pub async fn voice_synthesize(&self, payload: Value) -> AppResult<Value> {
+        self.post_internal("/internal/voice/synthesize", &payload)
+            .await
     }
 
     pub async fn extract_standup(&self, request: &ExtractRequest) -> AppResult<ExtractResponse> {
-        let url = format!("{}/internal/intelligence/extract", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(request)
-            .send()
+        self.post_internal("/internal/intelligence/extract", request)
             .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
     }
 
     async fn decode_response<T: DeserializeOwned>(&self, resp: reqwest::Response) -> AppResult<T> {
@@ -117,9 +197,10 @@ impl AiServiceClient {
             })
             .unwrap_or_else(|| "AI service error".to_string());
         match status.as_u16() {
+            403 => Err(AppError::Forbidden(detail)),
             404 => Err(AppError::NotFound(detail)),
             422 => Err(AppError::Unprocessable(detail)),
-            401 | 403 => Err(AppError::BadGateway(format!(
+            401 => Err(AppError::BadGateway(format!(
                 "AI service auth error: {detail}"
             ))),
             _ => Err(AppError::BadGateway(detail)),

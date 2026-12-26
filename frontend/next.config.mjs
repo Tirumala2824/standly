@@ -1,3 +1,7 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.env.NODE_ENV === "production";
 
 const cspDirectives = [
@@ -6,6 +10,7 @@ const cspDirectives = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data:",
+  "media-src 'self' blob: data:",
   "connect-src 'self'",
   "frame-ancestors 'none'",
   "object-src 'none'",
@@ -29,6 +34,10 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   output: "standalone",
+  transpilePackages: ["@standly/voice"],
+  turbopack: {
+    root: path.resolve(__dirname, ".."),
+  },
   images: {
     unoptimized: true,
   },

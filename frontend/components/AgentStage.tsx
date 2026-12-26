@@ -199,11 +199,17 @@ export default function AgentStage({
   const {
     state: voiceState,
     setState: setVoiceState,
+    providerMode,
+    setProviderMode,
+    autoSpeak,
+    setAutoSpeak,
     recognitionSupported,
     notice: voiceNotice,
+    error: voiceError,
     interimTranscript,
     getLevel,
     subscribeLevel,
+    startListening,
     toggleListening,
     speak,
     interrupt,
@@ -275,7 +281,7 @@ export default function AgentStage({
           const sourceCount = result.sources.length;
           const sourceSummary = sourceCount === 1 ? "1 source" : `${sourceCount} sources`;
           setLiveAnnouncement(`${result.lead} (${sourceSummary})`);
-          if (shouldSpeak) {
+          if (shouldSpeak && autoSpeak) {
             startedSpeaking = true;
             speak(result.spoken, () => setActiveItemId(null));
           }
@@ -296,7 +302,7 @@ export default function AgentStage({
         }
       })();
     },
-    [abortActiveQuery, clearNotice, date, dayUpdates.length, interrupt, setVoiceState, speak]
+    [abortActiveQuery, autoSpeak, clearNotice, date, dayUpdates.length, interrupt, setVoiceState, speak]
   );
 
   useEffect(() => {
@@ -454,12 +460,16 @@ export default function AgentStage({
   }, [filteredInsights.length, searchText, selectedKind, selectedPerson, selectedTeam]);
 
   const speakerTag =
-    voiceState === "listening"
+    voiceState === "connecting"
+      ? "Mic"
+      : voiceState === "listening"
       ? "You"
       : voiceState === "thinking"
       ? "Checking"
       : voiceState === "speaking"
       ? "Standly"
+      : voiceState === "error"
+      ? "Notice"
       : reply
       ? "Answer"
       : lastHeard
@@ -472,7 +482,9 @@ export default function AgentStage({
       : agentCaption;
 
   const pttText =
-    voiceState === "listening"
+    voiceState === "connecting"
+      ? "Connecting…"
+      : voiceState === "listening"
       ? "Stop listening"
       : voiceState === "speaking"
       ? "Interrupt"
@@ -572,7 +584,20 @@ export default function AgentStage({
           speakerTag={speakerTag}
           caption={deckCaption}
           notice={voiceNotice}
+          isError={voiceState === "error" || Boolean(voiceError)}
           line={voiceLine}
+          providerMode={providerMode}
+          autoSpeak={autoSpeak}
+          onProviderModeChange={setProviderMode}
+          onAutoSpeakChange={setAutoSpeak}
+          onRetry={() => {
+            void startListening();
+          }}
+          onFallbackToText={() => {
+            clearNotice();
+            setVoiceState("idle");
+            inputRef.current?.focus();
+          }}
           shortcutsEnabled={shortcutsEnabled}
           onReadToggle={readBriefAloud}
         />

@@ -99,12 +99,13 @@ engineer · engineers can see, correct and export their own record ("My Standly"
 
 | Layer | Choice |
 |---|---|
-| Primary API & Orchestration (`backend-rs/`) | Rust (Axum 0.7, Tokio, SQLx, SQLite WAL / Postgres-ready), Argon2id, ChaCha20-Poly1305, `tracing` |
-| AI & Skills Microservice (`ai-service/`) | Python 3.12+, FastAPI, Pydantic v2, modular auto-registered `Skill` runtime (7 built-in skills) |
-| Frontend (`frontend/`) | Next.js 14 (App Router, TypeScript), plain CSS, IBM Plex, CSRF-protected mutations |
+| Shared Packages (`packages/`) | `standly-core` (product-rule guards & PII redaction), `standly-extensions` (plugin & skill runtime with lifecycle/HITL), `standly-mcp` (JSON-RPC 2.0 MCP server), `@standly/voice` (modular STT/TTS provider package) |
+| Primary API & Orchestration (`backend-rs/`) | Rust (Axum 0.7, Tokio, SQLx, SQLite WAL / Postgres-ready), Argon2id, ChaCha20-Poly1305, `tracing`, RBAC-scoped Plugins/MCP/Voice gateway |
+| AI, Plugins & MCP Microservice (`ai-service/`) | Python 3.12+, FastAPI, Pydantic v2, modular `Skill` & `Plugin` runtimes, MCP bridge, OpenAI + local fallback Voice providers |
+| Frontend (`frontend/`) | Next.js 16 (App Router, TypeScript), plain CSS, IBM Plex, `@standly/voice` interactive voice deck, CSRF-protected mutations |
 | Connectors Framework | Modular trait-based plugins: Bolna Voice, Slack, GitHub, Linear/Jira, Generic Outbound Webhook |
 | Legacy Backend (`backend/`) | Preserved Python FastAPI prototype (127 pytest tests) |
-| Tests & CI | GitHub Actions: `cargo fmt`/`clippy`/`test`, `ai-service` `pytest`, `frontend` `typecheck`/`build`, e2e, secret scan |
+| Tests & CI | GitHub Actions: `cargo fmt`/`clippy`/`test`, `packages/*` & `ai-service` `pytest`, `@standly/voice` tests, `frontend` `lint`/`typecheck`/`build`, e2e, secret scan |
 
 ## Quick start
 
@@ -154,8 +155,9 @@ Copy `.env.example` to `.env`. Key variables:
 
 ```bash
 cd backend-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd ai-service && pytest -q
-cd frontend && npm run typecheck && npm run build
+cd ai-service && pytest -q && pytest -q ../packages/standly-core/tests ../packages/standly-extensions/tests ../packages/standly-mcp/tests
+cd packages/standly-voice && npm test
+cd frontend && npm run lint && npm run typecheck && npm run build
 cd backend && pytest -q
 ```
 
@@ -183,7 +185,7 @@ Results and what is *not* yet validated: [docs/DEMO_VALIDATION.md](docs/DEMO_VAL
 ## Documentation
 
 [PRD](docs/PRD.md) · [MVP blueprint (proposal)](docs/MVP_PLAN.md) · [Implementation audit](docs/IMPLEMENTATION_AUDIT.md) ·
-[Architecture](docs/ARCHITECTURE.md) · [API reference](docs/API_REFERENCE.md) · [Deployment](docs/DEPLOYMENT.md) ·
+[Architecture](docs/ARCHITECTURE.md) · [Plugins, Skills & MCP](docs/PLUGINS_SKILLS_MCP.md) · [Voice Architecture](docs/VOICE_ARCHITECTURE.md) · [API reference](docs/API_REFERENCE.md) · [Deployment](docs/DEPLOYMENT.md) ·
 [Demo setup](docs/DEMO_SETUP.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Demo scenarios](docs/DEMO_SCENARIOS.md) ·
 [Validation](docs/DEMO_VALIDATION.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 

@@ -57,16 +57,36 @@ pub struct SkillMetadata {
     pub output_schema: HashMap<String, Value>,
     #[serde(default)]
     pub config_schema: HashMap<String, Value>,
+    #[serde(default = "default_required_permissions")]
+    pub required_permissions: Vec<String>,
+    #[serde(default)]
+    pub requires_human_approval: bool,
+    #[serde(default = "default_timeout_seconds")]
+    pub timeout_seconds: f64,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default = "default_lifecycle_state")]
+    pub state: String,
 }
 
 fn default_skill_category() -> String {
     "standup".to_string()
 }
 
+fn default_required_permissions() -> Vec<String> {
+    vec!["skills:run".to_string()]
+}
+
+fn default_timeout_seconds() -> f64 {
+    15.0
+}
+
 fn default_true() -> bool {
     true
+}
+
+fn default_lifecycle_state() -> String {
+    "enabled".to_string()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
@@ -75,6 +95,8 @@ pub struct SkillExecuteRequest {
     pub input: HashMap<String, Value>,
     #[serde(default)]
     pub config: Option<HashMap<String, Value>>,
+    #[serde(default)]
+    pub context: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -86,11 +108,17 @@ pub struct SkillExecuteResponse {
     pub duration_ms: f64,
     #[serde(default)]
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub approval_required: bool,
+    #[serde(default)]
+    pub approval_proposal: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SkillListResponse {
     pub skills: Vec<SkillMetadata>,
+    #[serde(default = "default_true")]
+    pub reachable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -103,6 +131,10 @@ pub struct SkillRunResult {
     pub output: HashMap<String, Value>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub approval_required: bool,
+    #[serde(default)]
+    pub approval_proposal: Option<Value>,
 }
 
 impl From<SkillExecuteResponse> for SkillRunResult {
@@ -115,6 +147,8 @@ impl From<SkillExecuteResponse> for SkillRunResult {
             duration_ms: resp.duration_ms,
             output: resp.output,
             warnings: resp.warnings,
+            approval_required: resp.approval_required,
+            approval_proposal: resp.approval_proposal,
         }
     }
 }

@@ -4006,7 +4006,8 @@
             "propertyNames": {
               "type": "string"
             }
-          }
+          },
+          "context": {}
         }
       },
       "SkillExecuteResponse": {
@@ -4044,7 +4045,11 @@
             "items": {
               "type": "string"
             }
-          }
+          },
+          "approval_required": {
+            "type": "boolean"
+          },
+          "approval_proposal": {}
         }
       },
       "SkillListResponse": {
@@ -4058,6 +4063,9 @@
             "items": {
               "$ref": "#/components/schemas/SkillMetadata"
             }
+          },
+          "reachable": {
+            "type": "boolean"
           }
         }
       },
@@ -4108,8 +4116,24 @@
               "type": "string"
             }
           },
+          "required_permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requires_human_approval": {
+            "type": "boolean"
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "format": "double"
+          },
           "enabled": {
             "type": "boolean"
+          },
+          "state": {
+            "type": "string"
           }
         }
       },
@@ -4152,7 +4176,11 @@
             "items": {
               "type": "string"
             }
-          }
+          },
+          "approval_required": {
+            "type": "boolean"
+          },
+          "approval_proposal": {}
         }
       },
       "SkipTodayResponse": {

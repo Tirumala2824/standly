@@ -55,6 +55,7 @@ pub async fn compute_scoped_insights(
             &SkillExecuteRequest {
                 input: dep_input,
                 config: None,
+                context: None,
             },
         )
         .await
@@ -81,6 +82,7 @@ pub async fn compute_scoped_insights(
             &SkillExecuteRequest {
                 input: blk_input,
                 config: None,
+                context: None,
             },
         )
         .await
@@ -199,6 +201,7 @@ async fn dependency_graph(
             &SkillExecuteRequest {
                 input: dep_input,
                 config: None,
+                context: None,
             },
         )
         .await
