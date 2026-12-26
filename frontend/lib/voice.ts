@@ -57,7 +57,19 @@ export type UseVoiceReturn = {
   clearNotice: () => void;
 };
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 async function startAudioLevelMeter(onLevel: (level: number) => void): Promise<{ stop: () => void }> {
+  if (prefersReducedMotion()) {
+    onLevel(0);
+    return { stop: () => {} };
+  }
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
     return { stop: () => {} };
   }
