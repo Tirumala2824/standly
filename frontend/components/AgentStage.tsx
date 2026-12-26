@@ -19,6 +19,7 @@ import {
   uniqueInsights,
 } from "@/lib/brief";
 import { errorText, postJSON } from "@/lib/api";
+import { useUrlFilters } from "@/lib/useUrlFilters";
 import type {
   AgentReply,
   AgentState,
@@ -123,6 +124,13 @@ type Props = {
   previewState?: AgentState;
 };
 
+const STAGE_FILTER_DEFAULTS = {
+  team: "all",
+  kind: "all",
+  person: "",
+  q: "",
+};
+
 export default function AgentStage({
   date,
   openingPrefix,
@@ -159,11 +167,18 @@ export default function AgentStage({
     return "Ask about today's updates";
   }, [dayUpdates, dedupedInsights]);
 
-  // Interactive filter state driven entirely by live records
-  const [selectedTeam, setSelectedTeam] = useState<string>("all");
-  const [selectedKind, setSelectedKind] = useState<string>("all");
-  const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
-  const [searchText, setSearchText] = useState("");
+  // Interactive filter state synced with URL query parameters
+  const {
+    filters: urlFilters,
+    setFilter,
+    setFilters,
+    toggleFilter,
+    resetFilters,
+  } = useUrlFilters(STAGE_FILTER_DEFAULTS);
+  const selectedTeam = urlFilters.team;
+  const selectedKind = urlFilters.kind;
+  const selectedPerson = urlFilters.person || null;
+  const searchText = urlFilters.q;
   const [showAll, setShowAll] = useState(false);
 
   const [question, setQuestion] = useState("");
@@ -708,7 +723,7 @@ export default function AgentStage({
                   className={`avatar-pill${isSelected ? " active" : ""}`}
                   onClick={() => {
                     const next = isSelected ? null : person.name;
-                    setSelectedPerson(next);
+                    setFilter("person", next ?? "");
                     if (next) {
                       runQuery(`show me what ${person.firstName} said`, false);
                     } else {
@@ -748,10 +763,7 @@ export default function AgentStage({
             type="button"
             className="clear-btn"
             onClick={() => {
-              setSelectedPerson(null);
-              setSelectedTeam("all");
-              setSelectedKind("all");
-              setSearchText("");
+              resetFilters();
             }}
           >
             Reset filters
@@ -770,8 +782,7 @@ export default function AgentStage({
                 count: dedupedInsights.length,
                 pressed: selectedTeam === "all" && selectedKind === "all",
                 onToggle: () => {
-                  setSelectedTeam("all");
-                  setSelectedKind("all");
+                  setFilters({ team: "all", kind: "all" });
                 },
               },
               ...availableKinds.map(({ kind, count }) => ({
@@ -779,7 +790,7 @@ export default function AgentStage({
                 label: formatLabel(kind),
                 count,
                 pressed: selectedKind === kind,
-                onToggle: () => setSelectedKind(selectedKind === kind ? "all" : kind),
+                onToggle: () => toggleFilter("kind", kind),
               })),
             ]}
           />
@@ -793,7 +804,7 @@ export default function AgentStage({
                   label: name,
                   count,
                   pressed: selectedTeam === name,
-                  onToggle: () => setSelectedTeam(selectedTeam === name ? "all" : name),
+                  onToggle: () => toggleFilter("team", name),
                 }))}
               />
             </>
@@ -804,7 +815,7 @@ export default function AgentStage({
           type="search"
           className="filter-search"
           value={searchText}
-          onChange={(ev) => setSearchText(ev.target.value)}
+          onChange={(ev) => setFilter("q", ev.target.value)}
           placeholder="Filter"
           aria-label="Filter items"
         />

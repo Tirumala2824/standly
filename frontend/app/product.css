@@ -430,3 +430,275 @@ tbody td > a {
 
 /* Count badge on the active (raised) nav tab: keep 4.5:1. */
 .nav-tab.active .nav-count { color: var(--ink-2); }
+
+/* ---- Verdo Carbon Desk, Evidence Drawer & Audit Log (flat, zero shadow/gradient) ---- */
+a.filter-pill {
+  text-decoration: none;
+}
+
+.verdo-kpi-strip {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.verdo-filter-stack {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.verdo-filter-stack .filter-bar {
+  margin-bottom: 0;
+}
+.verdo-filter-bar-secondary {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.verdo-filter-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.evidence-kpi-trigger {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 4px 6px;
+  margin: 2px -6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.evidence-kpi-trigger:hover {
+  background: var(--lime-wash);
+  border-color: var(--line-strong);
+}
+.evidence-kpi-tag {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+}
+.evidence-kpi-trigger:hover .evidence-kpi-tag {
+  color: var(--ink);
+}
+
+.evidence-inline-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  min-height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.evidence-inline-trigger:hover {
+  background: var(--lime-wash);
+  text-decoration-color: var(--ink);
+}
+
+.approval-amount {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.approval-evidence-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.ledger-status {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--r-tag);
+  font-family: var(--f-mono);
+  font-size: 11px;
+  line-height: 16px;
+  background: var(--raised);
+  color: var(--ink-2);
+  border: 1px solid var(--line);
+}
+.ledger-status[data-status="approved"],
+.ledger-status[data-status="available"],
+.ledger-status[data-status="retired"] {
+  background: var(--pos-wash);
+  color: var(--pos-text);
+  border-color: transparent;
+}
+.ledger-status[data-status="proposed"],
+.ledger-status[data-status="allocated"],
+.ledger-status[data-status="under_mrv"] {
+  background: var(--warn-wash);
+  color: var(--warn-text);
+  border-color: transparent;
+}
+.ledger-status[data-status="rejected"] {
+  background: var(--neg-wash);
+  color: var(--neg-text);
+  border-color: transparent;
+}
+
+.audit-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.audit-confirm-link {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.audit-row-highlight {
+  background: var(--lime-wash);
+}
+
+.evidence-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(24, 24, 27, 0.24);
+  display: flex;
+  justify-content: flex-end;
+}
+.evidence-drawer {
+  width: min(520px, 100vw);
+  height: 100%;
+  overflow-y: auto;
+  background: var(--surface);
+  border-left: 1px solid var(--line-strong);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.evidence-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.evidence-drawer-head h2 {
+  font-size: 18px;
+  line-height: 24px;
+  margin-top: 4px;
+}
+.evidence-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.evidence-metric-box {
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-card);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.evidence-metric-value {
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.evidence-meta-row {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.evidence-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.evidence-section h3 {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.evidence-section p {
+  margin: 0;
+  color: var(--ink);
+}
+.evidence-dl {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.evidence-dl dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.evidence-dl dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+}
+.evidence-doc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.evidence-doc-list li {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--bg);
+}
+.evidence-doc-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.evidence-doc-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+.evidence-doc-ref {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.evidence-doc-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 1100px) {
+  .verdo-kpi-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .verdo-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
