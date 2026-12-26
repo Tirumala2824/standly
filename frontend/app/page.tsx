@@ -6,6 +6,7 @@ import CallControls from "@/components/CallControls";
 import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
+import MetricStrip from "@/components/MetricStrip";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import { getJSON, getJSONOr } from "@/lib/api";
@@ -123,47 +124,71 @@ export default async function DashboardPage({ searchParams }: Props) {
         </div>
       ) : null}
 
-      <section className="kpi-strip" aria-label="Today in numbers">
-        <div className="kpi">
-          <span className="kpi-label">Updates received</span>
-          <span className="kpi-value">
-            {s.calls_completed}<small> / {s.eligible_engineers}</small>
-          </span>
-          <span className="kpi-bar" aria-hidden="true">
-            <span style={{ width: pct(s.calls_completed, s.eligible_engineers), background: "var(--ink)" }} />
-            <span style={{ width: pct(s.calls_pending, s.eligible_engineers), background: "var(--warn)" }} />
-            <span style={{ width: pct(s.calls_failed, s.eligible_engineers), background: "var(--neg)" }} />
-          </span>
-          <span className="kpi-note">
-            {s.calls_pending} pending · {s.calls_failed} missed · {s.not_called_yet} not called · {s.skipped_today} skipped
-          </span>
-        </div>
-        <div className="kpi" data-tone={s.needs_review ? "neg" : undefined}>
-          <span className="kpi-label">Needs review</span>
-          <span className="kpi-value">{s.needs_review}</span>
-          <span className="kpi-note">{s.new_insights} new today</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Dependency alerts</span>
-          <span className="kpi-value">{circular.length}<small> circular</small></span>
-          <span className="kpi-note">{graph.edges.length} stated waits in the last 3 days</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Active blockers</span>
-          <span className="kpi-value">{s.active_blockers}</span>
-          <span className="kpi-note">{s.blockers_reported_today} reported today · {recurring.length} recurring</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Open commitments</span>
-          <span className="kpi-value">{s.commitments_incomplete}</span>
-          <span className="kpi-note">{s.awaiting_verification} reported done, not verified</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Waiting for approval</span>
-          <span className="kpi-value">{proposed.length}</span>
-          <span className="kpi-note">nothing runs without you</span>
-        </div>
-      </section>
+      <MetricStrip
+        label="Today in numbers"
+        items={[
+          {
+            id: "updates-received",
+            label: "Updates received",
+            value: s.calls_completed,
+            unit: ` / ${s.eligible_engineers}`,
+            tone:
+              s.eligible_engineers > 0 && s.calls_completed === 0
+                ? "neg"
+                : s.calls_completed >= s.eligible_engineers && s.calls_failed === 0 && s.calls_pending === 0
+                  ? "pos"
+                  : "warn",
+            segments: [
+              { width: pct(s.calls_completed, s.eligible_engineers), color: "var(--ink)" },
+              { width: pct(s.calls_pending, s.eligible_engineers), color: "var(--warn)" },
+              { width: pct(s.calls_failed, s.eligible_engineers), color: "var(--neg)" },
+            ],
+            note: `${s.calls_pending} pending · ${s.calls_failed} missed · ${s.not_called_yet} not called · ${s.skipped_today} skipped`,
+            href: "#notcalled-h",
+          },
+          {
+            id: "needs-review",
+            label: "Needs review",
+            value: s.needs_review,
+            tone: s.needs_review > 0 ? "neg" : "pos",
+            note: `${s.new_insights} new today`,
+            href: "#attention-h",
+          },
+          {
+            id: "dependency-alerts",
+            label: "Dependency alerts",
+            value: circular.length,
+            unit: " circular",
+            tone: circular.length > 0 ? "neg" : graph.edges.length > 0 ? "warn" : "pos",
+            note: `${graph.edges.length} stated waits in the last 3 days`,
+            href: "#graph-h",
+          },
+          {
+            id: "active-blockers",
+            label: "Active blockers",
+            value: s.active_blockers,
+            tone: s.active_blockers > 0 ? "neg" : "pos",
+            note: `${s.blockers_reported_today} reported today · ${recurring.length} recurring`,
+            href: recurring.length > 0 ? "#recurring-h" : "#attention-h",
+          },
+          {
+            id: "open-commitments",
+            label: "Open commitments",
+            value: s.commitments_incomplete,
+            tone: s.commitments_incomplete > 0 || s.awaiting_verification > 0 ? "warn" : "pos",
+            note: `${s.awaiting_verification} reported done, not verified`,
+            href: "/commitments",
+          },
+          {
+            id: "waiting-for-approval",
+            label: "Waiting for approval",
+            value: proposed.length,
+            tone: proposed.length > 0 ? "warn" : "pos",
+            note: "nothing runs without you",
+            href: "#approve-h",
+          },
+        ]}
+      />
 
       <div className="dash-grid">
         <div className="dash-col">

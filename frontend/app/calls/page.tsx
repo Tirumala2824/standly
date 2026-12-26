@@ -5,6 +5,7 @@ import AccessRestricted from "@/components/AccessRestricted";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
+import MetricStrip from "@/components/MetricStrip";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
@@ -45,6 +46,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   const bySource = new Map<string, number>();
   for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
   const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
+  const processingFailed = calls.filter((c) => c.processing_status === "failed").length;
+  const retryEligible = calls.filter((c) => c.retry_eligible).length;
   const canCall = hasPermission(session.permissions, "calls:initiate");
 
   return (
@@ -63,6 +66,44 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           <SyncCallsButton />
         </div>
       </header>
+
+      <MetricStrip
+        label="Calls in numbers"
+        items={[
+          {
+            id: "needs-a-look",
+            label: "Needs a look",
+            value: attention.length,
+            tone: processingFailed > 0 ? "neg" : attention.length > 0 ? "warn" : "pos",
+            note: "failed, retryable, or in-flight",
+            href: "#calls-attention-h",
+          },
+          {
+            id: "processing-failed",
+            label: "Processing failed",
+            value: processingFailed,
+            tone: processingFailed > 0 ? "neg" : "pos",
+            note: "failed transcript or webhook processing",
+            href: "#calls-attention-h",
+          },
+          {
+            id: "retry-eligible",
+            label: "Retry eligible",
+            value: retryEligible,
+            tone: retryEligible > 0 ? "warn" : "pos",
+            note: "eligible for another standup attempt",
+            href: "#calls-attention-h",
+          },
+          {
+            id: "total-calls",
+            label: "Total calls",
+            value: calls.length,
+            tone: calls.length > 0 ? "pos" : "warn",
+            note: `${bySource.get("live") ?? 0} live · ${bySource.get("simulated") ?? 0} simulated · ${bySource.get("seed") ?? 0} seeded`,
+            href: "/calls?source=all",
+          },
+        ]}
+      />
 
       <div className="dash-grid">
         <div className="dash-col">
@@ -154,9 +195,9 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <SimulateCallPanel scenarios={status.scenarios} employeeIds={Object.fromEntries(employees.map((e) => [e.name, e.id]))} />
             </section>
           ) : null}
-          <section className="panel">
+          <section className="panel" aria-labelledby="calls-attention-h">
             <div className="panel-head">
-              <h2>Needs a look</h2>
+              <h2 id="calls-attention-h">Needs a look</h2>
               <span className="count">{attention.length}</span>
             </div>
             {attention.length === 0 ? (
