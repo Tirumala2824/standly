@@ -2852,3 +2852,184 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_login_rate_limit_ignores_spoofed_x_real_ip_and_records_peer_ip() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.proxy_hops = 0;
+    cfg.login_rate_limit_per_min = 2;
+    let (app, _state) = build_app(cfg).await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    let client = reqwest::Client::new();
+    let url = format!("http://{addr}/api/auth/login");
+
+    // First two baseline attempts -> 401
+    for _ in 0..2 {
+        let res = client
+            .post(&url)
+            .json(&json!({ "email": "nonexistent@example.com", "passcode": "wrong-pass" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::UNAUTHORIZED);
+    }
+
+    // Third baseline attempt -> 429
+    let res = client
+        .post(&url)
+        .json(&json!({ "email": "nonexistent@example.com", "passcode": "wrong-pass" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+
+    // Rotating X-Real-IP and X-Forwarded-For must still trigger 429 when proxy_hops == 0
+    for spoofed in ["203.0.113.10", "198.51.100.42", "test-marker-1"] {
+        let res = client
+            .post(&url)
+            .header("x-real-ip", spoofed)
+            .header("x-forwarded-for", spoofed)
+            .json(&json!({ "email": "nonexistent@example.com", "passcode": "wrong-pass" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            "spoofed header {spoofed} must not bypass login rate limit"
+        );
+    }
+
+    server.abort();
+
+    // Verify successful login records peer IP (not spoofed X-Real-IP) in sessions and audit_log
+    let dir2 = TempDir::new().unwrap();
+    let mut cfg2 = test_config(&dir2, RunMode::Local);
+    cfg2.proxy_hops = 0;
+    let (app2, state2) = build_app(cfg2).await.unwrap();
+
+    let peer: SocketAddr = "192.0.2.88:54321".parse().unwrap();
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-real-ip", "203.0.113.99")
+        .extension(ConnectInfo(peer))
+        .body(Body::from(
+            json!({ "email": "cto@technova.example", "passcode": "exec-cto" }).to_string(),
+        ))
+        .unwrap();
+    let res = app2.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let session_ip: String =
+        sqlx::query_scalar("SELECT ip_address FROM sessions ORDER BY rowid DESC LIMIT 1")
+            .fetch_one(&state2.pool)
+            .await
+            .unwrap();
+    assert_eq!(session_ip, "192.0.2.88");
+
+    let audit_ip: String = sqlx::query_scalar(
+        "SELECT detail FROM audit_log WHERE action = 'login' ORDER BY rowid DESC LIMIT 1",
+    )
+    .fetch_one(&state2.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_ip, "192.0.2.88");
+}
+
+#[tokio::test]
+async fn test_webhook_ip_allowlist_ignores_spoofed_x_real_ip_and_respects_proxy_hops() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    // 1. STANDLY_PROXY_HOPS=0: spoofed X-Real-IP must be rejected; allowlisted peer IP accepted
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.proxy_hops = 0;
+    cfg.bolna_webhook_allowed_ips = vec!["203.0.113.50".into()];
+    let wh_hdr = cfg.bolna_webhook_secret.clone().unwrap();
+    let (app, _state) = build_app(cfg).await.unwrap();
+
+    let untrusted_peer: SocketAddr = "127.0.0.1:45678".parse().unwrap();
+    let spoofed_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", &wh_hdr)
+        .header("x-real-ip", "203.0.113.50")
+        .header("x-forwarded-for", "203.0.113.50")
+        .extension(ConnectInfo(untrusted_peer))
+        .body(Body::from(
+            json!({ "event_id": "verify-evt-spoof", "status": "in-progress" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(spoofed_req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    let allowed_peer: SocketAddr = "203.0.113.50:45678".parse().unwrap();
+    let valid_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", &wh_hdr)
+        .extension(ConnectInfo(allowed_peer))
+        .body(Body::from(
+            json!({ "event_id": "verify-evt-ok", "status": "in-progress" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(valid_req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 2. STANDLY_PROXY_HOPS=1: valid X-Forwarded-For succeeds, missing XFF falls back to peer IP (not X-Real-IP)
+    let dir2 = TempDir::new().unwrap();
+    let mut cfg2 = test_config(&dir2, RunMode::Local);
+    cfg2.proxy_hops = 1;
+    cfg2.bolna_webhook_allowed_ips = vec!["203.0.113.50".into()];
+    let wh_hdr2 = cfg2.bolna_webhook_secret.clone().unwrap();
+    let (app2, _state2) = build_app(cfg2).await.unwrap();
+
+    let proxy_peer: SocketAddr = "10.0.0.5:45678".parse().unwrap();
+    let x_real_only_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", &wh_hdr2)
+        .header("x-real-ip", "203.0.113.50")
+        .extension(ConnectInfo(proxy_peer))
+        .body(Body::from(
+            json!({ "event_id": "verify-evt-no-xff", "status": "in-progress" }).to_string(),
+        ))
+        .unwrap();
+    let res = app2.clone().oneshot(x_real_only_req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    let xff_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", &wh_hdr2)
+        .header("x-forwarded-for", "198.51.100.1, 203.0.113.50")
+        .extension(ConnectInfo(proxy_peer))
+        .body(Body::from(
+            json!({ "event_id": "verify-evt-xff", "status": "in-progress" }).to_string(),
+        ))
+        .unwrap();
+    let res = app2.clone().oneshot(xff_req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}

@@ -1,6 +1,6 @@
 use axum::{
     body::Bytes,
-    extract::{Path, State},
+    extract::{ConnectInfo, Path, State},
     http::HeaderMap,
     routing::post,
     Json, Router,
@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use standly_domain::{AppError, ExtractRequest, SkillExecuteRequest, WebhookResultResponse};
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 
 use crate::connectors::builtins::resolve_webhook_voice_providers;
 use crate::db::propose_action;
@@ -25,19 +26,35 @@ pub fn router() -> Router<AppState> {
 
 async fn bolna_webhook_alias(
     State(state): State<AppState>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<WebhookResultResponse>> {
-    handle_voice_webhook(state, "bolna".to_string(), headers, body).await
+    handle_voice_webhook(
+        state,
+        "bolna".to_string(),
+        connect_info.map(|ci| ci.0.ip()),
+        headers,
+        body,
+    )
+    .await
 }
 
 async fn voice_webhook(
     State(state): State<AppState>,
     Path(provider): Path<String>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<WebhookResultResponse>> {
-    handle_voice_webhook(state, provider, headers, body).await
+    handle_voice_webhook(
+        state,
+        provider,
+        connect_info.map(|ci| ci.0.ip()),
+        headers,
+        body,
+    )
+    .await
 }
 
 pub struct CallExecutionInput<'a> {
@@ -462,6 +479,7 @@ pub async fn ingest_call_execution(
 async fn handle_voice_webhook(
     state: AppState,
     provider_name: String,
+    peer_ip: Option<IpAddr>,
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<WebhookResultResponse>> {
@@ -471,7 +489,7 @@ async fn handle_voice_webhook(
         );
     };
 
-    let client_ip = extract_client_ip(&headers, state.config.proxy_hops);
+    let client_ip = extract_client_ip(&headers, state.config.proxy_hops, peer_ip);
     let authed_provider = candidates
         .into_iter()
         .find(|p| p.verify_webhook(&headers, &body, Some(client_ip.as_str())));
