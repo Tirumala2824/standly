@@ -9,7 +9,7 @@ import { requireSession } from "@/lib/auth";
 import { formatDayMonth } from "@/lib/brief";
 import { STATE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext, isIsoDate } from "@/lib/server";
+import { resolveDateWithContext } from "@/lib/server";
 import type { Action, Insight, InsightState } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -26,13 +26,13 @@ type Quality = { by_kind: QualityByKindRow[] | Record<string, Partial<QualityByK
 export default async function ReviewPage({ searchParams }: { searchParams: Promise<{ date?: string; state?: string }> }) {
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/review");
-  const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(sp.date) ? sp.date : today;
   const filter = (FILTERS as string[]).includes(sp.state ?? "") ? (sp.state as InsightState | "all") : "open";
   const canReview = hasPermission(session.permissions, "commitments:verify");
 
-  const [insights, actions, quality] = await Promise.all([
-    getJSON<Insight[]>(`/api/insights?as_of=${date}`, cookieHeader),
+  const [{ status, date, data: insights }, actions, quality] = await Promise.all([
+    resolveDateWithContext(cookieHeader, sp.date, (d) =>
+      getJSON<Insight[]>(`/api/insights?as_of=${d}`, cookieHeader),
+    ),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     canReview ? getJSONOr<Quality>("/api/quality", cookieHeader, { by_kind: [] }) : Promise.resolve({ by_kind: [] } as Quality),
   ]);

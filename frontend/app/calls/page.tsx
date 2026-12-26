@@ -35,8 +35,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   if (!canAll && !canOwn) {
     return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all | calls:read_own" resource="Calls" />;
   }
-  const { status } = await getAppContext(cookieHeader);
-  const [calls, employees] = await Promise.all([
+  const [{ status }, calls, employees] = await Promise.all([
+    getAppContext(cookieHeader),
     getJSON<CallRecord[]>("/api/calls", cookieHeader),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);

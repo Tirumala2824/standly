@@ -5,7 +5,7 @@ import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
+import { resolveDateWithContext, shiftDate } from "@/lib/server";
 import type { Commitment, DailyReport } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -18,17 +18,21 @@ export const metadata: Metadata = {
 export default async function BriefPage({ searchParams }: { searchParams: Promise<{ date?: string; team?: string }> }) {
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/brief");
-  const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(sp.date) ? sp.date : today;
   const team = sp.team?.trim() || "";
-  const yesterday = shiftDate(date, -1);
   const tq = team ? `&team=${encodeURIComponent(team)}` : "";
 
-  const [r, prev, commitments] = await Promise.all([
-    getJSON<DailyReport>(`/api/reports/daily?date=${date}${tq}`, cookieHeader),
-    getJSONOr<DailyReport | null>(`/api/reports/daily?date=${yesterday}${tq}`, cookieHeader, null),
-    getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}&include_events=true`, cookieHeader, []),
-  ]);
+  const {
+    status,
+    date,
+    data: [r, prev, commitments],
+  } = await resolveDateWithContext(cookieHeader, sp.date, (d) =>
+    Promise.all([
+      getJSON<DailyReport>(`/api/reports/daily?date=${d}${tq}`, cookieHeader),
+      getJSONOr<DailyReport | null>(`/api/reports/daily?date=${shiftDate(d, -1)}${tq}`, cookieHeader, null),
+      getJSONOr<Commitment[]>(`/api/commitments?as_of=${d}&include_events=true`, cookieHeader, []),
+    ]),
+  );
+  const yesterday = shiftDate(date, -1);
   const s = r.summary;
   const prevIds = new Set((prev?.insights ?? []).map((i) => i.id));
   const fresh = r.insights.filter((i) => !prevIds.has(i.id));

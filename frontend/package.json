@@ -9,6 +9,7 @@
     "lint": "eslint",
     "generate:types": "openapi-typescript ../contracts/openapi.json -o lib/generated/openapi.ts",
     "test:rbac": "node scripts/verify-rbac.mjs",
+    "test:ssr": "node --conditions=react-server scripts/test-ssr-parallelism.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },

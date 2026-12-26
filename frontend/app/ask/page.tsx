@@ -28,22 +28,55 @@ export default async function BriefPage({ searchParams }: Props) {
   const sp = await searchParams;
   const { cookieHeader } = await requireSession("/ask");
 
-  const [directory, meta, employees, voiceStatus] = await Promise.all([
-    getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
-    getJSON<MetaSummary>("/api/meta/summary", cookieHeader),
-    getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
-    getJSON<VoiceStatus>("/api/voice/status", cookieHeader),
-  ]);
+  const loadDayData = (d: string) =>
+    Promise.all([
+      getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(d)}`, cookieHeader),
+      getJSON<Commitment[]>(`/api/commitments?as_of=${encodeURIComponent(d)}`, cookieHeader),
+      getJSON<UpdateRow[]>(`/api/updates?date=${encodeURIComponent(d)}`, cookieHeader),
+    ]);
+
+  const directoryPromise = getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader);
+  const metaPromise = getJSON<MetaSummary>("/api/meta/summary", cookieHeader);
+  const employeesPromise = getJSONOr<Employee[]>("/api/employees", cookieHeader, []);
+  const voiceStatusPromise = getJSON<VoiceStatus>("/api/voice/status", cookieHeader);
+
+  let date: string;
+  let directory: DirectoryResponse;
+  let meta: MetaSummary;
+  let employees: Employee[];
+  let voiceStatus: VoiceStatus;
+  let report: DailyReport;
+  let commitments: Commitment[];
+  let dayUpdates: UpdateRow[];
+
+  if (isIsoDate(sp.date)) {
+    date = sp.date;
+    [directory, meta, employees, voiceStatus, [report, commitments, dayUpdates]] = await Promise.all([
+      directoryPromise,
+      metaPromise,
+      employeesPromise,
+      voiceStatusPromise,
+      loadDayData(sp.date),
+    ]);
+  } else {
+    const dayDataPromise = metaPromise.then(async (m) => {
+      const resolvedDate = m.latest_update_date ?? todayIST();
+      const dayData = await loadDayData(resolvedDate);
+      return { resolvedDate, dayData };
+    });
+    let resolved: { resolvedDate: string; dayData: [DailyReport, Commitment[], UpdateRow[]] };
+    [directory, meta, employees, voiceStatus, resolved] = await Promise.all([
+      directoryPromise,
+      metaPromise,
+      employeesPromise,
+      voiceStatusPromise,
+      dayDataPromise,
+    ]);
+    date = resolved.resolvedDate;
+    [report, commitments, dayUpdates] = resolved.dayData;
+  }
 
   const availableDates = meta.available_update_dates;
-  const latest = meta.latest_update_date;
-  const date = isIsoDate(sp.date) ? sp.date : (latest ?? todayIST());
-
-  const [report, commitments, dayUpdates] = await Promise.all([
-    getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(date)}`, cookieHeader),
-    getJSON<Commitment[]>(`/api/commitments?as_of=${encodeURIComponent(date)}`, cookieHeader),
-    getJSON<UpdateRow[]>(`/api/updates?date=${encodeURIComponent(date)}`, cookieHeader),
-  ]);
   const teams = extractTeams(employees);
   const opening = buildOpeningParts(report, dayUpdates);
   const previewState = parsePreviewState(sp.previewState);

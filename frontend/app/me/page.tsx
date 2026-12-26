@@ -29,14 +29,17 @@ type MyRecord = {
 
 export default async function MyStandlyPage() {
   const { cookieHeader } = await requireSession("/me");
-  const sessionsData = await getJSONOr<{ sessions: SessionView[] }>("/api/auth/sessions", cookieHeader, {
-    sessions: [],
-  });
-  let rec: MyRecord;
-  try {
-    rec = await getJSON<MyRecord>("/api/me", cookieHeader);
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 404) {
+  const [sessionsData, meResult] = await Promise.all([
+    getJSONOr<{ sessions: SessionView[] }>("/api/auth/sessions", cookieHeader, {
+      sessions: [],
+    }),
+    getJSON<MyRecord>("/api/me", cookieHeader).then(
+      (data) => ({ ok: true as const, data }),
+      (err: unknown) => ({ ok: false as const, err }),
+    ),
+  ]);
+  if (!meResult.ok) {
+    if (meResult.err instanceof ApiError && meResult.err.status === 404) {
       return (
         <div className="stack-lg">
           <header className="page-head">
@@ -53,8 +56,9 @@ export default async function MyStandlyPage() {
         </div>
       );
     }
-    throw err;
+    throw meResult.err;
   }
+  const rec = meResult.data;
   const e = rec.employee;
   const open = rec.commitments.filter((c) => c.effective_status !== "reported_done");
 
