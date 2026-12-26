@@ -1,11 +1,26 @@
+use std::collections::HashSet;
+
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AccountDeactivatedResponse, AccountView, AppError, AppResult, AuthUser, CreateAccountRequest,
-    ResetPasscodeResponse, UpdateAccountRequest,
+    AccountDeactivatedResponse, AccountImportPreviewRow, AccountView, AppError, AppResult,
+    AuthUser, BulkAccountImportRequest, BulkAccountImportResponse, CreateAccountRequest,
+    ImportRowError, ResetPasscodeResponse, UpdateAccountRequest,
 };
 use uuid::Uuid;
 
-use crate::{db::audit_log, map_sqlx_err, password, sessions};
+use crate::{
+    db::{audit_log, audit_log_on},
+    map_sqlx_err, password, sessions,
+};
+
+pub const MAX_IMPORT_ROWS: usize = 200;
+
+fn is_valid_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    !local.is_empty() && !domain.is_empty() && !domain.contains('@') && domain.contains('.')
+}
 
 fn require_account_admin(user: &AuthUser) -> AppResult<()> {
     if user.has_permission("accounts:manage") || user.has_permission("roles:manage") {
@@ -131,6 +146,213 @@ pub async fn create_account(
     .await;
 
     fetch_account(pool, &id).await
+}
+
+pub async fn bulk_import_accounts(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    body: BulkAccountImportRequest,
+) -> AppResult<BulkAccountImportResponse> {
+    require_account_admin(user)?;
+    if body.rows.is_empty() {
+        return Err(AppError::Unprocessable(
+            "At least one row is required for bulk import".into(),
+        ));
+    }
+    if body.rows.len() > MAX_IMPORT_ROWS {
+        return Err(AppError::Unprocessable(format!(
+            "Bulk import is limited to {MAX_IMPORT_ROWS} rows per upload (received {})",
+            body.rows.len()
+        )));
+    }
+
+    let role_rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM roles")
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+    let valid_roles: HashSet<String> = role_rows.into_iter().map(|(id,)| id).collect();
+
+    let existing_email_rows: Vec<(String,)> =
+        sqlx::query_as("SELECT LOWER(email) FROM auth_accounts")
+            .fetch_all(pool)
+            .await
+            .map_err(map_sqlx_err)?;
+    let existing_emails: HashSet<String> = existing_email_rows.into_iter().map(|(e,)| e).collect();
+
+    let mut seen_emails: HashSet<String> = HashSet::new();
+    let mut preview_rows = Vec::with_capacity(body.rows.len());
+    let mut raw_passcodes = Vec::with_capacity(body.rows.len());
+    let mut all_errors = Vec::new();
+    let mut valid_count = 0usize;
+
+    for (idx, raw) in body.rows.into_iter().enumerate() {
+        let row_num = raw.row_number.unwrap_or(idx + 1);
+        let name = raw.name.trim().to_string();
+        let email = raw.email.trim().to_lowercase();
+        let title = raw.title.trim().to_string();
+        let team = raw.team.trim().to_string();
+        let role_id = raw.role_id.trim().to_string();
+        let passcode = raw.passcode.trim().to_string();
+
+        let mut row_errors = Vec::new();
+        if name.is_empty() {
+            row_errors.push(ImportRowError {
+                row: row_num,
+                field: "name".into(),
+                message: "Full name is required".into(),
+            });
+        }
+        if !is_valid_email(&email) {
+            row_errors.push(ImportRowError {
+                row: row_num,
+                field: "email".into(),
+                message: "Valid work email is required".into(),
+            });
+        } else if existing_emails.contains(&email) {
+            row_errors.push(ImportRowError {
+                row: row_num,
+                field: "email".into(),
+                message: "An account with this email already exists".into(),
+            });
+        } else if !seen_emails.insert(email.clone()) {
+            row_errors.push(ImportRowError {
+                row: row_num,
+                field: "email".into(),
+                message: "Duplicate email in import file".into(),
+            });
+        }
+        if title.is_empty() {
+            row_errors.push(ImportRowError {
+                row: row_num,
+                field: "title".into(),
+                message: "Title is required".into(),
+            });
+        }
+        if !valid_roles.contains(&role_id) {
+            row_errors.push(ImportRowError {
+                row: row_num,
+                field: "role_id".into(),
+                message: format!("Role '{role_id}' does not exist"),
+            });
+        }
+        if passcode.len() < 8 {
+            row_errors.push(ImportRowError {
+                row: row_num,
+                field: "passcode".into(),
+                message: "Passcode must be at least 8 characters".into(),
+            });
+        }
+
+        let valid = row_errors.is_empty();
+        if valid {
+            valid_count += 1;
+        } else {
+            all_errors.extend(row_errors.iter().cloned());
+        }
+        raw_passcodes.push(passcode);
+        preview_rows.push(AccountImportPreviewRow {
+            row: row_num,
+            name,
+            email,
+            title,
+            team,
+            role_id,
+            valid,
+            errors: row_errors,
+        });
+    }
+
+    let total_rows = preview_rows.len();
+    let invalid_count = total_rows.saturating_sub(valid_count);
+
+    if body.dry_run || invalid_count > 0 {
+        return Ok(BulkAccountImportResponse {
+            dry_run: body.dry_run,
+            committed: false,
+            total_rows,
+            valid_count,
+            invalid_count,
+            created_count: 0,
+            errors: all_errors,
+            rows: preview_rows,
+            created: vec![],
+        });
+    }
+
+    // Hash all passcodes with Argon2id off the async runtime before starting the SQLite write transaction.
+    let hashed_passcodes: Vec<String> = tokio::task::spawn_blocking(move || {
+        raw_passcodes
+            .into_iter()
+            .map(|pw| password::hash_passcode(&pw))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("password hash task failed: {e}")))?
+    .map_err(|e| AppError::Internal(format!("password hash failed: {e}")))?;
+
+    let mut tx = pool.begin().await.map_err(map_sqlx_err)?;
+    let mut created_ids = Vec::with_capacity(preview_rows.len());
+
+    for (row, hash) in preview_rows.iter().zip(hashed_passcodes) {
+        let id = format!("acc-{}", &Uuid::new_v4().to_string()[..8]);
+        sqlx::query(
+            "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'admin_created')",
+        )
+        .bind(&id)
+        .bind(&row.name)
+        .bind(&row.email)
+        .bind(&row.title)
+        .bind(&row.team)
+        .bind(&row.role_id)
+        .bind(&hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
+        audit_log_on(
+            &mut *tx,
+            &user.name,
+            "account_created",
+            "account",
+            Some(&id),
+            Some(&format!("role={},source=bulk_import", row.role_id)),
+        )
+        .await
+        .map_err(map_sqlx_err)?;
+
+        created_ids.push(id);
+    }
+
+    audit_log_on(
+        &mut *tx,
+        &user.name,
+        "accounts_bulk_imported",
+        "account",
+        None,
+        Some(&format!("count={}", created_ids.len())),
+    )
+    .await
+    .map_err(map_sqlx_err)?;
+
+    tx.commit().await.map_err(map_sqlx_err)?;
+
+    let mut created = Vec::with_capacity(created_ids.len());
+    for id in created_ids {
+        created.push(fetch_account(pool, &id).await?);
+    }
+
+    Ok(BulkAccountImportResponse {
+        dry_run: false,
+        committed: true,
+        total_rows,
+        valid_count,
+        invalid_count: 0,
+        created_count: created.len(),
+        errors: vec![],
+        rows: preview_rows,
+        created,
+    })
 }
 
 pub async fn update_account(

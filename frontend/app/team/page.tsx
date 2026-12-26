@@ -37,7 +37,7 @@ export default async function TeamPage() {
       </div>
 
       {canAdd ? (
-        <section className="panel">
+        <section id="add-engineer" className="panel">
           <h2>Add engineer</h2>
           <EmployeeForm />
         </section>
@@ -47,7 +47,23 @@ export default async function TeamPage() {
         </div>
       )}
 
-      {dir.visibleUsers.length === 0 ? (
+      {dir.totalUsersInSource === 0 ? (
+        <section className="panel" aria-labelledby="empty-roster-h">
+          <div className="panel-head">
+            <h2 id="empty-roster-h">Your team roster is empty</h2>
+          </div>
+          <p className="panel-sub">
+            No engineers or accounts have been added to this workspace yet. Add an engineer above or import your team from a CSV file.
+          </p>
+          {canAdd ? (
+            <div>
+              <a href="#add-engineer" className="btn-ink">
+                Add or import engineers
+              </a>
+            </div>
+          ) : null}
+        </section>
+      ) : dir.visibleUsers.length === 0 ? (
         <div className="empty-box">No one is visible to this role</div>
       ) : (
         <TeamRoster

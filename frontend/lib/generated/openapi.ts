@@ -12,6 +12,16 @@ export interface components {
             /** Format: int64 */
             sessions_revoked: number;
         };
+        AccountImportPreviewRow: {
+            row: number;
+            name: string;
+            email: string;
+            title: string;
+            team: string;
+            roleId: string;
+            valid: boolean;
+            errors: components["schemas"]["ImportRowError"][];
+        };
         AccountSingleResponse: {
             account: components["schemas"]["AccountView"];
         };
@@ -95,6 +105,58 @@ export interface components {
         };
         /** @enum {string} */
         AppMode: "local" | "demo" | "production";
+        BulkAccountImportRequest: {
+            dryRun?: boolean;
+            rows: components["schemas"]["BulkAccountImportRow"][];
+        };
+        BulkAccountImportResponse: {
+            dryRun: boolean;
+            committed: boolean;
+            totalRows: number;
+            validCount: number;
+            invalidCount: number;
+            createdCount: number;
+            errors: components["schemas"]["ImportRowError"][];
+            rows: components["schemas"]["AccountImportPreviewRow"][];
+            created: components["schemas"]["AccountView"][];
+        };
+        BulkAccountImportRow: {
+            rowNumber?: number | null;
+            name: string;
+            email: string;
+            title: string;
+            team?: string;
+            roleId: string;
+            passcode: string;
+        };
+        BulkEmployeeImportRequest: {
+            dry_run?: boolean;
+            rows: components["schemas"]["BulkEmployeeImportRow"][];
+        };
+        BulkEmployeeImportResponse: {
+            dry_run: boolean;
+            committed: boolean;
+            total_rows: number;
+            valid_count: number;
+            invalid_count: number;
+            created_count: number;
+            errors: components["schemas"]["ImportRowError"][];
+            rows: components["schemas"]["EmployeeImportPreviewRow"][];
+            created: components["schemas"]["Employee"][];
+        };
+        BulkEmployeeImportRow: {
+            row_number?: number | null;
+            name: string;
+            phone: string;
+            role?: string | null;
+            /** Format: int64 */
+            team_id?: number;
+            consent?: boolean;
+            calling_window_start?: string;
+            calling_window_end?: string;
+            timezone?: string;
+            language?: string;
+        };
         CallCommitmentEvent: {
             /** Format: int64 */
             id: number;
@@ -570,6 +632,21 @@ export interface components {
             duration_seconds?: number | null;
             processing_status: string;
         };
+        EmployeeImportPreviewRow: {
+            row: number;
+            name: string;
+            phone: string;
+            role?: string | null;
+            /** Format: int64 */
+            team_id: number;
+            consent: boolean;
+            calling_window_start: string;
+            calling_window_end: string;
+            timezone: string;
+            language: string;
+            valid: boolean;
+            errors: components["schemas"]["ImportRowError"][];
+        };
         EmployeeLastCall: {
             status: string;
             call_date?: string | null;
@@ -650,6 +727,11 @@ export interface components {
             roleGroup: string;
             count: number;
             reason: string;
+        };
+        ImportRowError: {
+            row: number;
+            field: string;
+            message: string;
         };
         Insight: {
             id: string;

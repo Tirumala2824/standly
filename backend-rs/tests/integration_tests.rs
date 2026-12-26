@@ -2852,3 +2852,341 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_bulk_employee_import_dry_run_rollback_commit_and_rbac() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    // Local mode starts with 0 employees
+    let initial_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(initial_count, 0);
+
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // 1. Dry-run with one valid row and one invalid row (missing phone) -> 200, 0 DB writes
+    let dry_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees/import")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dry_run": true,
+                        "rows": [
+                            { "row_number": 2, "name": "Priya Nair", "phone": "+919876543210", "role": "Staff Engineer · Platform" },
+                            { "row_number": 3, "name": "Missing Phone", "phone": "" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dry_res.status(), StatusCode::OK);
+    let dry_body = body_json(dry_res).await;
+    assert_eq!(dry_body["dry_run"], true);
+    assert_eq!(dry_body["committed"], false);
+    assert_eq!(dry_body["valid_count"], 1);
+    assert_eq!(dry_body["invalid_count"], 1);
+    assert_eq!(dry_body["errors"][0]["row"], 3);
+    assert_eq!(dry_body["errors"][0]["field"], "phone");
+
+    let after_dry: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(after_dry, 0);
+
+    // 2. Commit attempt with one invalid row -> 422, 0 DB writes (atomic rollback)
+    let bad_commit = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees/import")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dry_run": false,
+                        "rows": [
+                            { "row_number": 2, "name": "Priya Nair", "phone": "+919876543210" },
+                            { "row_number": 3, "name": "Bad Window", "phone": "+919876543211", "calling_window_start": "18:00", "calling_window_end": "10:00" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_commit.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bad_body = body_json(bad_commit).await;
+    assert_eq!(bad_body["committed"], false);
+    assert_eq!(bad_body["errors"][0]["row"], 3);
+
+    let after_bad: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(after_bad, 0);
+
+    // 3. Batch size > 200 -> 422
+    let too_many: Vec<Value> = (0..201)
+        .map(|i| json!({ "name": format!("Eng {i}"), "phone": format!("+91900000{:04}", i) }))
+        .collect();
+    let over_limit = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees/import")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "dry_run": true, "rows": too_many }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(over_limit.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 4. Valid atomic commit -> 201, defaults enforced, audit logs written without PII
+    let commit_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees/import")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dry_run": false,
+                        "rows": [
+                            { "row_number": 2, "name": "Priya Nair", "phone": "+919876543210", "role": "Staff Engineer · Platform" },
+                            { "row_number": 3, "name": "Arjun Mehta", "phone": "+919876543211", "role": "Backend Engineer · Core", "consent": true }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(commit_res.status(), StatusCode::CREATED);
+    let commit_body = body_json(commit_res).await;
+    assert_eq!(commit_body["committed"], true);
+    assert_eq!(commit_body["created_count"], 2);
+    assert_eq!(commit_body["created"][0]["consent"], false);
+    assert_eq!(commit_body["created"][0]["calling_window_start"], "10:00");
+    assert_eq!(commit_body["created"][0]["calling_window_end"], "18:00");
+    assert_eq!(commit_body["created"][0]["timezone"], "Asia/Kolkata");
+    assert_eq!(commit_body["created"][1]["consent"], true);
+
+    let audit_actions: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT action, detail FROM audit_log ORDER BY id")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    assert!(audit_actions.iter().any(|(a, _)| a == "consent_not_given"));
+    assert!(audit_actions.iter().any(|(a, _)| a == "consent_set"));
+    assert!(audit_actions.iter().any(
+        |(a, d)| a == "employees_bulk_imported" && d.as_deref() == Some("count=2,consented=1")
+    ));
+    assert!(
+        !audit_actions
+            .iter()
+            .any(|(_, d)| d.as_deref().unwrap_or("").contains("+919876543210")),
+        "audit log must not contain raw phone numbers"
+    );
+
+    // 5. RBAC: team-role user without team:manage gets 403
+    let (eng_bearer, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+    let forbidden = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees/import")
+                .header(header::AUTHORIZATION, format!("Bearer {eng_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dry_run": true,
+                        "rows": [{ "name": "Blocked", "phone": "+919999999999" }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_bulk_account_import_dry_run_rollback_commit_and_rbac() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let initial_accounts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM auth_accounts")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+
+    // 1. Dry-run with duplicate existing email, duplicate in-file email, and short passcode
+    let dry_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts/import")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dryRun": true,
+                        "rows": [
+                            { "rowNumber": 2, "name": "Valid User", "email": "new1@technova.example", "title": "Engineer", "team": "Platform", "roleId": "team", "passcode": "ValidPass123!" },
+                            { "rowNumber": 3, "name": "Dup Existing", "email": "cto@technova.example", "title": "Engineer", "team": "Platform", "roleId": "team", "passcode": "ValidPass123!" },
+                            { "rowNumber": 4, "name": "Short Pass", "email": "new1@technova.example", "title": "Engineer", "team": "Platform", "roleId": "team", "passcode": "short" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dry_res.status(), StatusCode::OK);
+    let dry_body = body_json(dry_res).await;
+    assert_eq!(dry_body["dryRun"], true);
+    assert_eq!(dry_body["committed"], false);
+    assert_eq!(dry_body["validCount"], 1);
+    assert_eq!(dry_body["invalidCount"], 2);
+    assert!(
+        !dry_body.to_string().contains("ValidPass123!"),
+        "dry-run preview must never echo raw passcodes"
+    );
+
+    // 2. Commit attempt with one invalid row -> 422, zero accounts inserted
+    let bad_commit = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts/import")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dryRun": false,
+                        "rows": [
+                            { "rowNumber": 2, "name": "Valid User", "email": "atomic1@technova.example", "title": "Engineer", "team": "Platform", "roleId": "team", "passcode": "ValidPass123!" },
+                            { "rowNumber": 3, "name": "Bad Role", "email": "atomic2@technova.example", "title": "Engineer", "team": "Platform", "roleId": "nonexistent_role", "passcode": "ValidPass123!" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_commit.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let after_bad: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM auth_accounts")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(after_bad, initial_accounts);
+
+    // 3. Valid atomic commit -> 201, Argon2id hashed and usable for login, audit logged without secrets
+    let secret_pw = "SuperSecretPass99!";
+    let commit_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts/import")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dryRun": false,
+                        "rows": [
+                            { "rowNumber": 2, "name": "Bulk One", "email": "bulk1@technova.example", "title": "Engineer", "team": "Platform", "roleId": "team", "passcode": secret_pw },
+                            { "rowNumber": 3, "name": "Bulk Two", "email": "bulk2@technova.example", "title": "Lead", "team": "Core", "roleId": "team_lead", "passcode": "AnotherValidPass88!" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(commit_res.status(), StatusCode::CREATED);
+    let commit_body = body_json(commit_res).await;
+    assert_eq!(commit_body["committed"], true);
+    assert_eq!(commit_body["createdCount"], 2);
+
+    // Verify Argon2id hash and login works
+    let stored_hash: String = sqlx::query_scalar(
+        "SELECT passcode_hash FROM auth_accounts WHERE email = 'bulk1@technova.example'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert!(stored_hash.starts_with("$argon2id$"));
+    let _ = login_as(&app, "bulk1@technova.example", secret_pw).await;
+
+    // Verify audit log recorded creations without raw passcodes or emails
+    let audit_rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT action, detail FROM audit_log ORDER BY id")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    assert!(audit_rows
+        .iter()
+        .any(|(a, d)| a == "accounts_bulk_imported" && d.as_deref() == Some("count=2")));
+    assert!(
+        !audit_rows.iter().any(|(_, d)| {
+            let s = d.as_deref().unwrap_or("");
+            s.contains(secret_pw) || s.contains("bulk1@technova.example")
+        }),
+        "audit log must never record raw passcodes or email PII"
+    );
+
+    // 4. RBAC: team-role user without accounts:manage gets 403
+    let (eng_bearer, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+    let forbidden = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts/import")
+                .header(header::AUTHORIZATION, format!("Bearer {eng_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "dryRun": true,
+                        "rows": [{ "name": "Blocked", "email": "blocked@technova.example", "title": "Eng", "team": "", "roleId": "team", "passcode": "ValidPass123!" }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+}
