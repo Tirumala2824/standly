@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::auth::sessions::{self, CSRF_COOKIE, SESSION_COOKIE};
@@ -21,6 +22,15 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
 
 #[derive(Debug, Clone)]
 pub struct RequestId(pub String);
+
+tokio::task_local! {
+    static CURRENT_REQUEST_ID: String;
+}
+
+/// Returns the `X-Request-Id` for the currently executing HTTP request task, if any.
+pub fn current_request_id() -> Option<String> {
+    CURRENT_REQUEST_ID.try_with(|id| id.clone()).ok()
+}
 
 #[derive(Debug, Clone)]
 pub struct RateLimiter {
@@ -96,8 +106,16 @@ pub async fn observability_and_security_headers(mut req: Request<Body>, next: Ne
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let started = Instant::now();
+    let span = tracing::info_span!(
+        "http_request",
+        request_id = %request_id,
+        method = %method,
+        path = %path,
+    );
 
-    let mut resp = next.run(req).await;
+    let mut resp = CURRENT_REQUEST_ID
+        .scope(request_id.clone(), next.run(req).instrument(span))
+        .await;
     let status = resp.status().as_u16();
     let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
 

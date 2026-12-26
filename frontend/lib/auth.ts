@@ -31,20 +31,44 @@ export async function getCookieHeader(): Promise<string> {
     .join("; ");
 }
 
+export class BackendUnavailableError extends Error {
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "BackendUnavailableError";
+    this.status = status;
+  }
+}
+
 export const getSessionFromBackend = cache(async (): Promise<SessionUser | null> => {
   const cookieHeader = await getCookieHeader();
   if (!cookieHeader) return null;
+  let res: Response;
   try {
-    const res = await fetch(`${getApiUrl()}/api/auth/me`, {
+    res = await fetch(`${getApiUrl()}/api/auth/me`, {
       cache: "no-store",
       headers: { cookie: cookieHeader },
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
-    if (!res.ok) return null;
-    return (await res.json()) as SessionUser;
-  } catch {
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    throw new BackendUnavailableError(
+      isTimeout
+        ? "Timed out reaching Standly backend during session check"
+        : "Unable to reach Standly backend during session check"
+    );
+  }
+  if (res.status === 401 || res.status === 403) {
     return null;
   }
+  if (!res.ok) {
+    throw new BackendUnavailableError(
+      `Standly backend returned ${res.status} during session check`,
+      res.status
+    );
+  }
+  return (await res.json()) as SessionUser;
 });
 
 export async function requireSession(nextPath = "/"): Promise<{ session: SessionUser; cookieHeader: string }> {

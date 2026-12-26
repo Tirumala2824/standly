@@ -28,8 +28,17 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   "content-length",
 ]);
 
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 25_000;
+
 function getUpstreamBase(): string {
   return (process.env.STANDLY_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+}
+
+function getUpstreamTimeoutMs(): number {
+  const raw = process.env.STANDLY_API_PROXY_TIMEOUT_MS;
+  if (!raw) return DEFAULT_UPSTREAM_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_UPSTREAM_TIMEOUT_MS;
 }
 
 async function proxy(
@@ -47,11 +56,24 @@ async function proxy(
     }
   });
 
+  const existingRequestId = forwardHeaders.get("x-request-id")?.trim();
+  const requestId =
+    existingRequestId && existingRequestId.length <= 128 ? existingRequestId : crypto.randomUUID();
+  forwardHeaders.set("x-request-id", requestId);
+
+  const timeoutMs = getUpstreamTimeoutMs();
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal =
+    typeof AbortSignal.any === "function"
+      ? AbortSignal.any([request.signal, timeoutSignal])
+      : timeoutSignal;
+
   const init: RequestInit = {
     method: request.method,
     headers: forwardHeaders,
     redirect: "manual",
     cache: "no-store",
+    signal,
   };
 
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -65,8 +87,23 @@ async function proxy(
   try {
     upstreamRes = await fetch(targetUrl, init);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Upstream API unreachable";
-    return NextResponse.json({ detail: `API proxy error: ${message}` }, { status: 502 });
+    const isTimeout =
+      timeoutSignal.aborted || (err instanceof Error && err.name === "TimeoutError");
+    const status = isTimeout ? 504 : 502;
+    const message = isTimeout
+      ? `API proxy timeout after ${timeoutMs}ms`
+      : `API proxy error: ${err instanceof Error ? err.message : "Upstream API unreachable"}`;
+    console.error("[Standly API Proxy]", {
+      request_id: requestId,
+      method: request.method,
+      path: `/api/${path}`,
+      status,
+      reason: isTimeout ? "timeout" : "upstream_unreachable",
+    });
+    return NextResponse.json(
+      { detail: message },
+      { status, headers: { "X-Request-Id": requestId } }
+    );
   }
 
   const responseHeaders = new Headers();
@@ -77,6 +114,9 @@ async function proxy(
     }
     responseHeaders.append(key, value);
   });
+  if (!responseHeaders.has("x-request-id")) {
+    responseHeaders.set("x-request-id", requestId);
+  }
 
   const setCookies =
     typeof upstreamRes.headers.getSetCookie === "function"

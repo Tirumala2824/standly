@@ -317,6 +317,26 @@ kbd {
   color: var(--ink);
   background: var(--raised);
 }
+.logout-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.logout-error {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  padding: 6px 10px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--neg, #b42318);
+  background: var(--surface, #ffffff);
+  color: var(--neg, #b42318);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
 
 /* Main shell */
 .shell {

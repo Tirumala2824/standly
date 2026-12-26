@@ -13,7 +13,7 @@ use standly_domain::{
 use std::time::Duration;
 
 use crate::auth::rbac::AuthUser;
-use crate::middleware::REQUEST_ID_HEADER;
+use crate::middleware::{current_request_id, REQUEST_ID_HEADER};
 pub const INTERNAL_TOKEN_HEADER: &str = "X-Standly-Internal-Token";
 pub const ACTOR_HEADER: &str = "X-Standly-Actor";
 pub const ACTOR_SIGNATURE_HEADER: &str = "X-Standly-Actor-Signature";
@@ -123,6 +123,14 @@ impl AiServiceClient {
         }
     }
 
+    fn resolve_request_id(explicit: Option<&str>) -> Option<String> {
+        explicit
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(current_request_id)
+    }
+
     fn apply_context(
         &self,
         mut req: RequestBuilder,
@@ -130,8 +138,8 @@ impl AiServiceClient {
         request_id: Option<&str>,
     ) -> AppResult<RequestBuilder> {
         req = req.header(INTERNAL_TOKEN_HEADER, &self.internal_token);
-        if let Some(rid) = request_id.filter(|s| !s.trim().is_empty()) {
-            req = req.header(REQUEST_ID_HEADER, rid.trim());
+        if let Some(rid) = Self::resolve_request_id(request_id) {
+            req = req.header(REQUEST_ID_HEADER, rid);
         }
         if let Some(ctx) = actor {
             let (encoded, sig) = sign_actor_context(&self.internal_token, ctx)?;
@@ -144,13 +152,11 @@ impl AiServiceClient {
 
     pub async fn health_check(&self) -> bool {
         let url = format!("{}/health", self.base_url);
-        match self
-            .http
-            .get(&url)
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await
-        {
+        let mut req = self.http.get(&url).timeout(Duration::from_secs(2));
+        if let Some(rid) = Self::resolve_request_id(None) {
+            req = req.header(REQUEST_ID_HEADER, rid);
+        }
+        match req.send().await {
             Ok(resp) => resp.status().is_success(),
             Err(_) => false,
         }
@@ -225,10 +231,14 @@ impl AiServiceClient {
 
     async fn get_internal<T: DeserializeOwned>(&self, path: &str) -> AppResult<T> {
         let url = format!("{}{}", self.base_url, path);
-        let resp = self
+        let mut req = self
             .http
             .get(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+            .header(INTERNAL_TOKEN_HEADER, &self.internal_token);
+        if let Some(rid) = Self::resolve_request_id(None) {
+            req = req.header(REQUEST_ID_HEADER, rid);
+        }
+        let resp = req
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
@@ -241,10 +251,14 @@ impl AiServiceClient {
         body: &B,
     ) -> AppResult<T> {
         let url = format!("{}{}", self.base_url, path);
-        let resp = self
+        let mut req = self
             .http
             .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+            .header(INTERNAL_TOKEN_HEADER, &self.internal_token);
+        if let Some(rid) = Self::resolve_request_id(None) {
+            req = req.header(REQUEST_ID_HEADER, rid);
+        }
+        let resp = req
             .json(body)
             .send()
             .await
@@ -359,8 +373,8 @@ impl AiServiceClient {
         if let Some(sid) = session_id {
             req = req.header("Mcp-Session-Id", sid);
         }
-        if let Some(rid) = request_id {
-            req = req.header("X-Request-Id", rid);
+        if let Some(rid) = Self::resolve_request_id(request_id) {
+            req = req.header(REQUEST_ID_HEADER, rid);
         }
         let resp = req
             .json(&payload)
