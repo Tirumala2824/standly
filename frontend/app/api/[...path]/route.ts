@@ -15,6 +15,12 @@ const HOP_BY_HOP_REQUEST_HEADERS = new Set([
   "content-length",
 ]);
 
+const UNTRUSTED_CLIENT_IP_HEADERS = new Set([
+  "x-real-ip",
+  "x-forwarded-for",
+  "forwarded",
+]);
+
 const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   "connection",
   "keep-alive",
@@ -42,7 +48,8 @@ async function proxy(
 
   const forwardHeaders = new Headers();
   request.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP_REQUEST_HEADERS.has(key.toLowerCase())) {
+    const lower = key.toLowerCase();
+    if (!HOP_BY_HOP_REQUEST_HEADERS.has(lower) && !UNTRUSTED_CLIENT_IP_HEADERS.has(lower)) {
       forwardHeaders.append(key, value);
     }
   });

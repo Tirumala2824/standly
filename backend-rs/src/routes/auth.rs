@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, State},
+    extract::{ConnectInfo, Extension, Path, State},
     http::{header, HeaderMap, HeaderValue},
     routing::{delete, get, post},
     Json, Router,
@@ -11,6 +11,7 @@ use standly_domain::{
     OkResponse, RevokeAllSessionsRequest, SessionRevokedResponse, SessionsResponse,
     SessionsRevokedAllResponse, UserView,
 };
+use std::net::SocketAddr;
 
 use crate::auth::{
     password::{self, VerifyOutcome},
@@ -93,6 +94,7 @@ async fn list_demo_accounts(
 
 async fn login(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> AppResult<(HeaderMap, Json<LoginResponse>)> {
@@ -143,13 +145,20 @@ async fn login(
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.chars().take(240).collect::<String>());
-    let ip = extract_client_ip(&headers, state.config.proxy_hops);
+    let peer_addr = peer.map(|Extension(ConnectInfo(addr))| addr);
+    let ip = extract_client_ip(
+        &headers,
+        peer_addr,
+        state.config.proxy_hops,
+        &state.config.trusted_proxies,
+    )
+    .map(|ip| ip.to_string());
 
     let created = sessions::create_session(
         &state.pool,
         &account_id,
         ua.as_deref(),
-        Some(&ip),
+        ip.as_deref(),
         state.config.session_ttl_seconds,
     )
     .await?;
@@ -188,7 +197,7 @@ async fn login(
         "login",
         "session",
         Some(&created.id),
-        Some(&ip),
+        ip.as_deref(),
     )
     .await;
 

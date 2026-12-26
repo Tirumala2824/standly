@@ -1,9 +1,130 @@
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use rand::RngCore;
 use std::env;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
 pub const DEFAULT_DEV_INTERNAL_TOKEN: &str = "standly-dev-internal-token";
+
+/// Canonicalize an IP address by unwrapping IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`)
+/// into their IPv4 representation.
+pub fn canonicalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    }
+}
+
+/// An IPv4 or IPv6 CIDR range (or single host address when `/prefix` is omitted).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IpCidr {
+    network: IpAddr,
+    prefix_len: u8,
+}
+
+impl IpCidr {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("empty CIDR entry".into());
+        }
+        let (addr_str, prefix_opt) = match trimmed.split_once('/') {
+            Some((a, p)) => (a.trim(), Some(p.trim())),
+            None => (trimmed, None),
+        };
+        let ip: IpAddr = addr_str
+            .parse()
+            .map_err(|_| format!("invalid IP address in CIDR '{trimmed}'"))?;
+
+        match ip {
+            IpAddr::V4(v4) => {
+                let prefix_len = match prefix_opt {
+                    Some(p) => p
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|&n| n <= 32)
+                        .ok_or_else(|| format!("invalid IPv4 prefix length in '{trimmed}'"))?,
+                    None => 32,
+                };
+                let mask = if prefix_len == 0 {
+                    0u32
+                } else {
+                    !0u32 << (32 - prefix_len)
+                };
+                let masked = Ipv4Addr::from(u32::from(v4) & mask);
+                Ok(Self {
+                    network: IpAddr::V4(masked),
+                    prefix_len,
+                })
+            }
+            IpAddr::V6(v6) => {
+                if prefix_opt.is_none() {
+                    if let Some(v4) = v6.to_ipv4_mapped() {
+                        return Ok(Self {
+                            network: IpAddr::V4(v4),
+                            prefix_len: 32,
+                        });
+                    }
+                }
+                let prefix_len = match prefix_opt {
+                    Some(p) => p
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|&n| n <= 128)
+                        .ok_or_else(|| format!("invalid IPv6 prefix length in '{trimmed}'"))?,
+                    None => 128,
+                };
+                let mask = if prefix_len == 0 {
+                    0u128
+                } else {
+                    !0u128 << (128 - prefix_len)
+                };
+                let masked = Ipv6Addr::from(u128::from(v6) & mask);
+                Ok(Self {
+                    network: IpAddr::V6(masked),
+                    prefix_len,
+                })
+            }
+        }
+    }
+
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        let candidate = canonicalize_ip(ip);
+        match (self.network, candidate) {
+            (IpAddr::V4(net), IpAddr::V4(addr)) => {
+                let mask = if self.prefix_len == 0 {
+                    0u32
+                } else {
+                    !0u32 << (32 - self.prefix_len)
+                };
+                (u32::from(addr) & mask) == u32::from(net)
+            }
+            (IpAddr::V6(net), IpAddr::V6(addr)) => {
+                let mask = if self.prefix_len == 0 {
+                    0u128
+                } else {
+                    !0u128 << (128 - self.prefix_len)
+                };
+                (u128::from(addr) & mask) == u128::from(net)
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn parse_trusted_proxies(raw: &str) -> Result<Vec<IpCidr>, ConfigError> {
+    let mut cidrs = Vec::new();
+    for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let cidr = IpCidr::parse(entry).map_err(|e| {
+            ConfigError::InvalidConfig(format!("invalid STANDLY_TRUSTED_PROXIES entry: {e}"))
+        })?;
+        cidrs.push(cidr);
+    }
+    Ok(cidrs)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunMode {
@@ -51,6 +172,7 @@ pub struct Config {
     pub transcript_retention_days: i64,
     pub cors_origins: Vec<String>,
     pub proxy_hops: usize,
+    pub trusted_proxies: Vec<IpCidr>,
     pub session_ttl_seconds: i64,
     pub login_rate_limit_per_min: u32,
     pub webhook_rate_limit_per_min: u32,
@@ -63,6 +185,8 @@ pub struct Config {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
     #[error("production startup check failed: {0}")]
     InsecureProductionConfig(String),
 }
@@ -108,6 +232,9 @@ impl Config {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
+
+        let trusted_proxies =
+            parse_trusted_proxies(&env::var("STANDLY_TRUSTED_PROXIES").unwrap_or_default())?;
 
         let mcp_stdio_allowlist = env::var("STANDLY_MCP_STDIO_ALLOWLIST")
             .unwrap_or_default()
@@ -164,6 +291,7 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
+            trusted_proxies,
             session_ttl_seconds: env::var("STANDLY_SESSION_TTL_SECONDS")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -221,6 +349,9 @@ impl Config {
         {
             issues.push("STANDLY_INTERNAL_TOKEN must be set (>= 16 chars, non-default)");
         }
+        if self.proxy_hops > 0 && self.trusted_proxies.is_empty() {
+            issues.push("STANDLY_TRUSTED_PROXIES must be configured when STANDLY_PROXY_HOPS > 0");
+        }
         if !issues.is_empty() {
             return Err(ConfigError::InsecureProductionConfig(issues.join("; ")));
         }
@@ -262,4 +393,40 @@ pub fn random_hex_32() -> String {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ip_cidr_parse_and_contains() {
+        let v4_net = IpCidr::parse("10.0.0.0/8").unwrap();
+        assert!(v4_net.contains("10.1.2.3".parse().unwrap()));
+        assert!(v4_net.contains("::ffff:10.1.2.3".parse().unwrap()));
+        assert!(!v4_net.contains("192.168.1.1".parse().unwrap()));
+
+        let v4_host = IpCidr::parse("127.0.0.1").unwrap();
+        assert!(v4_host.contains("127.0.0.1".parse().unwrap()));
+        assert!(!v4_host.contains("127.0.0.2".parse().unwrap()));
+
+        let v6_net = IpCidr::parse("2001:db8::/32").unwrap();
+        assert!(v6_net.contains("2001:db8::1".parse().unwrap()));
+        assert!(!v6_net.contains("2001:db9::1".parse().unwrap()));
+
+        let all_v4 = IpCidr::parse("0.0.0.0/0").unwrap();
+        assert!(all_v4.contains("203.0.113.5".parse().unwrap()));
+
+        assert!(IpCidr::parse("not-an-ip/24").is_err());
+        assert!(IpCidr::parse("10.0.0.0/33").is_err());
+        assert!(IpCidr::parse("2001:db8::/129").is_err());
+    }
+
+    #[test]
+    fn test_parse_trusted_proxies() {
+        let parsed = parse_trusted_proxies("10.0.0.0/8, 172.16.0.1, ::1/128").unwrap();
+        assert_eq!(parsed.len(), 3);
+        assert!(parse_trusted_proxies("").unwrap().is_empty());
+        assert!(parse_trusted_proxies("10.0.0.0/8, bad-cidr").is_err());
+    }
 }

@@ -1,4 +1,5 @@
 use standly_api::{build_app, config::Config};
+use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
@@ -45,13 +46,16 @@ async fn main() {
     tracing::info!(addr = %bind_addr, mode = %mode, "standly-api listening");
 
     let mcp_shutdown = state.mcp.clone();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            mcp_shutdown.cancel_all();
-        })
-        .await
-        .expect("server exited with error");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        mcp_shutdown.cancel_all();
+    })
+    .await
+    .expect("server exited with error");
     tracing::info!("standly-api shut down cleanly");
 }
 
