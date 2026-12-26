@@ -2852,3 +2852,566 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_account_endpoints_block_privilege_escalation_and_self_promotion() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Provision tier-50 acct_subadmin role with only dashboard:view and accounts:manage
+    let role_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "acct_subadmin",
+                        "label": "Account Sub-Admin",
+                        "group": "custom",
+                        "tier": 50,
+                        "inherits": [],
+                        "scope": "team",
+                        "visibleRoleIds": ["acct_subadmin", "team"],
+                        "permissions": ["dashboard:view", "accounts:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(role_res.status(), StatusCode::CREATED);
+
+    // Also create lower-tier roles that attempt to exceed actor's permissions (via inheritance), scope, or visibility
+    for role_payload in [
+        json!({
+            "id": "inherited_lead",
+            "label": "Inherited Lead",
+            "group": "custom",
+            "tier": 30,
+            "inherits": ["team_lead"],
+            "scope": "self",
+            "visibleRoleIds": ["team"],
+            "permissions": ["dashboard:view"]
+        }),
+        json!({
+            "id": "wide_scope_role",
+            "label": "Wide Scope",
+            "group": "custom",
+            "tier": 30,
+            "inherits": [],
+            "scope": "all",
+            "visibleRoleIds": ["team"],
+            "permissions": ["dashboard:view"]
+        }),
+        json!({
+            "id": "wide_vis_role",
+            "label": "Wide Visibility",
+            "group": "custom",
+            "tier": 30,
+            "inherits": [],
+            "scope": "self",
+            "visibleRoleIds": ["*"],
+            "permissions": ["dashboard:view"]
+        }),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/rbac/roles")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(role_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    // Create two tier-50 acct_subadmin accounts
+    let create_sub = |name: &str, email: &str| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/accounts")
+            .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "name": name,
+                    "email": email,
+                    "title": "Delegated Admin",
+                    "team": "Platform",
+                    "roleId": "acct_subadmin",
+                    "passcode": "SubAdminPass123!"
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+
+    let sub1_res = app
+        .clone()
+        .oneshot(create_sub("Sub Admin One", "sub1@technova.example"))
+        .await
+        .unwrap();
+    assert_eq!(sub1_res.status(), StatusCode::CREATED);
+    let sub1_id = body_json(sub1_res).await["account"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let sub2_res = app
+        .clone()
+        .oneshot(create_sub("Sub Admin Two", "sub2@technova.example"))
+        .await
+        .unwrap();
+    assert_eq!(sub2_res.status(), StatusCode::CREATED);
+    let sub2_id = body_json(sub2_res).await["account"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (sub_token, _, _, _) = login_as(&app, "sub1@technova.example", "SubAdminPass123!").await;
+
+    // 1. POST /api/accounts with roleId: "c_level" -> 403 and no account inserted
+    let esc_create = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Escalated Exec",
+                        "email": "escalated@technova.example",
+                        "title": "Escalated Test",
+                        "team": "Executive Leadership",
+                        "roleId": "c_level",
+                        "passcode": "test-marker-1234"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(esc_create.status(), StatusCode::FORBIDDEN);
+    let esc_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM auth_accounts WHERE email = 'escalated@technova.example'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(esc_count, 0);
+
+    // 2. POST /api/accounts/org-exec-01/reset-passcode -> 403 and CTO session remains intact
+    let esc_reset = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts/org-exec-01/reset-passcode")
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "new_passcode": "test-marker-1234" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(esc_reset.status(), StatusCode::FORBIDDEN);
+
+    let cto_me = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_me.status(), StatusCode::OK);
+
+    // 3. DELETE /api/accounts/org-exec-01 -> 403 and org-exec-01 stays active
+    let esc_delete = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/accounts/org-exec-01")
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(esc_delete.status(), StatusCode::FORBIDDEN);
+    let exec_active: i64 =
+        sqlx::query_scalar("SELECT active FROM auth_accounts WHERE id = 'org-exec-01'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(exec_active, 1);
+
+    // 4. PATCH /api/accounts/<subadmin_id> with {"roleId":"c_level"} -> 403 and role unchanged
+    let self_promote = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/accounts/{sub1_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "roleId": "c_level" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(self_promote.status(), StatusCode::FORBIDDEN);
+
+    let sub_me = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sub_me.status(), StatusCode::OK);
+    let sub_me_json = body_json(sub_me).await;
+    let role_id = sub_me_json["roleId"]
+        .as_str()
+        .or_else(|| sub_me_json["user"]["roleId"].as_str())
+        .unwrap();
+    assert_eq!(role_id, "acct_subadmin");
+
+    // 5. Non-top-tier peer takeover blocked on update, reset-passcode, and delete
+    let peer_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/accounts/{sub2_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "title": "Hijacked" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(peer_patch.status(), StatusCode::FORBIDDEN);
+
+    let peer_reset = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/accounts/{sub2_id}/reset-passcode"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "new_passcode": "HijackedPass123!" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(peer_reset.status(), StatusCode::FORBIDDEN);
+
+    let peer_del = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/accounts/{sub2_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(peer_del.status(), StatusCode::FORBIDDEN);
+
+    // 6. Inherited permissions, broader scope, and broader visibility are blocked even at lower tier
+    for (idx, role_id) in ["inherited_lead", "wide_scope_role", "wide_vis_role"]
+        .iter()
+        .enumerate()
+    {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/accounts")
+                    .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": format!("Blocked {idx}"),
+                            "email": format!("blocked.{idx}@technova.example"),
+                            "title": "Engineer",
+                            "team": "Platform",
+                            "roleId": role_id,
+                            "passcode": "BlockedPass123!"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::FORBIDDEN,
+            "expected 403 when creating account with role {role_id}"
+        );
+    }
+
+    // 7. Even c_level cannot change its own roleId via PATCH /api/accounts/<own_id>
+    let cto_self_role = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/accounts/org-exec-01")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "roleId": "vp" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_self_role.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_delegated_subadmin_manages_dominated_team_accounts_and_c_level_retains_lifecycle() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Create a tier-50 sub-admin role that dominates the tier-20 `team` role
+    let role_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "team_subadmin",
+                        "label": "Team Sub-Admin",
+                        "group": "custom",
+                        "tier": 50,
+                        "inherits": ["team"],
+                        "scope": "team",
+                        "visibleRoleIds": ["team_subadmin", "team"],
+                        "permissions": ["accounts:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(role_res.status(), StatusCode::CREATED);
+
+    let sub_create = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Team Subadmin",
+                        "email": "team.subadmin@technova.example",
+                        "title": "Team Account Admin",
+                        "team": "Platform",
+                        "roleId": "team_subadmin",
+                        "passcode": "TeamSubPass123!"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sub_create.status(), StatusCode::CREATED);
+
+    let (sub_token, _, _, _) =
+        login_as(&app, "team.subadmin@technova.example", "TeamSubPass123!").await;
+
+    // Sub-admin creates a dominated `team` account
+    let create_team = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Junior Dev",
+                        "email": "junior.dev@technova.example",
+                        "title": "Software Engineer",
+                        "team": "Platform",
+                        "roleId": "team",
+                        "passcode": "InitPass2026!"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_team.status(), StatusCode::CREATED);
+    let team_acct_id = body_json(create_team).await["account"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Sub-admin updates the dominated `team` account
+    let patch_team = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/accounts/{team_acct_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "title": "Senior Software Engineer" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patch_team.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(patch_team).await["account"]["title"],
+        "Senior Software Engineer"
+    );
+
+    // Sub-admin cannot promote the `team` account to `team_lead` (unowned permissions)
+    let bad_promote = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/accounts/{team_acct_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "roleId": "team_lead" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_promote.status(), StatusCode::FORBIDDEN);
+
+    // Sub-admin resets passcode for dominated `team` account
+    let reset_team = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/accounts/{team_acct_id}/reset-passcode"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "new_passcode": "ResetPass2026!" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reset_team.status(), StatusCode::OK);
+    let (dev_token, _, _, _) =
+        login_as(&app, "junior.dev@technova.example", "ResetPass2026!").await;
+
+    // Sub-admin deactivates dominated `team` account and revokes its sessions
+    let del_team = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/accounts/{team_acct_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {sub_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_team.status(), StatusCode::OK);
+
+    let dev_me = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {dev_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dev_me.status(), StatusCode::UNAUTHORIZED);
+
+    // c_level retains full lifecycle management for lower-tier accounts (e.g. vp)
+    let cto_patch_vp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/accounts/org-exec-02")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "title": "SVP of Engineering" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_patch_vp.status(), StatusCode::OK);
+
+    let cto_reset_vp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts/org-exec-02/reset-passcode")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "new_passcode": "VpNewPass2026!" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_reset_vp.status(), StatusCode::OK);
+}
