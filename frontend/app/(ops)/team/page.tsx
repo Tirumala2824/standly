@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import TeamRoster from "@/components/TeamRoster";
 import EmployeeForm from "@/components/EmployeeForm";
 import { getJSON } from "@/lib/api";
@@ -37,10 +38,9 @@ export default async function TeamPage() {
       </div>
 
       {canAdd ? (
-        <section className="panel">
-          <h2>Add engineer</h2>
+        <CollapsiblePanel panelId="add-engineer" title="Add engineer">
           <EmployeeForm />
-        </section>
+        </CollapsiblePanel>
       ) : (
         <div className="callout-dashed">
           Adding engineers needs the <code className="mono">team:manage</code> permission, which {session.roleLabel} does not have

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { SkillMetadata, SkillRunResult } from "@/lib/types";
+import CollapsiblePanel from "./CollapsiblePanel";
 import { Tag } from "./Tags";
 
 const DEFAULT_SAMPLE_INPUTS: Record<string, string> = {
@@ -254,14 +255,16 @@ export default function SkillsPanel({
   }
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2>AI skills runtime</h2>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+    <CollapsiblePanel
+      panelId="ai-skills-runtime"
+      title="AI skills runtime"
+      badge={
+        <>
           <span className="count">{skills.length} skills</span>
           {aiReachable ? <Tag tone="pos">AI service online</Tag> : <Tag tone="neg">AI service offline</Tag>}
-        </div>
-      </div>
+        </>
+      }
+    >
       <p className="panel-note">
         Modular intelligence skills running in the Python AI microservice (<span className="mono">ai-service</span>),
         orchestrated by the Rust API over an authenticated internal channel.
@@ -363,6 +366,6 @@ export default function SkillsPanel({
           ) : null}
         </div>
       )}
-    </section>
+    </CollapsiblePanel>
   );
 }

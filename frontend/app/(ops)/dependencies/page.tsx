@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import DependencyGraph from "@/components/DependencyGraph";
 import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
@@ -64,21 +65,28 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
         </div>
       </header>
 
-      <section className="panel" aria-labelledby="map-h">
-        <div className="panel-head">
-          <h2 id="map-h">Dependency map</h2>
-          <span className="count">{graph.edges.length} stated waits · {graph.edges.filter((e) => e.mutual).length / 2} mutual pair{graph.edges.filter((e) => e.mutual).length === 2 ? "" : "s"}</span>
-        </div>
+      <CollapsiblePanel
+        panelId="dependency-map"
+        title="Dependency map"
+        headingId="map-h"
+        badge={
+          <span className="count">
+            {graph.edges.length} stated waits · {graph.edges.filter((e) => e.mutual).length / 2} mutual pair
+            {graph.edges.filter((e) => e.mutual).length === 2 ? "" : "s"}
+          </span>
+        }
+      >
         <DependencyGraph graph={graph} />
-      </section>
+      </CollapsiblePanel>
 
-      <div className="dash-grid" style={{ marginTop: 24 }}>
+      <div className="dash-grid ops-panel-gap">
         <div className="dash-col">
-          <section className="panel" aria-labelledby="rec-h">
-            <div className="panel-head">
-              <h2 id="rec-h">Recurring blockers</h2>
-              <span className="count">{recurring.length}</span>
-            </div>
+          <CollapsiblePanel
+            panelId="recurring-blockers"
+            title="Recurring blockers"
+            headingId="rec-h"
+            badge={<span className="count">{recurring.length}</span>}
+          >
             <p className="panel-sub">Same blocker on two or more days, matched by topic not exact words. Three or more days is marked high.</p>
             {recurring.length === 0 ? (
               <div className="empty-box">No blocker has been reported on more than one day.</div>
@@ -103,14 +111,15 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
                 ))}
               </div>
             )}
-          </section>
+          </CollapsiblePanel>
         </div>
         <div className="dash-col">
-          <section className="panel" aria-labelledby="new-h">
-            <div className="panel-head">
-              <h2 id="new-h">Reported on {formatShortDate(date)}</h2>
-              <span className="count">{newToday.length}</span>
-            </div>
+          <CollapsiblePanel
+            panelId="reported-today"
+            title={`Reported on ${formatShortDate(date)}`}
+            headingId="new-h"
+            badge={<span className="count">{newToday.length}</span>}
+          >
             {newToday.length === 0 ? (
               <div className="empty-box">No blockers reported on this day.</div>
             ) : (
@@ -132,12 +141,13 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
                 ))}
               </ul>
             )}
-          </section>
-          <section className="panel" aria-labelledby="amb-h">
-            <div className="panel-head">
-              <h2 id="amb-h">Unclear who was meant</h2>
-              <span className="count">{ambiguous.length}</span>
-            </div>
+          </CollapsiblePanel>
+          <CollapsiblePanel
+            panelId="ambiguous-mentions"
+            title="Unclear who was meant"
+            headingId="amb-h"
+            badge={<span className="count">{ambiguous.length}</span>}
+          >
             <p className="panel-sub">A first name shared by several teammates. No dependency is recorded until someone confirms.</p>
             {ambiguous.length === 0 ? (
               <div className="empty-box">Every mention resolved to one person.</div>
@@ -158,7 +168,7 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
                 ))}
               </ul>
             )}
-          </section>
+          </CollapsiblePanel>
         </div>
       </div>
     </>

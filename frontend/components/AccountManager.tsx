@@ -5,6 +5,7 @@ import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ResolvedRole } from "@/lib/rbac";
 import type { AccountView } from "@/lib/types";
+import CollapsiblePanel from "./CollapsiblePanel";
 import { RoleTag, Tag } from "./Tags";
 
 export default function AccountManager({
@@ -135,10 +136,7 @@ export default function AccountManager({
         <div className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>{msg.text}</div>
       ) : null}
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Create account</h2>
-        </div>
+      <CollapsiblePanel panelId="create-account" title="Create account">
         <p className="panel-note">
           Every account mutation is RBAC-enforced and recorded in the audit log. Passcodes are hashed with Argon2id.
         </p>
@@ -193,13 +191,13 @@ export default function AccountManager({
             </button>
           </div>
         </form>
-      </section>
+      </CollapsiblePanel>
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>All accounts</h2>
-          <span className="count">{accounts.length}</span>
-        </div>
+      <CollapsiblePanel
+        panelId="all-accounts"
+        title="All accounts"
+        badge={<span className="count">{accounts.length}</span>}
+      >
         {accounts.length === 0 ? (
           <div className="empty-box">No accounts yet.</div>
         ) : (
@@ -294,7 +292,7 @@ export default function AccountManager({
             })}
           </ul>
         )}
-      </section>
+      </CollapsiblePanel>
     </div>
   );
 }

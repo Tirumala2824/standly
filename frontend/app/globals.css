@@ -293,10 +293,13 @@ kbd {
   align-items: center;
   gap: 12px;
   font-size: 13px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .topbar-name {
   color: var(--ink);
   font-weight: 500;
+  white-space: nowrap;
 }
 .menu-btn {
   display: none;

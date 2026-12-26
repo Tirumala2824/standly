@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
 import ActionLink from "@/components/ActionLink";
 import ActionQueue from "@/components/ActionQueue";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
 import ReviewControls from "@/components/ReviewControls";
@@ -91,18 +92,23 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
 
       <div className="dash-grid">
         <div className="dash-col">
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Evidence</h2>
-              <span className="count">{item.evidence.length} source update{item.evidence.length === 1 ? "" : "s"}</span>
-            </div>
+          <CollapsiblePanel
+            panelId="evidence"
+            routeKey="/items/[id]"
+            title="Evidence"
+            badge={<span className="count">{item.evidence.length} source update{item.evidence.length === 1 ? "" : "s"}</span>}
+          >
             <EvidenceQuotes evidence={item.evidence} />
             {item.candidates?.length ? (
               <p className="explain">Candidates sharing the name: {item.candidates.join(", ")}. A lead can record which one was meant as an alias.</p>
             ) : null}
-          </section>
-          <section className="panel">
-            <div className="panel-head"><h2>Decision</h2></div>
+          </CollapsiblePanel>
+          <CollapsiblePanel
+            panelId="decision"
+            routeKey="/items/[id]"
+            title="Decision"
+            badge={<StateChip state={item.state} />}
+          >
             <p className="next-step" style={{ marginTop: 0 }}>
               <strong>Suggested next step:</strong> {item.recommended_action}
             </p>
@@ -121,16 +127,24 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
             ) : (
               <p className="cell-muted">No decisions yet.</p>
             )}
-          </section>
+          </CollapsiblePanel>
         </div>
         <div className="dash-col">
-          <section className="panel">
-            <div className="panel-head"><h2>Follow-ups</h2><span className="count">{item.actions?.length ?? 0}</span></div>
+          <CollapsiblePanel
+            panelId="follow-ups"
+            routeKey="/items/[id]"
+            title="Follow-ups"
+            badge={<span className="count">{item.actions?.length ?? 0}</span>}
+          >
             <ActionQueue actions={item.actions ?? []} canDecide={canReview} date={date} />
-          </section>
+          </CollapsiblePanel>
           {related.length ? (
-            <section className="panel">
-              <div className="panel-head"><h2>Open commitments involved</h2></div>
+            <CollapsiblePanel
+              panelId="open-commitments"
+              routeKey="/items/[id]"
+              title="Open commitments involved"
+              badge={<span className="count">{related.length}</span>}
+            >
               <ul className="side-list">
                 {related.map((c) => (
                   <li key={c.id}>
@@ -142,7 +156,7 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
               <ActionLink variant="explain" arrow="right" href={`/commitments?date=${date}`} selfDescribing>
                 Commitment timeline
               </ActionLink>
-            </section>
+            </CollapsiblePanel>
           ) : null}
         </div>
       </div>

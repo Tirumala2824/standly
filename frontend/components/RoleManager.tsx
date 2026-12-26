@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
+import CollapsiblePanel from "./CollapsiblePanel";
 import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
@@ -115,8 +116,7 @@ export default function RoleManager({
 
   return (
     <div className="stack-lg">
-      <section className="panel">
-        <h2>Add a role</h2>
+      <CollapsiblePanel panelId="add-role" title="Add a role">
         <p className="panel-note">Active as soon as it is saved, no deploy needed</p>
         <form className="stack-lg" onSubmit={(ev) => void onCreate(ev)}>
           <div className="form-grid">
@@ -231,12 +231,14 @@ export default function RoleManager({
             <StatusMessage id={statusId} as="span" message={msg} />
           </div>
         </form>
-      </section>
+      </CollapsiblePanel>
 
-      <section className="panel">
-        <h2 id="roles-permissions-h">
-          Roles and permissions <span className="mono">{roles.length}</span>
-        </h2>
+      <CollapsiblePanel
+        panelId="roles-permissions"
+        title="Roles and permissions"
+        headingId="roles-permissions-h"
+        badge={<span className="count">{roles.length}</span>}
+      >
         <DataTableContainer
           labelledBy="roles-permissions-h"
           columns={[
@@ -265,7 +267,7 @@ export default function RoleManager({
             </tr>
           ))}
         </DataTableContainer>
-      </section>
+      </CollapsiblePanel>
     </div>
   );
 }

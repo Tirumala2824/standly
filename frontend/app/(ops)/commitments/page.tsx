@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import CommitmentActions from "@/components/CommitmentActions";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import ModeBanner from "@/components/ModeBanner";
@@ -79,7 +80,11 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
         }))}
       />
 
-      <section className="panel">
+      <CollapsiblePanel
+        panelId="commitments-list"
+        title="Commitments"
+        badge={<span className="count">{filtered.length}</span>}
+      >
         {filtered.length === 0 ? (
           <div className="empty-box">No commitments in this view.</div>
         ) : (
@@ -111,7 +116,7 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
           ))
         )}
         {filtered.length > 80 ? <p className="explain">Showing 80 of {filtered.length}. Search to narrow down.</p> : null}
-      </section>
+      </CollapsiblePanel>
     </>
   );
 }

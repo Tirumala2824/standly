@@ -430,3 +430,279 @@ tbody td > a {
 
 /* Count badge on the active (raised) nav tab: keep 4.5:1. */
 .nav-tab.active .nav-count { color: var(--ink-2); }
+
+/* =====================================================================
+   Scoped operational shell (.ops-shell) & reusable CollapsiblePanel
+   Applies only to the 11 operational routes inside app/(ops)/.
+   Excluded routes (/executive, /brief, /ask, /me, /login) stay untouched.
+   ===================================================================== */
+body:has(.ops-shell) {
+  --max-w: 1600px;
+}
+
+body:has(.ops-shell) .shell {
+  padding: 12px 16px 48px;
+}
+
+@media (min-width: 761px) {
+  body:has(.ops-shell) .topbar-inner {
+    min-height: 44px;
+    padding: 0 16px;
+    gap: 14px;
+  }
+  body:has(.ops-shell) .brand {
+    flex-shrink: 0;
+    min-height: 28px;
+  }
+  body:has(.ops-shell) .brand-mark {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+  }
+  body:has(.ops-shell) .brand-word {
+    font-size: 15px;
+  }
+  body:has(.ops-shell) .topbar-nav {
+    gap: 10px;
+  }
+  body:has(.ops-shell) .nav-tabs {
+    gap: 2px;
+    min-width: 0;
+  }
+  body:has(.ops-shell) .nav-tab {
+    height: 28px;
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 12.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  body:has(.ops-shell) .nav-count {
+    font-size: 11px;
+  }
+  body:has(.ops-shell) .topbar-user {
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  body:has(.ops-shell) .topbar-user .text-btn {
+    height: 28px;
+    padding: 0 6px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+}
+
+/* Compact vertical chrome spacing inside operational routes only */
+.ops-shell .mode-banner {
+  margin-bottom: 10px;
+  padding: 6px 12px;
+  gap: 10px;
+  border-radius: var(--r-control);
+  font-size: 12px;
+  line-height: 18px;
+}
+.ops-shell .mode-pill {
+  padding: 1px 7px;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.ops-shell .page-head {
+  margin-bottom: 12px;
+  gap: 12px;
+}
+.ops-shell .page-head .eyebrow {
+  margin-bottom: 2px;
+  font-size: 11px;
+  line-height: 15px;
+}
+.ops-shell .page-head h1 {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+}
+.ops-shell .page-head .lede {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.ops-shell .head-controls {
+  gap: 8px;
+}
+
+.ops-shell .hero-panel {
+  gap: 4px;
+  padding: 0 0 4px;
+}
+.ops-shell .hero-panel h1 {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+}
+.ops-shell .hero-panel p {
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.ops-shell .kpi-strip {
+  margin-bottom: 12px;
+  border-radius: var(--r-card);
+}
+.ops-shell .kpi {
+  padding: 10px 12px;
+}
+.ops-shell .kpi-label {
+  font-size: 11px;
+  line-height: 15px;
+}
+.ops-shell .kpi-value {
+  margin-top: 2px;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.ops-shell .kpi-value small {
+  font-size: 12px;
+}
+.ops-shell .kpi-bar {
+  margin-top: 6px;
+}
+.ops-shell .kpi-note {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.ops-shell .stack-lg {
+  gap: 12px;
+}
+.ops-shell .tabs-row {
+  margin-bottom: 10px;
+}
+
+/* Compact operational panels & cards */
+.ops-shell .panel {
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+}
+.ops-shell .panel-head {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ops-shell .panel-head h2 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.ops-shell .panel-sub,
+.ops-shell .panel-note {
+  margin: -4px 0 10px;
+  font-size: 12px;
+  line-height: 17px;
+}
+.ops-shell .insight-list {
+  gap: 10px;
+}
+.ops-shell .insight-card {
+  padding: 10px 12px;
+}
+.ops-shell .side-list > li {
+  padding: 8px 0;
+}
+.ops-shell .side-list > li:first-child {
+  padding-top: 0;
+}
+.ops-shell .ops-panel-gap {
+  margin-top: 12px;
+}
+
+/* Adaptive 2-col and 3-col operational grids */
+.ops-shell .dash-grid {
+  gap: 12px;
+}
+.ops-shell .dash-col {
+  gap: 12px;
+}
+.ops-shell .dash-grid.dash-grid--3 {
+  grid-template-columns: minmax(0, 1.85fr) minmax(260px, 1fr) minmax(260px, 1fr);
+}
+@media (max-width: 1199px) {
+  .ops-shell .dash-grid.dash-grid--3 {
+    grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  }
+  .ops-shell .dash-grid.dash-grid--3 > .dash-col:first-child {
+    grid-row: span 2;
+  }
+}
+@media (max-width: 899px) {
+  .ops-shell .dash-grid.dash-grid--3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ops-shell .dash-grid.dash-grid--3 > .dash-col:first-child {
+    grid-row: auto;
+  }
+}
+
+/* CollapsiblePanel header, toggle button (WCAG 2.2 SC 2.5.8 >= 24x24px), and collapsed state */
+.collapsible-head {
+  align-items: center;
+}
+.collapsible-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.panel-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.panel-toggle-btn:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+.panel-toggle-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.panel-toggle-chevron {
+  display: block;
+  transition: transform var(--t-fast) var(--ease);
+}
+.panel-toggle-btn[aria-expanded="false"] .panel-toggle-chevron {
+  transform: rotate(-90deg);
+}
+.panel[data-collapsed="true"] {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.panel[data-collapsed="true"] .panel-head {
+  margin-bottom: 0;
+}
+.collapsible-body[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-toggle-btn,
+  .panel-toggle-chevron {
+    transition: none !important;
+  }
+}

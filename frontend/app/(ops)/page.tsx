@@ -3,6 +3,7 @@ import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import ActionQueue from "@/components/ActionQueue";
 import CallControls from "@/components/CallControls";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
@@ -18,7 +19,7 @@ import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, T
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Today | Standly",
+  title: "Today",
 };
 
 type Props = { searchParams: Promise<{ date?: string; team?: string }> };
@@ -165,15 +166,18 @@ export default async function DashboardPage({ searchParams }: Props) {
         </div>
       </section>
 
-      <div className="dash-grid">
+      <div className="dash-grid dash-grid--3">
         <div className="dash-col">
-          <section className="panel" aria-labelledby="attention-h">
-            <div className="panel-head">
-              <h2 id="attention-h">Needs attention</h2>
+          <CollapsiblePanel
+            panelId="needs-attention"
+            title="Needs attention"
+            headingId="attention-h"
+            headerAction={
               <ActionLink variant="meta" arrow="right" href={`/review?date=${date}`} selfDescribing>
                 Review queue ({attention.length})
               </ActionLink>
-            </div>
+            }
+          >
             <p className="panel-sub">Highest impact first. Every card quotes the updates behind it; your decision is stored, nothing is sent.</p>
             {attention.length === 0 ? (
               <div className="empty-box">Every insight for {formatShortDate(date)} has a decision.</div>
@@ -184,34 +188,38 @@ export default async function DashboardPage({ searchParams }: Props) {
                 ))}
               </div>
             )}
-          </section>
-
+          </CollapsiblePanel>
         </div>
 
         <div className="dash-col">
-          <section className="panel" aria-labelledby="approve-h">
-            <div className="panel-head">
-              <h2 id="approve-h">Waiting for your approval</h2>
-              <span className="count">{proposed.length}</span>
-            </div>
+          <CollapsiblePanel
+            panelId="approval-queue"
+            title="Waiting for your approval"
+            headingId="approve-h"
+            badge={<span className="count">{proposed.length}</span>}
+          >
             <ActionQueue actions={proposed.slice(0, 4)} canDecide={canReview} date={date} />
-          </section>
+          </CollapsiblePanel>
 
           {status?.is_demo && canCall && date === today ? (
-            <section className="panel" aria-labelledby="sim-h">
-              <div className="panel-head">
-                <h2 id="sim-h">Run a standup</h2>
-                <span className="source-badge" data-source="simulated">simulated</span>
-              </div>
+            <CollapsiblePanel
+              panelId="run-standup"
+              title="Run a standup"
+              headingId="sim-h"
+              badge={<span className="source-badge" data-source="simulated">simulated</span>}
+            >
               <SimulateCallPanel scenarios={status.scenarios} employeeIds={employeeIds} />
-            </section>
+            </CollapsiblePanel>
           ) : null}
+        </div>
 
-          <section className="panel" aria-labelledby="notcalled-h">
-            <div className="panel-head">
-              <h2 id="notcalled-h">Not called yet</h2>
-              <span className="count">{report.not_called_yet.length}</span>
-            </div>
+        <div className="dash-col">
+          <CollapsiblePanel
+            panelId="not-called-yet"
+            title="Not called yet"
+            headingId="notcalled-h"
+            badge={<span className="count">{report.not_called_yet.length}</span>}
+          >
             {report.not_called_yet.length === 0 ? (
               <div className="empty-box">Everyone eligible has been called.</div>
             ) : (
@@ -242,13 +250,14 @@ export default async function DashboardPage({ searchParams }: Props) {
                 })}
               </ul>
             )}
-          </section>
+          </CollapsiblePanel>
 
-          <section className="panel" aria-labelledby="promise-h">
-            <div className="panel-head">
-              <h2 id="promise-h">Promises between teammates</h2>
-              <span className="count">{promises.length}</span>
-            </div>
+          <CollapsiblePanel
+            panelId="promises"
+            title="Promises between teammates"
+            headingId="promise-h"
+            badge={<span className="count">{promises.length}</span>}
+          >
             {promises.length === 0 ? (
               <div className="empty-box">No open promises. They appear when someone gives a teammate an ETA on a call.</div>
             ) : (
@@ -283,13 +292,14 @@ export default async function DashboardPage({ searchParams }: Props) {
                 ))}
               </ul>
             )}
-          </section>
+          </CollapsiblePanel>
 
-          <section className="panel" aria-labelledby="timeline-h">
-            <div className="panel-head">
-              <h2 id="timeline-h">Today&apos;s timeline</h2>
-              <span className="count">{timeline.length}</span>
-            </div>
+          <CollapsiblePanel
+            panelId="timeline"
+            title="Today's timeline"
+            headingId="timeline-h"
+            badge={<span className="count">{timeline.length}</span>}
+          >
             {timeline.length === 0 ? (
               <div className="empty-box">No events on {formatShortDate(date)}.</div>
             ) : (
@@ -305,27 +315,34 @@ export default async function DashboardPage({ searchParams }: Props) {
                 ))}
               </ol>
             )}
-          </section>
+          </CollapsiblePanel>
         </div>
       </div>
 
-      <section className="panel" style={{ marginTop: 24 }} aria-labelledby="graph-h">
-        <div className="panel-head">
-          <h2 id="graph-h">Who is waiting on whom</h2>
+      <CollapsiblePanel
+        panelId="dependency-graph"
+        title="Who is waiting on whom"
+        headingId="graph-h"
+        className="ops-panel-gap"
+        badge={<span className="count">{graphForTeam.edges.length}</span>}
+        headerAction={
           <ActionLink variant="meta" arrow="right" href={`/dependencies?date=${date}`} selfDescribing>
             Blockers and dependencies
           </ActionLink>
-        </div>
+        }
+      >
         <p className="panel-sub">Only stated waits from blocker updates. A name mentioned in passing is never an edge.</p>
         <DependencyGraph graph={graphForTeam} />
-      </section>
+      </CollapsiblePanel>
 
       {recurring.length > 0 ? (
-        <section className="panel" style={{ marginTop: 24 }} aria-labelledby="recurring-h">
-          <div className="panel-head">
-            <h2 id="recurring-h">Blockers that keep coming back</h2>
-            <span className="count">{recurring.length}</span>
-          </div>
+        <CollapsiblePanel
+          panelId="recurring-blockers"
+          title="Blockers that keep coming back"
+          headingId="recurring-h"
+          className="ops-panel-gap"
+          badge={<span className="count">{recurring.length}</span>}
+        >
           <DataTableContainer
             labelledBy="recurring-h"
             columns={[
@@ -350,7 +367,7 @@ export default async function DashboardPage({ searchParams }: Props) {
               </tr>
             ))}
           </DataTableContainer>
-        </section>
+        </CollapsiblePanel>
       ) : null}
     </>
   );

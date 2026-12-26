@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import CallButton from "./CallButton";
+import CollapsiblePanel from "./CollapsiblePanel";
 import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
 import { RoleTag } from "./Tags";
@@ -99,7 +100,11 @@ export default function TeamRoster({
         />
       )}
 
-      <section className="panel">
+      <CollapsiblePanel
+        panelId="team-roster"
+        title="Team roster"
+        badge={<span className="count">{filtered.length}</span>}
+      >
         <DataTableContainer
           label="Team roster"
           columns={[
@@ -141,14 +146,18 @@ export default function TeamRoster({
             </tr>
           ))}
         </DataTableContainer>
-      </section>
+      </CollapsiblePanel>
 
       {/* Explicit hidden-role explanations — never silent omission */}
       {hiddenRoles.length > 0 && (
-        <section className="panel panel-muted" aria-label="Hidden roles and reasons">
-          <h2 id="hidden-roles-h">
-            Hidden roles <span className="mono">{hiddenRoles.length}</span>
-          </h2>
+        <CollapsiblePanel
+          panelId="hidden-roles"
+          title="Hidden roles"
+          headingId="hidden-roles-h"
+          className="panel-muted"
+          ariaLabel="Hidden roles and reasons"
+          badge={<span className="count">{hiddenRoles.length}</span>}
+        >
           <DataTableContainer
             labelledBy="hidden-roles-h"
             columns={[
@@ -167,7 +176,7 @@ export default function TeamRoster({
               </tr>
             ))}
           </DataTableContainer>
-        </section>
+        </CollapsiblePanel>
       )}
     </div>
   );
