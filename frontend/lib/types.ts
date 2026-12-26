@@ -1,9 +1,18 @@
 export type Evidence = {
   update_id: number;
+  call_id?: number | null;
   employee: string;
   update_date: string | null;
   quote: string;
   subject?: string;
+};
+
+export type MetaSummary = {
+  visible_people_count: number;
+  calls_count: number;
+  total_updates_count: number;
+  latest_update_date: string | null;
+  available_update_dates: string[];
 };
 
 export type ReviewDecision = "accepted" | "dismissed" | "deferred" | "resolved" | "clarification_requested" | "edited";

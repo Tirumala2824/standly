@@ -76,6 +76,21 @@ def _action_visible(conn: sqlite3.Connection, action: dict[str, Any], scope: dic
     return False
 
 
+@router.get("/meta/summary")
+def meta_summary(
+    user: dict = Depends(rbac.require_session),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    directory = rbac.build_directory(conn, user)
+    return reports.meta_summary(
+        conn,
+        allowed_employee_ids=directory["allowedBackendIds"],
+        visible_people_count=len(directory["visibleUsers"]),
+        can_read_all_calls=rbac.has_permission(user, "calls:read_all"),
+        can_read_own_calls=rbac.has_permission(user, "calls:read_own"),
+    )
+
+
 @router.get("/updates")
 def updates(
     employee_id: int | None = None,
