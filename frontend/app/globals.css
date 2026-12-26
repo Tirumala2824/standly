@@ -55,6 +55,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-top: 72px;
+}
+
 html,
 body {
   margin: 0;
@@ -67,7 +71,38 @@ body {
   line-height: 20px;
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
-  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: 16px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: var(--r-control);
+  background: var(--lime);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 18px;
+  text-decoration: none;
+  box-shadow: 0 4px 14px rgba(24, 24, 27, 0.18);
+  transform: translateY(-200%);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+#main-content {
+  scroll-margin-top: 72px;
+}
+#main-content:focus {
+  outline: none;
 }
 
 h1,
@@ -106,6 +141,18 @@ button {
 
 .mono {
   font-family: var(--f-mono);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* Signature: the highlighter. Only on the words that matter. */
@@ -641,12 +688,25 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
+}
+.deck-status-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 .deck-status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--deck-text);
+}
+.deck-level {
   font-size: 13px;
   font-weight: 500;
   color: var(--deck-text);
@@ -692,11 +752,16 @@ kbd {
   color: var(--deck-text);
   font-size: 13px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .deck-read-btn:hover {
   background: #28282c;
   border-color: rgba(237, 237, 237, 0.16);
+}
+.deck-card :focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
 }
 .deck-read-btn kbd {
   height: 18px;
@@ -1440,6 +1505,11 @@ kbd {
 .table-scroll {
   width: 100%;
   overflow-x: auto;
+}
+.table-scroll:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 table {
   width: 100%;

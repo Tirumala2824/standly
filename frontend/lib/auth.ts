@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
@@ -30,7 +31,7 @@ export async function getCookieHeader(): Promise<string> {
     .join("; ");
 }
 
-export async function getSessionFromBackend(): Promise<SessionUser | null> {
+export const getSessionFromBackend = cache(async (): Promise<SessionUser | null> => {
   const cookieHeader = await getCookieHeader();
   if (!cookieHeader) return null;
   try {
@@ -44,7 +45,7 @@ export async function getSessionFromBackend(): Promise<SessionUser | null> {
   } catch {
     return null;
   }
-}
+});
 
 export async function requireSession(nextPath = "/"): Promise<{ session: SessionUser; cookieHeader: string }> {
   const session = await getSessionFromBackend();

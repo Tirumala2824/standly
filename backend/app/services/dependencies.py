@@ -57,6 +57,7 @@ def edges(
             for m in matcher.resolve(item, emp_id):
                 ev = {
                     "update_id": u["id"],
+                    "call_id": u.get("call_id"),
                     "employee": names[emp_id],
                     "update_date": u["update_date"],
                     "quote": item,

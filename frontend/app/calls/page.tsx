@@ -1,6 +1,8 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
 import CancelCallButton from "@/components/CancelCallButton";
+import DataTableContainer from "@/components/DataTableContainer";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
@@ -14,6 +16,10 @@ import { getAppContext } from "@/lib/server";
 import type { CallRecord, Employee } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Calls",
+};
 
 const SOURCES = ["all", "live", "simulated", "seed"] as const;
 const TERMINAL_STATUSES = new Set(["completed", "failed", "no_answer", "busy", "no_response", "cancelled"]);
@@ -69,63 +75,59 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             {shown.length === 0 ? (
               <div className="empty-box">No calls here yet.</div>
             ) : (
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Call</th>
-                      <th>Engineer</th>
-                      <th>Source</th>
-                      <th>Status</th>
-                      <th>Processing</th>
-                      <th>Duration</th>
-                      <th>Day</th>
-                      <th>Execution id</th>
-                      <th>Actions</th>
+              <DataTableContainer
+                label="Standup calls"
+                columns={[
+                  { label: "Call" },
+                  { label: "Engineer" },
+                  { label: "Source" },
+                  { label: "Status" },
+                  { label: "Processing" },
+                  { label: "Duration" },
+                  { label: "Day" },
+                  { label: "Execution id" },
+                  { label: "Actions" },
+                ]}
+              >
+                {shown.slice(0, 120).map((c) => {
+                  const isOwnCall = c.employee_name.toLowerCase() === session.name.toLowerCase();
+                  const canCancel = !TERMINAL_STATUSES.has(c.status) && (canCall || isOwnCall);
+                  const showFallback = !c.update_id && FALLBACK_STATUSES.has(c.status);
+                  return (
+                    <tr key={c.id}>
+                      <td className="mono"><Link href={`/calls/${c.id}`}>#{c.id}</Link></td>
+                      <td className="cell-name">{c.employee_name}</td>
+                      <td><span className="source-badge" data-source={c.source}>{SOURCE_LABEL[c.source] ?? c.source}</span></td>
+                      <td>
+                        <Tag tone={callTone(c.status)}>{formatLabel(c.status)}</Tag>
+                        {c.retry_eligible ? <span className="explain">retry eligible</span> : null}
+                        {c.error ? <span className="explain">{c.error}</span> : null}
+                      </td>
+                      <td>
+                        {c.processing_status === "failed" ? <Tag tone="neg">Failed</Tag> : <span className="cell-muted">{formatLabel(c.processing_status)}</span>}
+                        {c.update_id ? <span className="explain">update #{c.update_id}</span> : null}
+                        {c.processing_error ? <span className="explain">{c.processing_error}</span> : null}
+                      </td>
+                      <td className="mono">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
+                      <td className="mono">{formatShortDate(c.call_date)}</td>
+                      <td className="mono cell-muted" title={c.last_synced_at ? `last synced ${formatStamp(c.last_synced_at)}` : undefined}>
+                        {c.execution_id}
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          {canCancel ? <CancelCallButton callId={c.id} compact /> : null}
+                          {showFallback ? (
+                            <Link href={`/calls/${c.id}#text-fallback`} className="btn-ghost btn-sm">
+                              Text standup
+                            </Link>
+                          ) : null}
+                          {!canCancel && !showFallback ? <span className="cell-muted">–</span> : null}
+                        </div>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {shown.slice(0, 120).map((c) => {
-                      const isOwnCall = c.employee_name.toLowerCase() === session.name.toLowerCase();
-                      const canCancel = !TERMINAL_STATUSES.has(c.status) && (canCall || isOwnCall);
-                      const showFallback = !c.update_id && FALLBACK_STATUSES.has(c.status);
-                      return (
-                        <tr key={c.id}>
-                          <td className="mono"><Link href={`/calls/${c.id}`}>#{c.id}</Link></td>
-                          <td className="cell-name">{c.employee_name}</td>
-                          <td><span className="source-badge" data-source={c.source}>{SOURCE_LABEL[c.source] ?? c.source}</span></td>
-                          <td>
-                            <Tag tone={callTone(c.status)}>{formatLabel(c.status)}</Tag>
-                            {c.retry_eligible ? <span className="explain">retry eligible</span> : null}
-                            {c.error ? <span className="explain">{c.error}</span> : null}
-                          </td>
-                          <td>
-                            {c.processing_status === "failed" ? <Tag tone="neg">Failed</Tag> : <span className="cell-muted">{formatLabel(c.processing_status)}</span>}
-                            {c.update_id ? <span className="explain">update #{c.update_id}</span> : null}
-                            {c.processing_error ? <span className="explain">{c.processing_error}</span> : null}
-                          </td>
-                          <td className="mono">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
-                          <td className="mono">{formatShortDate(c.call_date)}</td>
-                          <td className="mono cell-muted" title={c.last_synced_at ? `last synced ${formatStamp(c.last_synced_at)}` : undefined}>
-                            {c.execution_id}
-                          </td>
-                          <td>
-                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                              {canCancel ? <CancelCallButton callId={c.id} compact /> : null}
-                              {showFallback ? (
-                                <Link href={`/calls/${c.id}#text-fallback`} className="btn-ghost btn-sm">
-                                  Text standup
-                                </Link>
-                              ) : null}
-                              {!canCancel && !showFallback ? <span className="cell-muted">–</span> : null}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                  );
+                })}
+              </DataTableContainer>
             )}
           </section>
         </div>
