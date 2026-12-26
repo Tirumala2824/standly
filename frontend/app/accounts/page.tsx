@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import AccessRestricted from "@/components/AccessRestricted";
 import AccountManager from "@/components/AccountManager";
 import SessionManager from "@/components/SessionManager";
@@ -7,6 +8,10 @@ import { hasPermission, type ResolvedRole } from "@/lib/rbac";
 import type { AccountView, SessionView } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Accounts",
+};
 
 export default async function AccountsPage() {
   const { session, cookieHeader } = await requireSession("/accounts");

@@ -1,0 +1,11 @@
+[package]
+name = "standly-domain"
+version = "1.0.0"
+edition = "2021"
+description = "Standly portable domain DTOs, OpenAPI schemas, and error types"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+utoipa = { workspace = true }

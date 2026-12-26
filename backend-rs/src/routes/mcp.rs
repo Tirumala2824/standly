@@ -10,7 +10,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::ApiAuthUser;
 use crate::connectors::crypto::{
     decrypt_secrets, encrypt_secrets, mask_secrets, resolve_secret_value, MASKED_SECRET,
 };
@@ -93,9 +93,7 @@ fn validate_server_spec(
     command: Option<&str>,
 ) -> AppResult<()> {
     if name.trim().is_empty() {
-        return Err(AppError::Unprocessable(
-            "MCP server name is required".into(),
-        ));
+        return Err(AppError::Unprocessable("MCP server name is required".into()).into());
     }
     match transport {
         "streamable_http" => {
@@ -103,7 +101,8 @@ fn validate_server_spec(
             if !(url.starts_with("http://") || url.starts_with("https://")) {
                 return Err(AppError::Unprocessable(
                     "streamable_http transport requires a valid http(s) endpoint_url".into(),
-                ));
+                )
+                .into());
             }
         }
         "stdio" => {
@@ -111,13 +110,15 @@ fn validate_server_spec(
             if cmd.is_empty() {
                 return Err(AppError::Unprocessable(
                     "stdio transport requires a non-empty command".into(),
-                ));
+                )
+                .into());
             }
         }
         _ => {
             return Err(AppError::Unprocessable(format!(
                 "Unsupported MCP transport '{transport}'. Expected 'streamable_http' or 'stdio'"
-            )));
+            ))
+            .into());
         }
     }
     Ok(())
@@ -184,7 +185,7 @@ fn build_bridge_spec(
     })
 }
 
-async fn list_servers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_servers(State(state): State<AppState>, user: ApiAuthUser) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
     let rows = sqlx::query("SELECT id FROM mcp_servers ORDER BY created_at DESC")
         .fetch_all(&state.pool)
@@ -223,7 +224,7 @@ struct CreateServerIn {
 
 async fn create_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Json(body): Json<CreateServerIn>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
     user.require_permission("connectors:manage")?;
@@ -292,7 +293,7 @@ struct UpdateServerIn {
 
 async fn update_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Path(id): Path<String>,
     Json(body): Json<UpdateServerIn>,
 ) -> AppResult<Json<Value>> {
@@ -379,7 +380,7 @@ async fn update_server(
 
 async fn delete_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
@@ -388,7 +389,7 @@ async fn delete_server(
         .execute(&state.pool)
         .await?;
     if res.rows_affected() == 0 {
-        return Err(AppError::NotFound("MCP server not found".into()));
+        return Err(AppError::NotFound("MCP server not found".into()).into());
     }
     let _ = state.ai.mcp_disconnect_server(&id).await;
     audit_log(
@@ -405,7 +406,7 @@ async fn delete_server(
 
 async fn test_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
@@ -496,7 +497,7 @@ struct ToolsQuery {
 
 async fn list_server_tools(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Path(id): Path<String>,
     Query(query): Query<ToolsQuery>,
 ) -> AppResult<Json<Value>> {
@@ -556,14 +557,14 @@ fn tool_requires_approval(rules: &[String], tool_name: &str) -> bool {
 
 async fn call_server_tool(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Path((id, tool_name)): Path<(String, String)>,
     Json(body): Json<CallToolIn>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
     user.require_permission("skills:run")?;
     let (view, raw_secrets) = load_server_row(&state, &id).await?;
     if !view.enabled {
-        return Err(AppError::Conflict("MCP server is disabled".into()));
+        return Err(AppError::Conflict("MCP server is disabled".into()).into());
     }
 
     let arguments = if body.arguments.is_null() {
@@ -684,7 +685,7 @@ struct CancelCallIn {
 
 async fn cancel_call(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Path(call_id): Path<String>,
     body: Option<Json<CancelCallIn>>,
 ) -> AppResult<Json<Value>> {
@@ -706,7 +707,10 @@ async fn cancel_call(
     Ok(Json(res))
 }
 
-async fn list_approvals(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_approvals(
+    State(state): State<AppState>,
+    user: ApiAuthUser,
+) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
     let rows = sqlx::query("SELECT * FROM mcp_tool_approvals ORDER BY created_at DESC LIMIT 100")
         .fetch_all(&state.pool)
@@ -740,16 +744,16 @@ struct DecideApprovalIn {
 
 async fn decide_approval(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     Path(approval_id): Path<String>,
     Json(body): Json<DecideApprovalIn>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
     let decision = body.decision.trim().to_lowercase();
     if decision != "approved" && decision != "rejected" {
-        return Err(AppError::Unprocessable(
-            "decision must be 'approved' or 'rejected'".into(),
-        ));
+        return Err(
+            AppError::Unprocessable("decision must be 'approved' or 'rejected'".into()).into(),
+        );
     }
     let res = sqlx::query(
         "UPDATE mcp_tool_approvals
@@ -763,9 +767,7 @@ async fn decide_approval(
     .execute(&state.pool)
     .await?;
     if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(
-            "Pending MCP tool approval not found".into(),
-        ));
+        return Err(AppError::NotFound("Pending MCP tool approval not found".into()).into());
     }
     audit_log(
         &state.pool,
@@ -785,7 +787,7 @@ async fn decide_approval(
 
 async fn proxy_skills_mcp_rpc(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: ApiAuthUser,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> AppResult<(StatusCode, Json<Value>)> {

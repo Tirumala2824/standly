@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import DependencyGraph from "@/components/DependencyGraph";
 import EvidenceQuotes from "@/components/Evidence";
@@ -12,6 +13,10 @@ import { getAppContext, isIsoDate } from "@/lib/server";
 import type { DependencyGraphData, Insight, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Blockers & Dependencies",
+};
 
 const RESOLUTION: Record<string, string> = {
   credential: "Find who owns access for this system and ask them for a date; if nobody does, name an owner.",
@@ -35,16 +40,14 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
   const { status, today } = await getAppContext(cookieHeader);
   const date = isIsoDate(sp.date) ? sp.date : today;
 
-  const [graph, insights, updates] = await Promise.all([
+  const [graph, insights, dayUpdates] = await Promise.all([
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSON<Insight[]>(`/api/insights?as_of=${date}`, cookieHeader),
-    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
+    getJSONOr<UpdateRow[]>(`/api/updates?date=${encodeURIComponent(date)}`, cookieHeader, []),
   ]);
-  const callByUpdate = new Map(updates.map((u) => [u.id, u.call_id]));
-  const callObj = Object.fromEntries(updates.map((u) => [u.id, u.call_id ?? null]));
   const recurring = insights.filter((i) => i.kind === "recurring_blocker");
   const ambiguous = insights.filter((i) => i.kind === "ambiguous_dependency");
-  const newToday = updates.filter((u) => u.update_date === date && u.blockers.length > 0);
+  const newToday = dayUpdates.filter((u) => u.blockers.length > 0);
 
   return (
     <>
@@ -65,7 +68,7 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
           <h2 id="map-h">Dependency map</h2>
           <span className="count">{graph.edges.length} stated waits · {graph.edges.filter((e) => e.mutual).length / 2} mutual pair{graph.edges.filter((e) => e.mutual).length === 2 ? "" : "s"}</span>
         </div>
-        <DependencyGraph graph={graph} callByUpdate={callObj} />
+        <DependencyGraph graph={graph} />
       </section>
 
       <div className="dash-grid" style={{ marginTop: 24 }}>
@@ -90,7 +93,7 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
                     <h3 className="insight-title">
                       <Link href={`/items/${i.id}?date=${date}`}>{i.employees[0]}: {i.evidence[i.evidence.length - 1]?.quote}</Link>
                     </h3>
-                    <EvidenceQuotes evidence={i.evidence} callByUpdate={callByUpdate} />
+                    <EvidenceQuotes evidence={i.evidence} />
                     <p className="next-step">
                       <strong>Possible resolution:</strong> {suggestion(i.evidence.map((e) => e.quote).join(" "))}{" "}
                       <span className="cell-muted">Suggestion only.</span>
