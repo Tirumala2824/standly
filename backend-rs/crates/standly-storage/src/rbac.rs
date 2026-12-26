@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 pub use crate::rbac_defaults::{
     DEFAULT_DEMO_ACCOUNTS, DEFAULT_PERMISSIONS, DEFAULT_ROLES, DEFAULT_ROLE_RULES,
 };
-pub use crate::rbac_directory::{build_directory, parse_team};
+pub use crate::rbac_directory::{build_directory, parse_team, require_role_update_in_scope};
 use crate::{db::audit_log, map_sqlx_err, password};
 
 pub async fn seed_rbac_defaults(pool: &SqlitePool, is_production: bool) -> AppResult<()> {

@@ -120,6 +120,7 @@ pub async fn employee_calls(
     user: &AuthUser,
     emp_id: i64,
 ) -> AppResult<Vec<EmployeeCallSummary>> {
+    crate::calls::require_call_read(user)?;
     let allowed = rbac::build_directory(pool, user).await?.allowed_backend_ids;
     if !allowed.contains(&emp_id) {
         return Err(AppError::NotFound("employee not found".into()));
@@ -155,7 +156,21 @@ pub async fn edit_employee(
     today: &str,
 ) -> AppResult<Employee> {
     user.require_permission("team:manage")?;
+    let allowed = rbac::build_directory(pool, user).await?.allowed_backend_ids;
+    if !allowed.contains(&emp_id) {
+        return Err(AppError::NotFound("employee not found".into()));
+    }
     let before = shape_employee(pool, emp_id, today).await?;
+
+    if let Some(ref new_role) = body.role {
+        let target_name = body
+            .name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or(before.name.as_str());
+        rbac::require_role_update_in_scope(pool, user, Some(new_role.as_str()), target_name)
+            .await?;
+    }
 
     if let Some(ref v) = body.name {
         sqlx::query("UPDATE employees SET name = ? WHERE id = ?")

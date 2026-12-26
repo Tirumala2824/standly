@@ -1,6 +1,7 @@
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AppResult, AuthUser, DirectoryResult, DirectoryUser, HiddenRoleSummary, RoleCoverageRow,
+    AppError, AppResult, AuthUser, DirectoryResult, DirectoryUser, HiddenRoleSummary,
+    RoleCoverageRow,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -23,6 +24,45 @@ pub fn parse_team(role_text: Option<&str>) -> String {
     } else {
         String::new()
     }
+}
+
+async fn load_role_rules(pool: &SqlitePool) -> AppResult<Vec<(String, Vec<String>)>> {
+    let rules_rows =
+        sqlx::query("SELECT role_id, match_terms FROM role_rules ORDER BY priority ASC, id ASC")
+            .fetch_all(pool)
+            .await
+            .map_err(map_sqlx_err)?;
+    Ok(rules_rows
+        .into_iter()
+        .map(|r| {
+            let rid: String = r.get("role_id");
+            let terms_s: String = r.get("match_terms");
+            let terms: Vec<String> = serde_json::from_str(&terms_s).unwrap_or_default();
+            (rid, terms)
+        })
+        .collect())
+}
+
+fn classify_role(
+    roles_map: &HashMap<String, RawRole>,
+    rules: &[(String, Vec<String>)],
+    role_text: Option<&str>,
+) -> RawRole {
+    let hay = role_text.unwrap_or("").to_lowercase();
+    for (rid, terms) in rules {
+        if terms.iter().any(|t| hay.contains(&t.to_lowercase())) {
+            if let Some(r) = roles_map.get(rid) {
+                return r.clone();
+            }
+        }
+    }
+    roles_map.get("team").cloned().unwrap_or_else(|| {
+        roles_map
+            .values()
+            .next()
+            .cloned()
+            .expect("at least one role")
+    })
 }
 
 fn evaluate_visibility(actor: &AuthUser, target: &DirectoryUser) -> (bool, Option<String>) {
@@ -88,40 +128,49 @@ fn evaluate_visibility(actor: &AuthUser, target: &DirectoryUser) -> (bool, Optio
     }
 }
 
+pub async fn require_role_update_in_scope(
+    pool: &SqlitePool,
+    actor: &AuthUser,
+    role_text: Option<&str>,
+    employee_name: &str,
+) -> AppResult<()> {
+    let roles_map = load_raw_roles(pool).await?;
+    let rules = load_role_rules(pool).await?;
+    let matched = classify_role(&roles_map, &rules, role_text);
+    let target = DirectoryUser {
+        id: String::new(),
+        name: employee_name.to_string(),
+        title: role_text
+            .map(ToString::to_string)
+            .unwrap_or_else(|| matched.label.clone()),
+        team: parse_team(role_text),
+        role_id: matched.id,
+        role_label: matched.label,
+        role_group: matched.group,
+        role_tier: matched.tier,
+        role_tone: matched.tone,
+        source: "backend_api".into(),
+        email: None,
+        phone: None,
+        consent: None,
+        calling_window: None,
+        backend_employee_id: None,
+    };
+    let (allowed, reason) = evaluate_visibility(actor, &target);
+    if !allowed {
+        return Err(AppError::Forbidden(reason.unwrap_or_else(|| {
+            "Forbidden: target role is outside your RBAC scope".into()
+        })));
+    }
+    Ok(())
+}
+
 pub async fn build_directory(pool: &SqlitePool, actor: &AuthUser) -> AppResult<DirectoryResult> {
     let roles_map = load_raw_roles(pool).await?;
-    let rules_rows =
-        sqlx::query("SELECT role_id, match_terms FROM role_rules ORDER BY priority ASC, id ASC")
-            .fetch_all(pool)
-            .await
-            .map_err(map_sqlx_err)?;
-    let rules: Vec<(String, Vec<String>)> = rules_rows
-        .into_iter()
-        .map(|r| {
-            let rid: String = r.get("role_id");
-            let terms_s: String = r.get("match_terms");
-            let terms: Vec<String> = serde_json::from_str(&terms_s).unwrap_or_default();
-            (rid, terms)
-        })
-        .collect();
+    let rules = load_role_rules(pool).await?;
 
-    let classify = |role_text: Option<&str>| -> RawRole {
-        let hay = role_text.unwrap_or("").to_lowercase();
-        for (rid, terms) in &rules {
-            if terms.iter().any(|t| hay.contains(&t.to_lowercase())) {
-                if let Some(r) = roles_map.get(rid) {
-                    return r.clone();
-                }
-            }
-        }
-        roles_map.get("team").cloned().unwrap_or_else(|| {
-            roles_map
-                .values()
-                .next()
-                .cloned()
-                .expect("at least one role")
-        })
-    };
+    let classify =
+        |role_text: Option<&str>| -> RawRole { classify_role(&roles_map, &rules, role_text) };
 
     let mut merged: HashMap<String, DirectoryUser> = HashMap::new();
     let emp_rows = sqlx::query("SELECT * FROM employees ORDER BY id")
