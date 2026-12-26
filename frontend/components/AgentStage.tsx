@@ -198,11 +198,7 @@ export default function AgentStage({
 
   const cancelActiveQuery = useCallback(
     (caption = "Query cancelled.") => {
-      const wasActive =
-        abortRef.current !== null ||
-        voice.state === "thinking" ||
-        voice.state === "speaking" ||
-        voice.state === "listening";
+      const hadInFlightQuery = abortRef.current !== null || voice.state === "thinking";
       querySeqRef.current += 1;
       if (abortRef.current) {
         abortRef.current.abort();
@@ -210,7 +206,7 @@ export default function AgentStage({
       }
       voice.interrupt();
       setActiveItemId(null);
-      if (wasActive) {
+      if (hadInFlightQuery) {
         voice.setState("cancelled");
         setAgentCaption(caption);
       }
