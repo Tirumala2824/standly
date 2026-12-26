@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import CommitmentActions from "@/components/CommitmentActions";
 import ModeBanner from "@/components/ModeBanner";
@@ -10,6 +11,10 @@ import { getAppContext, isIsoDate } from "@/lib/server";
 import type { Commitment } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Commitments",
+};
 
 const STEP_LABEL: Record<string, string> = {
   open: "Created",

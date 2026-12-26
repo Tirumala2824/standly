@@ -17,7 +17,7 @@ from datetime import date, timedelta
 from typing import Literal
 
 from ..schemas import ExtractedUpdate
-from . import people
+from . import people, privacy
 from .text import dedupe
 
 COMPLETE = re.compile(r"\b(completed|finished|done|wrapped up|shipped|merged)\b", re.IGNORECASE)
@@ -242,15 +242,29 @@ def from_bolna(extracted_data: object, category: str = "standup") -> dict | None
             continue
         raw = _value(source[name])
         if name in LIST_FIELDS:
-            out[name] = _as_list(raw)
+            out[name] = dedupe(privacy.redact(item) or "" for item in _as_list(raw))
         elif name == "previous_commitment_status":
             out[name] = _as_status(raw)
         elif name == "expected_date":
             out[name] = _as_iso_date(raw)
         else:
             text = str(raw).strip() if raw is not None else ""
-            out[name] = None if text.lower() in EMPTY else text
+            out[name] = None if text.lower() in EMPTY else privacy.redact(text)
     return out or None
+
+
+def redact_update(ext: ExtractedUpdate) -> ExtractedUpdate:
+    """Apply privacy.redact to free-text fields while preserving canonical names, status, and ISO dates."""
+    return ext.model_copy(
+        update={
+            "yesterday_update": privacy.redact(ext.yesterday_update),
+            "today_plan": privacy.redact(ext.today_plan),
+            "notes": privacy.redact(ext.notes),
+            "blockers": [privacy.redact(item) or "" for item in ext.blockers],
+            "dependencies": [privacy.redact(item) or "" for item in ext.dependencies],
+            "uncertain_dependencies": [privacy.redact(item) or "" for item in ext.uncertain_dependencies],
+        }
+    )
 
 
 def _enforce_dependency_rule(
@@ -307,6 +321,7 @@ def extract_update(
     if structured:
         try:
             ext = ExtractedUpdate.model_validate({**structured, "employee_name": employee_name})
+            ext = redact_update(ext)
             return _enforce_dependency_rule(ext, known_names, roster, aliases), "bolna"
         except ValueError:  # pydantic ValidationError subclasses ValueError
             pass
@@ -314,7 +329,9 @@ def extract_update(
         try:
             raw = llm(transcript, employee_name)
             ext = ExtractedUpdate.model_validate(json.loads(raw))
+            ext = redact_update(ext)
             return _enforce_dependency_rule(ext, known_names, roster, aliases), "llm"
         except Exception:
             logging.getLogger(__name__).debug("LLM extraction failed; falling back to rules", exc_info=True)
-    return extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today), "rules"
+    ext = extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today)
+    return redact_update(ext), "rules"

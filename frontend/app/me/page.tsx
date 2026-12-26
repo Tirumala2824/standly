@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import SelfService from "@/components/SelfService";
 import SessionManager from "@/components/SessionManager";
@@ -9,6 +10,10 @@ import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import type { Commitment, PromiseRow, SessionView, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "My Standup",
+};
 
 type MyRecord = {
   employee: {
