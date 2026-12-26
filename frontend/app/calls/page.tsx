@@ -6,6 +6,7 @@ import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
 import ModeBanner from "@/components/ModeBanner";
+import { CallsRollingStrip } from "@/components/RollingSeriesStrip";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
 import { Tag, callTone } from "@/components/Tags";
@@ -76,6 +77,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               active: s === source,
             }))}
           />
+          <CallsRollingStrip calls={shown} activeSource={source} />
           <section className="panel">
             {shown.length === 0 ? (
               <div className="empty-box">No calls here yet.</div>

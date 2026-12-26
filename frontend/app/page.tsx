@@ -7,6 +7,7 @@ import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import { TimelineRollingStrip } from "@/components/RollingSeriesStrip";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
@@ -290,6 +291,7 @@ export default async function DashboardPage({ searchParams }: Props) {
               <h2 id="timeline-h">Today&apos;s timeline</h2>
               <span className="count">{timeline.length}</span>
             </div>
+            <TimelineRollingStrip events={timeline} />
             {timeline.length === 0 ? (
               <div className="empty-box">No events on {formatShortDate(date)}.</div>
             ) : (
