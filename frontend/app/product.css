@@ -66,7 +66,7 @@
   color: var(--muted);
 }
 .page-head .lede { margin: 8px 0 0; color: var(--ink-2); max-width: 64ch; }
-.hl-ink { background: linear-gradient(transparent 58%, var(--lime) 58%); padding: 0 2px; }
+.hl-ink { background: var(--lime-wash); border-bottom: 2px solid var(--lime); padding: 0 2px; }
 .head-controls { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
 .team-select {
   height: 32px;
@@ -137,8 +137,8 @@
   transition: border-color var(--t-fast) var(--ease);
 }
 .insight-card:hover { border-color: var(--line-strong); }
-.insight-card[data-severity="high"] { box-shadow: inset 3px 0 0 var(--neg); }
-.insight-card[data-severity="medium"] { box-shadow: inset 3px 0 0 var(--warn); }
+.insight-card[data-severity="high"] { border-left: 3px solid var(--neg); }
+.insight-card[data-severity="medium"] { border-left: 3px solid var(--warn); }
 .insight-top {
   display: flex;
   align-items: center;

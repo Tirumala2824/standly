@@ -10,9 +10,11 @@ import {
   type VoiceError,
   type VoiceProviderMode,
   type VoiceSnapshot,
-} from "@standly/voice";
+} from "./voice-engine";
 import { postJSON } from "./api";
 import type { AgentState } from "./types";
+
+export type { VoiceProviderMode };
 
 /** Explicit locale wins, then the browser language, then en-US. */
 export function resolveSpeechLocale(explicitLocale?: string): string {

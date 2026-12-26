@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore, type CSSProperties } from "react";
-import type { VoiceProviderMode } from "@standly/voice";
+import type { VoiceProviderMode } from "@/lib/voice";
 import type { AgentState } from "@/lib/types";
 
 const BAR_COUNT = 56;
