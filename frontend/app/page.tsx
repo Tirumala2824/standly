@@ -58,6 +58,7 @@ export default async function DashboardPage({ searchParams }: Props) {
   const dayDates = [-2, -1, 0, 1].map((d) => shiftDate(today, d)).filter((d) => d <= today);
   const hasData = s.updates_today > 0 || s.calls_pending > 0 || report.insights.length > 0;
   const latestData = meta?.latest_update_date ?? undefined;
+  const promises = graph.promises ?? [];
   const graphForTeam = team
     ? { ...graph, edges: graph.edges.filter((e) => [e.from_id, e.to_id].some((id) => empById.get(id)?.team === team)) }
     : graph;
@@ -246,13 +247,13 @@ export default async function DashboardPage({ searchParams }: Props) {
           <section className="panel" aria-labelledby="promise-h">
             <div className="panel-head">
               <h2 id="promise-h">Promises between teammates</h2>
-              <span className="count">{graph.promises.length}</span>
+              <span className="count">{promises.length}</span>
             </div>
-            {graph.promises.length === 0 ? (
+            {promises.length === 0 ? (
               <div className="empty-box">No open promises. They appear when someone gives a teammate an ETA on a call.</div>
             ) : (
               <ul className="side-list">
-                {graph.promises.map((p) => (
+                {promises.map((p) => (
                   <li key={p.id}>
                     <span className="side-title">
                       {p.owner_name} → {p.beneficiary_name}

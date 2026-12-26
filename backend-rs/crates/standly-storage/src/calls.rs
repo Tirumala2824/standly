@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
     AppError, AppResult, AuthUser, CallContext, CallContextCommitment, CallDetail,
-    CallInitiateResponse, CallRecord, CallSource, WebhookEventRow,
+    CallInitiateResponse, CallRecord, CallSource, CommitmentEvent, EffectivePromiseState,
+    PromiseRow, PromiseState, UpdateCorrection, WebhookEventRow,
 };
 use uuid::Uuid;
 
@@ -529,6 +530,95 @@ pub async fn get_call_detail(
         vec![]
     };
 
+    let (commitment_events, promises, corrections) = if let Some(ref u) = update {
+        let ce_rows = sqlx::query(
+            "SELECT id, commitment_id, status, note, source_update_id, event_date, actor, created_at
+             FROM commitment_events WHERE source_update_id = ? ORDER BY id",
+        )
+        .bind(u.id)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+        let ce = ce_rows
+            .into_iter()
+            .map(|r| CommitmentEvent {
+                id: r.get("id"),
+                commitment_id: r.get("commitment_id"),
+                status: r.get("status"),
+                note: r.get("note"),
+                source_update_id: r.get("source_update_id"),
+                day: r.get("event_date"),
+                actor: r.get("actor"),
+                created_at: r.get("created_at"),
+            })
+            .collect();
+
+        let p_rows = sqlx::query(
+            "SELECT p.*, o.name AS owner_name, b.name AS beneficiary_name
+             FROM promises p
+             JOIN employees o ON o.id = p.owner_id
+             JOIN employees b ON b.id = p.beneficiary_id
+             WHERE p.source_update_id = ? ORDER BY p.id",
+        )
+        .bind(u.id)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+        let ps = p_rows
+            .into_iter()
+            .map(|r| {
+                let state_s: String = r.get("state");
+                let state = PromiseState::from_db(&state_s);
+                let effective_state = match state {
+                    PromiseState::Delivered => EffectivePromiseState::Delivered,
+                    PromiseState::Cancelled => EffectivePromiseState::Cancelled,
+                    PromiseState::Open => EffectivePromiseState::Open,
+                };
+                PromiseRow {
+                    id: r.get("id"),
+                    owner_id: r.get("owner_id"),
+                    owner_name: r.get("owner_name"),
+                    beneficiary_id: r.get("beneficiary_id"),
+                    beneficiary_name: r.get("beneficiary_name"),
+                    subject: r.get("subject"),
+                    due_date: r.get("due_date"),
+                    due_time: r.get("due_time"),
+                    source_update_id: r.get("source_update_id"),
+                    source_call_id: Some(call_id),
+                    quote: r.get("quote"),
+                    state,
+                    effective_state,
+                    created_date: r.get("created_date"),
+                }
+            })
+            .collect();
+
+        let corr_rows = sqlx::query(
+            "SELECT id, update_id, field, old_value, new_value, corrected_by, created_at
+             FROM corrections WHERE update_id = ? ORDER BY id",
+        )
+        .bind(u.id)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+        let cs = corr_rows
+            .into_iter()
+            .map(|r| UpdateCorrection {
+                id: r.get("id"),
+                update_id: r.get("update_id"),
+                field: r.get("field"),
+                old_value: r.get("old_value"),
+                new_value: r.get("new_value"),
+                corrected_by: r.get("corrected_by"),
+                created_at: r.get("created_at"),
+            })
+            .collect();
+
+        (ce, ps, cs)
+    } else {
+        (vec![], vec![], vec![])
+    };
+
     let source_s: String = r.get("source");
     let has_transcript = transcript.is_some();
     Ok(CallDetail {
@@ -552,9 +642,9 @@ pub async fn get_call_detail(
         transcript_purged_at: r.get("transcript_purged_at"),
         transcript,
         update,
-        commitment_events: vec![],
-        promises: vec![],
-        corrections: vec![],
+        commitment_events,
+        promises,
+        corrections,
         webhook_events,
     })
 }

@@ -66,8 +66,20 @@ export default function DependencyGraph({
   function path(e: GraphEdge): string {
     const a = layout.pos.get(e.from_id)!;
     const b = layout.pos.get(e.to_id)!;
-    const ay = a.y + NODE_H / 2 + (e.mutual ? -12 : 0);
-    const by = b.y + NODE_H / 2 + (e.mutual ? 12 : 0);
+    const ay = !e.mutual
+      ? a.y + NODE_H / 2
+      : a.y === b.y
+        ? a.y + 2
+        : a.y < b.y
+          ? a.y + 1
+          : a.y + NODE_H - 1;
+    const by = !e.mutual
+      ? b.y + NODE_H / 2
+      : a.y === b.y
+        ? b.y + NODE_H - 2
+        : a.y < b.y
+          ? b.y + 1
+          : b.y + NODE_H - 1;
     if (a.x === b.x) {
       const x = a.x + NODE_W;
       const bend = 40 + Math.abs(by - ay) * 0.25;
