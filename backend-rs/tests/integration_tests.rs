@@ -29,6 +29,7 @@ fn test_config(dir: &TempDir, mode: RunMode) -> Config {
         transcript_retention_days: 30,
         cors_origins: vec!["http://localhost:3000".into()],
         proxy_hops: 0,
+        trusted_proxies: vec![],
         session_ttl_seconds: 3600,
         login_rate_limit_per_min: 100,
         webhook_rate_limit_per_min: 100,
@@ -2851,4 +2852,236 @@ fn test_async_skill_metadata_and_approval_contract() {
     let result = SkillRunResult::from(pending);
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
+}
+
+#[tokio::test]
+async fn test_production_config_rejects_proxy_hops_without_trusted_proxies() {
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Production);
+    cfg.proxy_hops = 1;
+    cfg.trusted_proxies = vec![];
+
+    let err = cfg
+        .validate_production(
+            Some(&"a".repeat(32)),
+            Some("valid-webhook-val"),
+            Some("valid-internal-val"),
+            Some(&"c".repeat(32)),
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("STANDLY_TRUSTED_PROXIES"),
+        "expected STANDLY_TRUSTED_PROXIES error, got: {err}"
+    );
+
+    cfg.trusted_proxies = vec![standly_api::config::IpCidr::parse("10.0.0.0/8").unwrap()];
+    assert!(cfg
+        .validate_production(
+            Some(&"a".repeat(32)),
+            Some("valid-webhook-val"),
+            Some("valid-internal-val"),
+            Some(&"c".repeat(32)),
+        )
+        .is_ok());
+}
+
+#[tokio::test]
+async fn test_login_rate_limit_ignores_spoofed_ip_headers_over_tcp() {
+    use std::net::SocketAddr;
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.proxy_hops = 0;
+    cfg.login_rate_limit_per_min = 20;
+    let (app, _state) = build_app(cfg).await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    let client = reqwest::Client::new();
+    for i in 0..25u32 {
+        let spoofed = format!("203.0.113.{}", (i % 250) + 1);
+        let res = client
+            .post(format!("http://{addr}/api/auth/login"))
+            .header("x-real-ip", &spoofed)
+            .header("x-forwarded-for", &spoofed)
+            .json(&json!({ "email": "cto@technova.example", "passcode": "wrong-pass" }))
+            .send()
+            .await
+            .unwrap();
+        if i < 20 {
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::UNAUTHORIZED,
+                "request {i} should reach auth handler before rate limit"
+            );
+        } else {
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::TOO_MANY_REQUESTS,
+                "request {i} must be rate limited despite rotating spoofed IP headers"
+            );
+        }
+    }
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn test_distinct_peers_get_independent_login_rate_limit_buckets() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.proxy_hops = 0;
+    cfg.login_rate_limit_per_min = 2;
+    let (app, _state) = build_app(cfg).await.unwrap();
+
+    let peer_a: SocketAddr = "198.51.100.10:40001".parse().unwrap();
+    let peer_b: SocketAddr = "198.51.100.20:40002".parse().unwrap();
+
+    // Exhaust peer A's bucket
+    for i in 0..3 {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "email": "cto@technova.example", "passcode": "wrong-pass" }).to_string(),
+            ))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer_a));
+        let res = app.clone().oneshot(req).await.unwrap();
+        if i < 2 {
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+
+    // Peer B must still have its own independent bucket
+    let mut req_b = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "email": "cto@technova.example", "passcode": "exec-cto" }).to_string(),
+        ))
+        .unwrap();
+    req_b.extensions_mut().insert(ConnectInfo(peer_b));
+    let res_b = app.clone().oneshot(req_b).await.unwrap();
+    assert_eq!(res_b.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_webhook_ip_allowlist_blocks_spoofed_headers_and_fails_closed() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.proxy_hops = 0;
+    cfg.bolna_webhook_allowed_ips = vec!["203.0.113.50".into()];
+    let (app, _state) = build_app(cfg).await.unwrap();
+
+    let payload = json!({
+        "execution_id": "exec-ip-guard-1",
+        "status": "completed",
+        "transcript": "Finished tests."
+    });
+
+    // 1. Unallowlisted peer forging X-Real-IP matching BOLNA_WEBHOOK_ALLOWED_IPS -> 401
+    let mut spoofed_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", "wh-check-val-12345")
+        .header("x-real-ip", "203.0.113.50")
+        .header("x-forwarded-for", "203.0.113.50")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    spoofed_req.extensions_mut().insert(ConnectInfo(
+        "198.51.100.77:55555".parse::<SocketAddr>().unwrap(),
+    ));
+    let spoofed_res = app.clone().oneshot(spoofed_req).await.unwrap();
+    assert_eq!(spoofed_res.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. Missing ConnectInfo when allowlist is non-empty -> fails closed with 401
+    let no_peer_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", "wh-check-val-12345")
+        .header("x-real-ip", "203.0.113.50")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let no_peer_res = app.clone().oneshot(no_peer_req).await.unwrap();
+    assert_eq!(no_peer_res.status(), StatusCode::UNAUTHORIZED);
+
+    // 3. Verified allowlisted peer -> 200
+    let mut ok_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/webhooks/bolna")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-standly-webhook-secret", "wh-check-val-12345")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    ok_req.extensions_mut().insert(ConnectInfo(
+        "203.0.113.50:44321".parse::<SocketAddr>().unwrap(),
+    ));
+    let ok_res = app.clone().oneshot(ok_req).await.unwrap();
+    assert_eq!(ok_res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_login_records_verified_peer_ip_in_session_and_audit_log() {
+    use axum::extract::ConnectInfo;
+    use sqlx::Row;
+    use std::net::SocketAddr;
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.proxy_hops = 0;
+    let (app, state) = build_app(cfg).await.unwrap();
+
+    let mut req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-real-ip", "198.51.100.250")
+        .header("x-forwarded-for", "198.51.100.250")
+        .body(Body::from(
+            json!({ "email": "cto@technova.example", "passcode": "exec-cto" }).to_string(),
+        ))
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(
+        "192.0.2.42:51234".parse::<SocketAddr>().unwrap(),
+    ));
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let session_row =
+        sqlx::query("SELECT ip_address FROM sessions ORDER BY created_at DESC LIMIT 1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    let session_ip: Option<String> = session_row.get("ip_address");
+    assert_eq!(session_ip.as_deref(), Some("192.0.2.42"));
+
+    let audit_row =
+        sqlx::query("SELECT detail FROM audit_log WHERE action = 'login' ORDER BY id DESC LIMIT 1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    let audit_ip: Option<String> = audit_row.get("detail");
+    assert_eq!(audit_ip.as_deref(), Some("192.0.2.42"));
 }

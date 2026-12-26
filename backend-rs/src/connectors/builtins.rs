@@ -1373,10 +1373,22 @@ impl VoiceProvider for BolnaVoiceProvider {
 
     fn verify_webhook(&self, headers: &HeaderMap, body: &[u8], client_ip: Option<&str>) -> bool {
         if !self.allowed_ips.is_empty() {
-            let Some(ip) = client_ip else {
+            let Some(ip_str) = client_ip else {
                 return false;
             };
-            if !self.allowed_ips.iter().any(|a| a == ip) {
+            let parsed_ip = ip_str
+                .parse::<std::net::IpAddr>()
+                .ok()
+                .map(crate::config::canonicalize_ip);
+            let allowed = self.allowed_ips.iter().any(|entry| {
+                if let Some(ip) = parsed_ip {
+                    if let Ok(cidr) = crate::config::IpCidr::parse(entry) {
+                        return cidr.contains(ip);
+                    }
+                }
+                entry == ip_str
+            });
+            if !allowed {
                 return false;
             }
         }

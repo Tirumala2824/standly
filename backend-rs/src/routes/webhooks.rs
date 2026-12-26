@@ -1,6 +1,6 @@
 use axum::{
     body::Bytes,
-    extract::{Path, State},
+    extract::{ConnectInfo, Extension, Path, State},
     http::HeaderMap,
     routing::post,
     Json, Router,
@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use standly_domain::{AppError, ExtractRequest, SkillExecuteRequest, WebhookResultResponse};
 use std::collections::HashMap;
+use std::net::SocketAddr;
 
 use crate::connectors::builtins::resolve_webhook_voice_providers;
 use crate::db::propose_action;
@@ -25,19 +26,23 @@ pub fn router() -> Router<AppState> {
 
 async fn bolna_webhook_alias(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<WebhookResultResponse>> {
-    handle_voice_webhook(state, "bolna".to_string(), headers, body).await
+    let peer_addr = peer.map(|Extension(ConnectInfo(addr))| addr);
+    handle_voice_webhook(state, "bolna".to_string(), peer_addr, headers, body).await
 }
 
 async fn voice_webhook(
     State(state): State<AppState>,
     Path(provider): Path<String>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<WebhookResultResponse>> {
-    handle_voice_webhook(state, provider, headers, body).await
+    let peer_addr = peer.map(|Extension(ConnectInfo(addr))| addr);
+    handle_voice_webhook(state, provider, peer_addr, headers, body).await
 }
 
 pub struct CallExecutionInput<'a> {
@@ -462,6 +467,7 @@ pub async fn ingest_call_execution(
 async fn handle_voice_webhook(
     state: AppState,
     provider_name: String,
+    peer_addr: Option<SocketAddr>,
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<WebhookResultResponse>> {
@@ -471,10 +477,16 @@ async fn handle_voice_webhook(
         );
     };
 
-    let client_ip = extract_client_ip(&headers, state.config.proxy_hops);
+    let client_ip = extract_client_ip(
+        &headers,
+        peer_addr,
+        state.config.proxy_hops,
+        &state.config.trusted_proxies,
+    )
+    .map(|ip| ip.to_string());
     let authed_provider = candidates
         .into_iter()
-        .find(|p| p.verify_webhook(&headers, &body, Some(client_ip.as_str())));
+        .find(|p| p.verify_webhook(&headers, &body, client_ip.as_deref()));
 
     let Some(voice_provider) = authed_provider else {
         return Err(AppError::Unauthorized("invalid or missing webhook credentials".into()).into());

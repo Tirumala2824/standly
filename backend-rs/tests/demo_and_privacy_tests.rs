@@ -160,6 +160,7 @@ fn demo_config(dir: &TempDir, mode: RunMode, ai_url: String) -> Config {
         transcript_retention_days: 30,
         cors_origins: vec!["http://localhost:3010".into()],
         proxy_hops: 0,
+        trusted_proxies: vec![],
         session_ttl_seconds: 3600,
         login_rate_limit_per_min: 100,
         webhook_rate_limit_per_min: 100,
