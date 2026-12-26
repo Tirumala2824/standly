@@ -376,6 +376,71 @@ pub struct UpdateEmployeeRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ImportRowError {
+    pub row: usize,
+    pub field: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BulkEmployeeImportRow {
+    #[serde(default)]
+    pub row_number: Option<usize>,
+    pub name: String,
+    pub phone: String,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default = "default_team_id")]
+    pub team_id: i64,
+    #[serde(default)]
+    pub consent: bool,
+    #[serde(default = "default_start")]
+    pub calling_window_start: String,
+    #[serde(default = "default_end")]
+    pub calling_window_end: String,
+    #[serde(default = "default_tz")]
+    pub timezone: String,
+    #[serde(default = "default_lang")]
+    pub language: String,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BulkEmployeeImportRequest {
+    #[serde(default)]
+    pub dry_run: bool,
+    pub rows: Vec<BulkEmployeeImportRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmployeeImportPreviewRow {
+    pub row: usize,
+    pub name: String,
+    pub phone: String,
+    pub role: Option<String>,
+    pub team_id: i64,
+    pub consent: bool,
+    pub calling_window_start: String,
+    pub calling_window_end: String,
+    pub timezone: String,
+    pub language: String,
+    pub valid: bool,
+    pub errors: Vec<ImportRowError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BulkEmployeeImportResponse {
+    pub dry_run: bool,
+    pub committed: bool,
+    pub total_rows: usize,
+    pub valid_count: usize,
+    pub invalid_count: usize,
+    pub created_count: usize,
+    pub errors: Vec<ImportRowError>,
+    pub rows: Vec<EmployeeImportPreviewRow>,
+    pub created: Vec<Employee>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EmployeeCallSummary {
     pub id: i64,
     pub execution_id: Option<String>,

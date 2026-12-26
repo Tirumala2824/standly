@@ -7,13 +7,22 @@ import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import SetupChecklist, { deriveSetupSteps } from "@/components/SetupChecklist";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
+import type {
+  Action,
+  DailyReport,
+  DependencyGraphData,
+  Employee,
+  MetaSummary,
+  TimelineEvent,
+  VoiceStatusResponse,
+} from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -35,18 +44,38 @@ export default async function DashboardPage({ searchParams }: Props) {
   const team = sp.team?.trim() || "";
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
+  const [report, actions, graph, timeline, meta, employees, voiceStatus] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
     getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
+    getJSONOr<VoiceStatusResponse | null>("/api/voice/status", cookieHeader, null),
   ]);
 
   const canReview = hasPermission(session.permissions, "commitments:verify");
   const canCall = hasPermission(session.permissions, "calls:initiate");
+  const canManageConnectors = hasPermission(session.permissions, "connectors:manage");
+  const canManageAccounts =
+    hasPermission(session.permissions, "accounts:manage") ||
+    hasPermission(session.permissions, "roles:manage");
   const s = report.summary;
+  const isDemo = Boolean(status?.is_demo);
+  const isBlankWorkspace = !isDemo && employees.length === 0;
+  const setupSteps = isDemo
+    ? []
+    : deriveSetupSteps({
+        employees,
+        voiceStatus,
+        status,
+        meta,
+        updatesToday: s.updates_today,
+        callsCompleted: s.calls_completed,
+        canManageConnectors,
+        canManageAccounts,
+      });
+  const showSetupChecklist = !isDemo && setupSteps.some((step) => !step.done);
   const empById = new Map(employees.map((e) => [e.id, e]));
   const employeeIds = Object.fromEntries(employees.map((e) => [e.name, e.id]));
   const teams = Array.from(new Set(employees.map((e) => e.team).filter(Boolean))).sort() as string[];
@@ -71,10 +100,14 @@ export default async function DashboardPage({ searchParams }: Props) {
       <header className="page-head">
         <div>
           <span className="eyebrow">
-            {formatDayMonth(date)} {date === today ? "· today" : ""} {team ? `· ${team}` : "· all teams you can see"}
+            {formatDayMonth(date)} {date === today ? "· today" : ""} {team ? `· ${team}` : isBlankWorkspace ? "· workspace setup" : "· all teams you can see"}
           </span>
           <h1>
-            {attention.length > 0 ? (
+            {isBlankWorkspace ? (
+              <>
+                <span className="hl-ink">Set up your workspace</span> for its first standup
+              </>
+            ) : attention.length > 0 ? (
               <>
                 <span className="hl-ink">{attention.length} thing{attention.length === 1 ? "" : "s"}</span> need your attention
               </>
@@ -83,45 +116,63 @@ export default async function DashboardPage({ searchParams }: Props) {
             )}
           </h1>
           <p className="lede">
-            {s.calls_completed} of {s.eligible_engineers} eligible engineers have given an update
-            {s.not_called_yet ? `, ${s.not_called_yet} not called yet` : ""}.{" "}
-            {circular.length ? `${circular.length} pair${circular.length === 1 ? " is" : "s are"} waiting on each other. ` : ""}
-            {recurring.length ? `${recurring.length} blocker${recurring.length === 1 ? " keeps" : "s keep"} coming back.` : ""}
+            {isBlankWorkspace ? (
+              "No engineers are registered yet. Import your team roster, confirm call consent, and check voice provider status to run your first standup."
+            ) : (
+              <>
+                {s.calls_completed} of {s.eligible_engineers} eligible engineers have given an update
+                {s.not_called_yet ? `, ${s.not_called_yet} not called yet` : ""}.{" "}
+                {circular.length ? `${circular.length} pair${circular.length === 1 ? " is" : "s are"} waiting on each other. ` : ""}
+                {recurring.length ? `${recurring.length} blocker${recurring.length === 1 ? " keeps" : "s keep"} coming back.` : ""}
+              </>
+            )}
           </p>
         </div>
-        <div className="head-controls no-print">
-          <nav className="date-tabs" aria-label="Day">
-            {dayDates.map((d) => (
-              <Link
-                key={d}
-                href={`/?date=${d}${team ? `&team=${encodeURIComponent(team)}` : ""}`}
-                className={`date-tab${d === date ? " active" : ""}`}
-                aria-current={d === date ? "date" : undefined}
-              >
-                {formatDayMonth(d)}
-              </Link>
-            ))}
-          </nav>
-          <form method="get" action="/">
-            <input type="hidden" name="date" value={date} />
-            <label className="sr-only" htmlFor="team">Team</label>
-            <select id="team" name="team" className="team-select" defaultValue={team}>
-              <option value="">All teams</option>
-              {teams.map((t) => (
-                <option key={t} value={t}>{t}</option>
+        {!isBlankWorkspace ? (
+          <div className="head-controls no-print">
+            <nav className="date-tabs" aria-label="Day">
+              {dayDates.map((d) => (
+                <Link
+                  key={d}
+                  href={`/?date=${d}${team ? `&team=${encodeURIComponent(team)}` : ""}`}
+                  className={`date-tab${d === date ? " active" : ""}`}
+                  aria-current={d === date ? "date" : undefined}
+                >
+                  {formatDayMonth(d)}
+                </Link>
               ))}
-            </select>{" "}
-            <button type="submit" className="btn-ghost btn-sm">Apply</button>
-          </form>
-        </div>
+            </nav>
+            <form method="get" action="/">
+              <input type="hidden" name="date" value={date} />
+              <label className="sr-only" htmlFor="team">Team</label>
+              <select id="team" name="team" className="team-select" defaultValue={team}>
+                <option value="">All teams</option>
+                {teams.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>{" "}
+              <button type="submit" className="btn-ghost btn-sm">Apply</button>
+            </form>
+          </div>
+        ) : null}
       </header>
 
-      {!hasData && latestData && latestData !== date ? (
-        <div className="callout-dashed" style={{ marginBottom: 24 }}>
-          No updates are stored for {formatShortDate(date)} yet. The latest are from{" "}
-          <Link href={`/?date=${latestData}`}>{formatShortDate(latestData)}</Link>.
-        </div>
-      ) : null}
+      {isBlankWorkspace ? (
+        <SetupChecklist steps={setupSteps} />
+      ) : (
+        <>
+          {showSetupChecklist ? (
+            <div style={{ marginBottom: 24 }}>
+              <SetupChecklist steps={setupSteps} compact />
+            </div>
+          ) : null}
+
+          {!hasData && latestData && latestData !== date ? (
+            <div className="callout-dashed" style={{ marginBottom: 24 }}>
+              No updates are stored for {formatShortDate(date)} yet. The latest are from{" "}
+              <Link href={`/?date=${latestData}`}>{formatShortDate(latestData)}</Link>.
+            </div>
+          ) : null}
 
       <section className="kpi-strip" aria-label="Today in numbers">
         <div className="kpi">
@@ -213,7 +264,11 @@ export default async function DashboardPage({ searchParams }: Props) {
               <span className="count">{report.not_called_yet.length}</span>
             </div>
             {report.not_called_yet.length === 0 ? (
-              <div className="empty-box">Everyone eligible has been called.</div>
+              <div className="empty-box">
+                {s.eligible_engineers === 0
+                  ? "No consented engineers are eligible to be called yet."
+                  : "Everyone eligible has been called."}
+              </div>
             ) : (
               <ul className="side-list">
                 {report.not_called_yet.slice(0, 8).map((p) => {
@@ -352,6 +407,8 @@ export default async function DashboardPage({ searchParams }: Props) {
           </DataTableContainer>
         </section>
       ) : null}
+        </>
+      )}
     </>
   );
 }

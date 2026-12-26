@@ -297,6 +297,56 @@ pub struct CreateAccountRequest {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct BulkAccountImportRow {
+    #[serde(default, alias = "row_number")]
+    pub row_number: Option<usize>,
+    pub name: String,
+    pub email: String,
+    pub title: String,
+    #[serde(default)]
+    pub team: String,
+    #[serde(alias = "role_id")]
+    pub role_id: String,
+    pub passcode: String,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkAccountImportRequest {
+    #[serde(default, alias = "dry_run")]
+    pub dry_run: bool,
+    pub rows: Vec<BulkAccountImportRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountImportPreviewRow {
+    pub row: usize,
+    pub name: String,
+    pub email: String,
+    pub title: String,
+    pub team: String,
+    pub role_id: String,
+    pub valid: bool,
+    pub errors: Vec<crate::standup::ImportRowError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkAccountImportResponse {
+    pub dry_run: bool,
+    pub committed: bool,
+    pub total_rows: usize,
+    pub valid_count: usize,
+    pub invalid_count: usize,
+    pub created_count: usize,
+    pub errors: Vec<crate::standup::ImportRowError>,
+    pub rows: Vec<AccountImportPreviewRow>,
+    pub created: Vec<AccountView>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateAccountRequest {
     pub name: Option<String>,
     pub title: Option<String>,

@@ -97,6 +97,30 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+pub async fn audit_log_on<'e, E>(
+    executor: E,
+    actor: &str,
+    action: &str,
+    target_type: &str,
+    target_id: Option<&str>,
+    detail: Option<&str>,
+) -> Result<(), sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO audit_log (actor, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(actor)
+    .bind(action)
+    .bind(target_type)
+    .bind(target_id)
+    .bind(detail)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 pub async fn audit_log(
     pool: &SqlitePool,
     actor: &str,
@@ -105,16 +129,7 @@ pub async fn audit_log(
     target_id: Option<&str>,
     detail: Option<&str>,
 ) {
-    let _ = sqlx::query(
-        "INSERT INTO audit_log (actor, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(actor)
-    .bind(action)
-    .bind(target_type)
-    .bind(target_id)
-    .bind(detail)
-    .execute(pool)
-    .await;
+    let _ = audit_log_on(pool, actor, action, target_type, target_id, detail).await;
 }
 
 pub async fn health_check(pool: &SqlitePool) -> bool {

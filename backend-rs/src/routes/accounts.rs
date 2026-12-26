@@ -5,7 +5,8 @@ use axum::{
     Json, Router,
 };
 use standly_domain::{
-    AccountDeactivatedResponse, AccountSingleResponse, AccountsListResponse, CreateAccountRequest,
+    AccountDeactivatedResponse, AccountSingleResponse, AccountsListResponse,
+    BulkAccountImportRequest, BulkAccountImportResponse, CreateAccountRequest,
     ResetPasscodeRequest, ResetPasscodeResponse, UpdateAccountRequest,
 };
 
@@ -16,6 +17,7 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/accounts", get(list_accounts).post(create_account))
+        .route("/api/accounts/import", post(bulk_import_accounts))
         .route(
             "/api/accounts/:account_id",
             patch(update_account).delete(deactivate_account),
@@ -24,6 +26,22 @@ pub fn router() -> Router<AppState> {
             "/api/accounts/:account_id/reset-passcode",
             post(reset_passcode),
         )
+}
+
+async fn bulk_import_accounts(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<BulkAccountImportRequest>,
+) -> AppResult<(StatusCode, Json<BulkAccountImportResponse>)> {
+    let res = standly_storage::accounts::bulk_import_accounts(&state.pool, &user, body).await?;
+    let status = if res.dry_run {
+        StatusCode::OK
+    } else if res.invalid_count > 0 {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(res)))
 }
 
 async fn list_accounts(

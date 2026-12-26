@@ -28,6 +28,49 @@
           }
         }
       },
+      "AccountImportPreviewRow": {
+        "type": "object",
+        "required": [
+          "row",
+          "name",
+          "email",
+          "title",
+          "team",
+          "roleId",
+          "valid",
+          "errors"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRowError"
+            }
+          }
+        }
+      },
       "AccountSingleResponse": {
         "type": "object",
         "required": [
@@ -363,6 +406,236 @@
           "demo",
           "production"
         ]
+      },
+      "BulkAccountImportRequest": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkAccountImportRow"
+            }
+          }
+        }
+      },
+      "BulkAccountImportResponse": {
+        "type": "object",
+        "required": [
+          "dryRun",
+          "committed",
+          "totalRows",
+          "validCount",
+          "invalidCount",
+          "createdCount",
+          "errors",
+          "rows",
+          "created"
+        ],
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "committed": {
+            "type": "boolean"
+          },
+          "totalRows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "invalidCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "createdCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRowError"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountImportPreviewRow"
+            }
+          },
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountView"
+            }
+          }
+        }
+      },
+      "BulkAccountImportRow": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "title",
+          "roleId",
+          "passcode"
+        ],
+        "properties": {
+          "rowNumber": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "passcode": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkEmployeeImportRequest": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkEmployeeImportRow"
+            }
+          }
+        }
+      },
+      "BulkEmployeeImportResponse": {
+        "type": "object",
+        "required": [
+          "dry_run",
+          "committed",
+          "total_rows",
+          "valid_count",
+          "invalid_count",
+          "created_count",
+          "errors",
+          "rows",
+          "created"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "committed": {
+            "type": "boolean"
+          },
+          "total_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "valid_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "invalid_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRowError"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeImportPreviewRow"
+            }
+          },
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Employee"
+            }
+          }
+        }
+      },
+      "BulkEmployeeImportRow": {
+        "type": "object",
+        "required": [
+          "name",
+          "phone"
+        ],
+        "properties": {
+          "row_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "consent": {
+            "type": "boolean"
+          },
+          "calling_window_start": {
+            "type": "string"
+          },
+          "calling_window_end": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          }
+        }
       },
       "CallCommitmentEvent": {
         "type": "object",
@@ -2381,6 +2654,68 @@
           }
         }
       },
+      "EmployeeImportPreviewRow": {
+        "type": "object",
+        "required": [
+          "row",
+          "name",
+          "phone",
+          "team_id",
+          "consent",
+          "calling_window_start",
+          "calling_window_end",
+          "timezone",
+          "language",
+          "valid",
+          "errors"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "consent": {
+            "type": "boolean"
+          },
+          "calling_window_start": {
+            "type": "string"
+          },
+          "calling_window_end": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRowError"
+            }
+          }
+        }
+      },
       "EmployeeLastCall": {
         "type": "object",
         "required": [
@@ -2709,6 +3044,26 @@
             "minimum": 0
           },
           "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportRowError": {
+        "type": "object",
+        "required": [
+          "row",
+          "field",
+          "message"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "field": {
+            "type": "string"
+          },
+          "message": {
             "type": "string"
           }
         }

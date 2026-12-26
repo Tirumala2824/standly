@@ -4,7 +4,10 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use standly_domain::{CreateEmployeeRequest, Employee, EmployeeCallSummary, UpdateEmployeeRequest};
+use standly_domain::{
+    BulkEmployeeImportRequest, BulkEmployeeImportResponse, CreateEmployeeRequest, Employee,
+    EmployeeCallSummary, UpdateEmployeeRequest,
+};
 
 use crate::auth::rbac::ApiAuthUser;
 use crate::error::AppResult;
@@ -13,9 +16,28 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/employees", get(list_employees).post(create_employee))
+        .route("/api/employees/import", post(bulk_import_employees))
         .route("/api/employees/:emp_id", patch(edit_employee))
         .route("/api/employees/:emp_id/calls", get(employee_calls))
         .route("/api/employees/:emp_id/skip-today", post(skip_today))
+}
+
+async fn bulk_import_employees(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<BulkEmployeeImportRequest>,
+) -> AppResult<(StatusCode, Json<BulkEmployeeImportResponse>)> {
+    let today = state.config.today_ist();
+    let res =
+        standly_storage::employees::bulk_import_employees(&state.pool, &user, body, &today).await?;
+    let status = if res.dry_run {
+        StatusCode::OK
+    } else if res.invalid_count > 0 {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(res)))
 }
 
 async fn create_employee(

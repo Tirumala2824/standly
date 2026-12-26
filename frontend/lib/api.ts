@@ -57,7 +57,7 @@ export async function getJSONOr<T>(path: string, cookieHeader: string, fallback:
 }
 
 type SendResult<T> = { ok: boolean; status: number; data: T | { detail: string } };
-export type SendOptions = { signal?: AbortSignal };
+export type SendOptions = { signal?: AbortSignal; timeoutMs?: number };
 
 function createAbortError(reason?: unknown): Error {
   if (reason instanceof Error && reason.name === "AbortError") return reason;
@@ -96,7 +96,7 @@ async function send<T>(
       credentials: "include",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: buildRequestSignal(CLIENT_TIMEOUT_MS, options?.signal),
+      signal: buildRequestSignal(options?.timeoutMs ?? CLIENT_TIMEOUT_MS, options?.signal),
     });
     const data = await res.json().catch(() => ({}));
     if (options?.signal?.aborted) {
