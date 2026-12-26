@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PluginExecuteResult, PluginManifest } from "@/lib/types";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { Tag } from "./Tags";
 
 const SAMPLE_PLUGIN_INPUTS: Record<string, string> = {
@@ -59,7 +60,7 @@ export default function PluginsPanel({
   const [running, setRunning] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [result, setResult] = useState<PluginExecuteResult | null>(null);
-  const [healthMsg, setHealthMsg] = useState<string | null>(null);
+  const [healthMsg, setHealthMsg] = useState<StatusMessageValue | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const selectedPlugin = plugins.find((p) => p.id === selectedId) ?? plugins[0];
@@ -130,7 +131,10 @@ export default function PluginsPanel({
         return;
       }
       const h = data as { ok: boolean; state: string; message: string };
-      setHealthMsg(`${p.name}: ${h.ok ? "healthy" : "unhealthy"} (${h.state}) — ${h.message}`);
+      setHealthMsg({
+        kind: h.ok ? "ok" : "err",
+        text: `${p.name}: ${h.ok ? "healthy" : "unhealthy"} (${h.state}) — ${h.message}`,
+      });
     } catch {
       setErr(`Could not check health for ${p.name}`);
     } finally {
@@ -152,7 +156,7 @@ export default function PluginsPanel({
         lifecycle controls, timeouts, and mandatory human-in-the-loop approval for consequential actions.
       </p>
 
-      {healthMsg ? <div className="callout-dashed">{healthMsg}</div> : null}
+      <StatusMessage variant="banner" message={healthMsg} />
 
       {plugins.length === 0 ? (
         <div className="empty-box">
@@ -232,10 +236,10 @@ export default function PluginsPanel({
             </div>
           </form>
 
-          {err ? <div className="callout-warn" role="alert">{err}</div> : null}
+          <StatusMessage variant="banner" message={err ? { kind: "err", text: err } : null} />
 
           {result?.approval_required && result.approval_proposal ? (
-            <div className="callout-warn" role="status">
+            <div className="msg-banner info" role="status">
               <p style={{ margin: "0 0 8px" }}>
                 <strong>Human approval required:</strong> {result.approval_proposal.summary}
               </p>

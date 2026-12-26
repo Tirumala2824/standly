@@ -1,11 +1,35 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ResolvedRole } from "@/lib/rbac";
 import type { AccountView } from "@/lib/types";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { RoleTag, Tag } from "./Tags";
+
+type AccountField = "name" | "email" | "title" | "team" | "roleId" | "passcode";
+
+function inferAccountErrorFields(text: string): Set<AccountField> {
+  const lower = text.toLowerCase();
+  const fields = new Set<AccountField>();
+  if (lower.includes("name")) fields.add("name");
+  if (lower.includes("email") || lower.includes("already exists") || lower.includes("duplicate")) {
+    fields.add("email");
+  }
+  if (lower.includes("title")) fields.add("title");
+  if (lower.includes("team")) fields.add("team");
+  if (lower.includes("role")) fields.add("roleId");
+  if (lower.includes("passcode") || lower.includes("password") || lower.includes("char")) {
+    fields.add("passcode");
+  }
+  if (fields.size === 0) {
+    fields.add("name");
+    fields.add("email");
+    fields.add("passcode");
+  }
+  return fields;
+}
 
 export default function AccountManager({
   accounts,
@@ -17,6 +41,7 @@ export default function AccountManager({
   currentUserId: string;
 }) {
   const router = useRouter();
+  const statusId = useId();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [title, setTitle] = useState("");
@@ -27,12 +52,25 @@ export default function AccountManager({
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [resetTarget, setResetTarget] = useState<string | null>(null);
   const [resetPasscode, setResetPasscode] = useState("");
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
+  const [invalidFields, setInvalidFields] = useState<Set<AccountField>>(() => new Set());
+  const [resetInvalid, setResetInvalid] = useState(false);
 
   const roleMap = new Map(roles.map((r) => [r.id, r]));
 
+  function clearFieldError(field: AccountField) {
+    setInvalidFields((prev) => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  }
+
   async function onCreate(ev: React.FormEvent) {
     ev.preventDefault();
+    setInvalidFields(new Set());
+    setResetInvalid(false);
     setBusy(true);
     setMsg(null);
     try {
@@ -45,7 +83,9 @@ export default function AccountManager({
         passcode,
       });
       if (!res.ok) {
-        setMsg({ kind: "err", text: errorText(res.data, "Could not create account") });
+        const err = errorText(res.data, "Could not create account");
+        setInvalidFields(inferAccountErrorFields(err));
+        setMsg({ kind: "err", text: err });
         return;
       }
       setMsg({ kind: "ok", text: `Created account for ${email}.` });
@@ -55,6 +95,9 @@ export default function AccountManager({
       setTeam("");
       setPasscode("");
       router.refresh();
+    } catch {
+      setInvalidFields(new Set(["name", "email", "passcode"]));
+      setMsg({ kind: "err", text: "Could not create account" });
     } finally {
       setBusy(false);
     }
@@ -110,6 +153,8 @@ export default function AccountManager({
 
   async function onResetPasscode(ev: React.FormEvent, accountId: string) {
     ev.preventDefault();
+    setInvalidFields(new Set());
+    setResetInvalid(false);
     setRowBusy(accountId);
     setMsg(null);
     try {
@@ -117,6 +162,7 @@ export default function AccountManager({
         new_passcode: resetPasscode,
       });
       if (!res.ok) {
+        setResetInvalid(true);
         setMsg({ kind: "err", text: errorText(res.data, "Could not reset passcode") });
         return;
       }
@@ -124,16 +170,22 @@ export default function AccountManager({
       setResetPasscode("");
       setMsg({ kind: "ok", text: "Passcode reset and existing sessions revoked." });
       router.refresh();
+    } catch {
+      setResetInvalid(true);
+      setMsg({ kind: "err", text: "Could not reset passcode" });
     } finally {
       setRowBusy(null);
     }
   }
 
+  const fieldErrorProps = (field: AccountField) =>
+    invalidFields.has(field)
+      ? { "aria-invalid": true as const, "aria-describedby": statusId }
+      : {};
+
   return (
     <div className="stack-lg">
-      {msg ? (
-        <div className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>{msg.text}</div>
-      ) : null}
+      <StatusMessage id={statusId} variant="banner" message={msg} />
 
       <section className="panel">
         <div className="panel-head">
@@ -146,29 +198,66 @@ export default function AccountManager({
           <div className="form-grid">
             <label className="field-label">
               Full name
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya Nair" required />
+              <input
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearFieldError("name");
+                }}
+                placeholder="Priya Nair"
+                required
+                {...fieldErrorProps("name")}
+              />
             </label>
             <label className="field-label">
               Work email
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearFieldError("email");
+                }}
                 placeholder="priya.nair@company.com"
                 required
+                {...fieldErrorProps("email")}
               />
             </label>
             <label className="field-label">
               Title
-              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Staff Engineer" required />
+              <input
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  clearFieldError("title");
+                }}
+                placeholder="Staff Engineer"
+                required
+                {...fieldErrorProps("title")}
+              />
             </label>
             <label className="field-label">
               Team
-              <input value={team} onChange={(e) => setTeam(e.target.value)} placeholder="Platform Engineering" />
+              <input
+                value={team}
+                onChange={(e) => {
+                  setTeam(e.target.value);
+                  clearFieldError("team");
+                }}
+                placeholder="Platform Engineering"
+                {...fieldErrorProps("team")}
+              />
             </label>
             <label className="field-label">
               Role
-              <select value={roleId} onChange={(e) => setRoleId(e.target.value)}>
+              <select
+                value={roleId}
+                onChange={(e) => {
+                  setRoleId(e.target.value);
+                  clearFieldError("roleId");
+                }}
+                {...fieldErrorProps("roleId")}
+              >
                 {roles.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.label} ({r.scope})
@@ -182,8 +271,12 @@ export default function AccountManager({
                 type="password"
                 minLength={8}
                 value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
+                onChange={(e) => {
+                  setPasscode(e.target.value);
+                  clearFieldError("passcode");
+                }}
                 required
+                {...fieldErrorProps("passcode")}
               />
             </label>
           </div>
@@ -242,6 +335,7 @@ export default function AccountManager({
                         onClick={() => {
                           setResetTarget(resetTarget === a.id ? null : a.id);
                           setResetPasscode("");
+                          setResetInvalid(false);
                         }}
                       >
                         Reset passcode
@@ -276,15 +370,28 @@ export default function AccountManager({
                       <input
                         type="password"
                         minLength={8}
+                        aria-label={`New passcode for ${a.name}`}
                         placeholder="New passcode (min 8 chars)"
                         value={resetPasscode}
-                        onChange={(e) => setResetPasscode(e.target.value)}
+                        onChange={(e) => {
+                          setResetPasscode(e.target.value);
+                          setResetInvalid(false);
+                        }}
                         required
+                        aria-invalid={resetInvalid ? true : undefined}
+                        aria-describedby={resetInvalid ? statusId : undefined}
                       />
                       <button type="submit" className="btn-ink" disabled={rowBusy === a.id}>
                         Confirm reset
                       </button>
-                      <button type="button" className="btn btn-ghost" onClick={() => setResetTarget(null)}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => {
+                          setResetTarget(null);
+                          setResetInvalid(false);
+                        }}
+                      >
                         Cancel
                       </button>
                     </form>

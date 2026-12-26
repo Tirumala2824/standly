@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { SkillMetadata, SkillRunResult } from "@/lib/types";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { Tag } from "./Tags";
 
 const DEFAULT_SAMPLE_INPUTS: Record<string, string> = {
@@ -168,6 +169,7 @@ export default function SkillsPanel({
   canManage?: boolean;
 }) {
   const router = useRouter();
+  const runStatusId = useId();
   const defaultSkill = skills.find((s) => s.id === "standup-extraction") ?? skills[0];
   const [selectedId, setSelectedId] = useState(defaultSkill?.id ?? "standup-extraction");
   const [inputJson, setInputJson] = useState(
@@ -175,9 +177,10 @@ export default function SkillsPanel({
   );
   const [running, setRunning] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
-  const [healthMsg, setHealthMsg] = useState<string | null>(null);
+  const [panelMsg, setPanelMsg] = useState<StatusMessageValue | null>(null);
+  const [runMsg, setRunMsg] = useState<StatusMessageValue | null>(null);
+  const [inputInvalid, setInputInvalid] = useState(false);
   const [result, setResult] = useState<SkillRunResult | null>(null);
-  const [err, setErr] = useState<string | null>(null);
 
   const selectedSkill = skills.find((s) => s.id === selectedId) ?? defaultSkill;
 
@@ -185,12 +188,13 @@ export default function SkillsPanel({
     setSelectedId(id);
     setInputJson(DEFAULT_SAMPLE_INPUTS[id] ?? "{}");
     setResult(null);
-    setErr(null);
+    setRunMsg(null);
+    setInputInvalid(false);
   }
 
   async function onCheckHealth(s: SkillMetadata) {
     setRowBusy(s.id);
-    setErr(null);
+    setPanelMsg(null);
     try {
       const res = await fetch(`/api/skills/${encodeURIComponent(s.id)}/health`, {
         credentials: "include",
@@ -198,13 +202,16 @@ export default function SkillsPanel({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setErr(errorText(data, `Could not check health for ${s.name}`));
+        setPanelMsg({ kind: "err", text: errorText(data, `Could not check health for ${s.name}`) });
         return;
       }
       const h = data as { ok: boolean; state: string; message: string };
-      setHealthMsg(`${s.name}: ${h.ok ? "healthy" : "unhealthy"} (${h.state}) — ${h.message}`);
+      setPanelMsg({
+        kind: h.ok ? "ok" : "err",
+        text: `${s.name}: ${h.ok ? "healthy" : "unhealthy"} (${h.state}) — ${h.message}`,
+      });
     } catch {
-      setErr(`Could not check health for ${s.name}`);
+      setPanelMsg({ kind: "err", text: `Could not check health for ${s.name}` });
     } finally {
       setRowBusy(null);
     }
@@ -212,15 +219,17 @@ export default function SkillsPanel({
 
   async function onToggle(s: SkillMetadata) {
     setRowBusy(s.id);
-    setErr(null);
+    setPanelMsg(null);
     try {
+      const nextEnabled = s.enabled === false;
       const res = await postJSON(`/api/skills/${encodeURIComponent(s.id)}/toggle`, {
-        enabled: s.enabled === false,
+        enabled: nextEnabled,
       });
       if (!res.ok) {
-        setErr(errorText(res.data, "Could not update skill state"));
+        setPanelMsg({ kind: "err", text: errorText(res.data, "Could not update skill state") });
         return;
       }
+      setPanelMsg({ kind: "ok", text: `${s.name} ${nextEnabled ? "enabled" : "disabled"}.` });
       router.refresh();
     } finally {
       setRowBusy(null);
@@ -230,24 +239,35 @@ export default function SkillsPanel({
   async function onRun(ev: React.FormEvent) {
     ev.preventDefault();
     setRunning(true);
-    setErr(null);
+    setRunMsg(null);
+    setInputInvalid(false);
     setResult(null);
     try {
       let parsed: Record<string, unknown>;
       try {
         parsed = JSON.parse(inputJson) as Record<string, unknown>;
       } catch {
-        setErr("Input must be valid JSON.");
+        setInputInvalid(true);
+        setRunMsg({ kind: "err", text: "Input must be valid JSON." });
         return;
       }
       const res = await postJSON<SkillRunResult>(`/api/skills/${encodeURIComponent(selectedId)}/run`, {
         input: parsed,
       });
       if (!res.ok) {
-        setErr(errorText(res.data, "Skill execution failed"));
+        setInputInvalid(true);
+        setRunMsg({ kind: "err", text: errorText(res.data, "Skill execution failed") });
         return;
       }
-      setResult(res.data as SkillRunResult);
+      const runResult = res.data as SkillRunResult;
+      setResult(runResult);
+      setRunMsg({
+        kind: "ok",
+        text: `Completed ${runResult.skill_id} v${runResult.version} in ${runResult.duration_ms.toFixed(1)} ms.`,
+      });
+    } catch {
+      setInputInvalid(true);
+      setRunMsg({ kind: "err", text: "Skill execution failed" });
     } finally {
       setRunning(false);
     }
@@ -267,11 +287,7 @@ export default function SkillsPanel({
         orchestrated by the Rust API over an authenticated internal channel.
       </p>
 
-      {healthMsg ? (
-        <div className="callout-dashed" role="status">
-          {healthMsg}
-        </div>
-      ) : null}
+      <StatusMessage variant="banner" message={panelMsg} />
 
       {skills.length === 0 ? (
         <div className="empty-box">
@@ -331,7 +347,12 @@ export default function SkillsPanel({
                 rows={6}
                 className="mono"
                 value={inputJson}
-                onChange={(e) => setInputJson(e.target.value)}
+                onChange={(e) => {
+                  setInputJson(e.target.value);
+                  setInputInvalid(false);
+                }}
+                aria-invalid={inputInvalid ? true : undefined}
+                aria-describedby={inputInvalid ? runStatusId : undefined}
               />
             </label>
             <div>
@@ -345,11 +366,7 @@ export default function SkillsPanel({
             </div>
           </form>
 
-          {err ? (
-            <div className="callout-warn" role="alert">
-              {err}
-            </div>
-          ) : null}
+          <StatusMessage id={runStatusId} variant="banner" message={runMsg} />
           {result ? (
             <div className="callout-dashed">
               <div style={{ marginBottom: 8 }}>

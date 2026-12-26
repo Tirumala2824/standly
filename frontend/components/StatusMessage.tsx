@@ -7,9 +7,12 @@ export type StatusMessageValue = {
   text: string;
 };
 
+export type StatusMessageVariant = "inline" | "banner";
+
 export type StatusMessageProps = {
   message: StatusMessageValue | null;
   as?: "div" | "span";
+  variant?: StatusMessageVariant;
   id?: string;
   className?: string;
 };
@@ -22,6 +25,7 @@ export type StatusMessageProps = {
 export default function StatusMessage({
   message,
   as = "div",
+  variant = "inline",
   id,
   className,
 }: StatusMessageProps) {
@@ -30,8 +34,9 @@ export default function StatusMessage({
   const hasMessage = text.length > 0;
   const isError = hasMessage && message?.kind === "err";
 
+  const baseClass = variant === "banner" ? "msg-banner" : "msg";
   const classes = hasMessage
-    ? ["msg", message?.kind, className].filter(Boolean).join(" ")
+    ? [baseClass, message?.kind, className].filter(Boolean).join(" ")
     : "sr-only";
 
   return (

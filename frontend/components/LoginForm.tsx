@@ -1,10 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import { sanitizeRedirectPath } from "@/lib/redirect";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { RoleTag } from "./Tags";
+
+type LoginField = "email" | "passcode";
 
 type AccountOption = {
   id: string;
@@ -39,13 +42,25 @@ export default function LoginForm({
   nextPath: string;
 }) {
   const router = useRouter();
+  const statusId = useId();
   const [email, setEmail] = useState(accounts[0]?.email ?? "");
   const [passcode, setPasscode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
+  const [invalidFields, setInvalidFields] = useState<Set<LoginField>>(() => new Set());
   const [busy, setBusy] = useState(false);
 
+  function clearFieldError(field: LoginField) {
+    setInvalidFields((prev) => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  }
+
   async function submit(targetEmail: string, targetPasscode: string) {
-    setError(null);
+    setMsg(null);
+    setInvalidFields(new Set());
     setBusy(true);
     try {
       const res = await postJSON("/api/auth/login", {
@@ -53,17 +68,24 @@ export default function LoginForm({
         passcode: targetPasscode,
       });
       if (!res.ok) {
-        setError(errorText(res.data, "Sign in failed"));
+        setInvalidFields(new Set(["email", "passcode"]));
+        setMsg({ kind: "err", text: errorText(res.data, "Sign in failed") });
         return;
       }
       router.push(sanitizeRedirectPath(nextPath));
       router.refresh();
     } catch {
-      setError("Could not reach the sign-in service");
+      setInvalidFields(new Set(["email", "passcode"]));
+      setMsg({ kind: "err", text: "Could not reach the sign-in service" });
     } finally {
       setBusy(false);
     }
   }
+
+  const fieldErrorProps = (field: LoginField) =>
+    invalidFields.has(field)
+      ? { "aria-invalid": true as const, "aria-describedby": statusId }
+      : {};
 
   return (
     <div className="login-grid">
@@ -92,8 +114,12 @@ export default function LoginForm({
               type="email"
               required
               value={email}
-              onChange={(ev) => setEmail(ev.target.value)}
+              onChange={(ev) => {
+                setEmail(ev.target.value);
+                clearFieldError("email");
+              }}
               autoComplete="username"
+              {...fieldErrorProps("email")}
             />
           </label>
           <label className="field-label">
@@ -102,16 +128,16 @@ export default function LoginForm({
               type="password"
               required
               value={passcode}
-              onChange={(ev) => setPasscode(ev.target.value)}
+              onChange={(ev) => {
+                setPasscode(ev.target.value);
+                clearFieldError("passcode");
+              }}
               autoComplete="current-password"
+              {...fieldErrorProps("passcode")}
             />
           </label>
 
-          {error ? (
-            <div className="msg err" role="alert">
-              {error}
-            </div>
-          ) : null}
+          <StatusMessage id={statusId} message={msg} />
 
           <div className="form-actions">
             <button type="submit" className="btn-ink" disabled={busy}>
@@ -139,7 +165,8 @@ export default function LoginForm({
                 onClick={() => {
                   setEmail(acc.email);
                   if (acc.demoPasscode) setPasscode(acc.demoPasscode);
-                  setError(null);
+                  setMsg(null);
+                  setInvalidFields(new Set());
                 }}
               >
                 <span className="account-name">{acc.name}</span>

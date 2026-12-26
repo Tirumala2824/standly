@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { McpPolicyInfo, McpServerView, McpToolView } from "@/lib/types";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { Tag } from "./Tags";
 
 export default function McpServersPanel({
@@ -29,7 +30,7 @@ export default function McpServersPanel({
   );
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
 
   async function onCreate(ev: React.FormEvent) {
     ev.preventDefault();
@@ -185,11 +186,7 @@ export default function McpServersPanel({
 
   return (
     <div className="stack-lg">
-      {msg ? (
-        <div role="status" aria-live="polite" className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>
-          {msg.text}
-        </div>
-      ) : null}
+      <StatusMessage variant="banner" message={msg} />
 
       <section className="panel">
         <div className="panel-head">

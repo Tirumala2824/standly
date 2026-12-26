@@ -3,13 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import TextCheckInForm from "./TextCheckInForm";
 
 /** Engineer-side controls: skip today, withdraw/give consent, export, request deletion, and text standup check-in. */
 export default function SelfService({ consent, skipping }: { consent: boolean; skipping: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
 
   const run = (path: string, body: unknown, ok: string) =>
     start(async () => {
@@ -40,7 +41,7 @@ export default function SelfService({ consent, skipping }: { consent: boolean; s
           Request deletion
         </button>
       </div>
-      {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
+      <StatusMessage message={msg} />
       <div id="text-checkin" style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--line)" }}>
         <h3 style={{ fontSize: 14, margin: "0 0 4px" }}>Text standup fallback</h3>
         <p className="cell-muted" style={{ margin: "0 0 8px", fontSize: 13 }}>

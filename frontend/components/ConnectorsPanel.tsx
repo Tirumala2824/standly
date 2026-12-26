@@ -1,10 +1,47 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ConnectorCatalogEntry, ConnectorView } from "@/lib/types";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { Tag } from "./Tags";
+
+function inferConnectorErrorFields(
+  text: string,
+  spec: ConnectorCatalogEntry | undefined,
+): Set<string> {
+  const lower = text.toLowerCase();
+  const fields = new Set<string>();
+  if (lower.includes("kind") || lower.includes("type")) fields.add("kind");
+  if (lower.includes("name")) fields.add("name");
+  for (const field of spec?.config_fields ?? []) {
+    if (lower.includes(field.key.toLowerCase()) || lower.includes(field.label.toLowerCase())) {
+      fields.add(`config:${field.key}`);
+    }
+  }
+  for (const field of spec?.secret_fields ?? []) {
+    if (
+      lower.includes(field.key.toLowerCase()) ||
+      lower.includes(field.label.toLowerCase()) ||
+      lower.includes("secret") ||
+      lower.includes("token") ||
+      lower.includes("url")
+    ) {
+      fields.add(`secret:${field.key}`);
+    }
+  }
+  if (fields.size === 0) {
+    fields.add("name");
+    for (const field of spec?.config_fields ?? []) {
+      if (field.required) fields.add(`config:${field.key}`);
+    }
+    for (const field of spec?.secret_fields ?? []) {
+      if (field.required) fields.add(`secret:${field.key}`);
+    }
+  }
+  return fields;
+}
 
 export default function ConnectorsPanel({
   connectors,
@@ -14,24 +51,37 @@ export default function ConnectorsPanel({
   catalog: ConnectorCatalogEntry[];
 }) {
   const router = useRouter();
+  const statusId = useId();
   const [kind, setKind] = useState(catalog[0]?.kind ?? "slack");
   const [name, setName] = useState("");
   const [configValues, setConfigValues] = useState<Record<string, string>>({});
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
+  const [invalidFields, setInvalidFields] = useState<Set<string>>(() => new Set());
 
   const selectedSpec = catalog.find((c) => c.kind === kind) ?? catalog[0];
+
+  function clearFieldError(fieldKey: string) {
+    setInvalidFields((prev) => {
+      if (!prev.has(fieldKey)) return prev;
+      const next = new Set(prev);
+      next.delete(fieldKey);
+      return next;
+    });
+  }
 
   function onKindChange(nextKind: string) {
     setKind(nextKind);
     setConfigValues({});
     setSecretValues({});
+    setInvalidFields(new Set());
   }
 
   async function onCreate(ev: React.FormEvent) {
     ev.preventDefault();
+    setInvalidFields(new Set());
     setBusy(true);
     setMsg(null);
     try {
@@ -43,7 +93,9 @@ export default function ConnectorsPanel({
         secrets: secretValues,
       });
       if (!res.ok) {
-        setMsg({ kind: "err", text: errorText(res.data, "Could not save connector") });
+        const err = errorText(res.data, "Could not save connector");
+        setInvalidFields(inferConnectorErrorFields(err, selectedSpec));
+        setMsg({ kind: "err", text: err });
         return;
       }
       setMsg({ kind: "ok", text: `Saved ${selectedSpec?.display_name ?? kind} connector (secrets encrypted at rest).` });
@@ -51,6 +103,9 @@ export default function ConnectorsPanel({
       setConfigValues({});
       setSecretValues({});
       router.refresh();
+    } catch {
+      setInvalidFields(inferConnectorErrorFields("Could not save connector", selectedSpec));
+      setMsg({ kind: "err", text: "Could not save connector" });
     } finally {
       setBusy(false);
     }
@@ -112,11 +167,14 @@ export default function ConnectorsPanel({
     }
   }
 
+  const fieldErrorProps = (fieldKey: string) =>
+    invalidFields.has(fieldKey)
+      ? { "aria-invalid": true as const, "aria-describedby": statusId }
+      : {};
+
   return (
     <div className="stack-lg">
-      {msg ? (
-        <div className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>{msg.text}</div>
-      ) : null}
+      <StatusMessage id={statusId} variant="banner" message={msg} />
 
       <section className="panel">
         <div className="panel-head">
@@ -132,7 +190,11 @@ export default function ConnectorsPanel({
           <div className="form-grid">
             <label className="field-label">
               Connector type
-              <select value={kind} onChange={(e) => onKindChange(e.target.value)}>
+              <select
+                value={kind}
+                onChange={(e) => onKindChange(e.target.value)}
+                {...fieldErrorProps("kind")}
+              >
                 {catalog.map((c) => (
                   <option key={c.kind} value={c.kind}>
                     {c.display_name}
@@ -144,9 +206,13 @@ export default function ConnectorsPanel({
               Display name
               <input
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearFieldError("name");
+                }}
                 placeholder={selectedSpec ? `${selectedSpec.display_name} — Production` : "Connector name"}
                 required
+                {...fieldErrorProps("name")}
               />
             </label>
 
@@ -161,7 +227,9 @@ export default function ConnectorsPanel({
                   onChange={(e) => {
                     const val = e.target.value;
                     setConfigValues((prev) => ({ ...prev, [field.key]: val }));
+                    clearFieldError(`config:${field.key}`);
                   }}
+                  {...fieldErrorProps(`config:${field.key}`)}
                 />
               </label>
             ))}
@@ -177,7 +245,9 @@ export default function ConnectorsPanel({
                   onChange={(e) => {
                     const val = e.target.value;
                     setSecretValues((prev) => ({ ...prev, [field.key]: val }));
+                    clearFieldError(`secret:${field.key}`);
                   }}
+                  {...fieldErrorProps(`secret:${field.key}`)}
                 />
               </label>
             ))}

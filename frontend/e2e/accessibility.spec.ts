@@ -480,7 +480,7 @@ test.describe("live regions and error identification", () => {
     await signInAs(page, "Meenakshi Rao");
   });
 
-  for (const path of ["/team", "/commitments", "/calls", "/access", "/ask"]) {
+  for (const path of ["/team", "/commitments", "/calls", "/access", "/ask", "/accounts", "/integrations", "/me"]) {
     test(`mounts persistent live region on ${path}`, async ({ page }) => {
       await page.goto(path);
       const regions = page.locator('[role="status"][aria-atomic="true"], [role="alert"][aria-atomic="true"]');
@@ -583,9 +583,137 @@ test.describe("live regions and error identification", () => {
     await page.goto("/calls");
     const syncBtn = page.getByRole("button", { name: /Sync calls/i });
     await syncBtn.click();
-    const statusRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"], [role="alert"][aria-live="assertive"][aria-atomic="true"]').first();
+    const statusRegion = syncBtn
+      .locator("..")
+      .locator('[role="status"][aria-live="polite"][aria-atomic="true"], [role="alert"][aria-live="assertive"][aria-atomic="true"]');
     await expect(statusRegion).not.toHaveText("", { timeout: 10000 });
     await expect(statusRegion).not.toBeFocused();
+  });
+
+  test("SessionManager separates session and passcode live regions and links invalid passcode inputs on /me", async ({ page }) => {
+    await page.goto("/me");
+    const activeSessionsSection = page.locator("section.panel", { has: page.getByRole("heading", { name: "Active sessions" }) });
+    const changePasscodeSection = page.locator("section.panel", { has: page.getByRole("heading", { name: "Change passcode" }) });
+
+    await expect(activeSessionsSection.locator('[role="status"][aria-atomic="true"]')).toBeAttached();
+    await expect(changePasscodeSection.locator('[role="status"][aria-atomic="true"]')).toBeAttached();
+
+    const currentInput = changePasscodeSection.getByLabel("Current passcode");
+    const newInput = changePasscodeSection.getByLabel(/New passcode/i);
+    await currentInput.fill("wrong-passcode-123");
+    await newInput.fill("new-passcode-123");
+    await changePasscodeSection.getByRole("button", { name: "Update passcode" }).click();
+
+    const passcodeAlert = changePasscodeSection.locator('[role="alert"][aria-live="assertive"][aria-atomic="true"]');
+    await expect(passcodeAlert).toBeVisible({ timeout: 10000 });
+    await expect(passcodeAlert).toHaveClass(/\bmsg-banner\b/);
+    await expect(passcodeAlert).toHaveClass(/\berr\b/);
+    await expect(activeSessionsSection.locator('[role="alert"]')).toHaveCount(0);
+
+    const alertId = await passcodeAlert.getAttribute("id");
+    expect(alertId).toBeTruthy();
+    await expect(currentInput).toHaveAttribute("aria-invalid", "true");
+    await expect(currentInput).toHaveAttribute("aria-describedby", alertId!);
+
+    await currentInput.fill("another-passcode");
+    await expect(currentInput).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("AccountManager announces create error and links invalid email field on /accounts", async ({ page }) => {
+    await page.goto("/accounts");
+    const liveRegion = page.locator('[role="status"][aria-atomic="true"], [role="alert"][aria-atomic="true"]').first();
+    await expect(liveRegion).toBeAttached();
+
+    const createSection = page.locator("section.panel", { has: page.getByRole("heading", { name: "Create account" }) });
+    await createSection.getByLabel("Full name").fill("Duplicate User");
+    await createSection.getByLabel("Work email").fill("divya.rao@technova.example");
+    await createSection.getByLabel("Title").fill("Engineer");
+    await createSection.getByLabel(/Initial passcode/i).fill("password123");
+    await createSection.getByRole("button", { name: "Create account" }).click();
+
+    const alert = page.locator('[role="alert"][aria-live="assertive"][aria-atomic="true"]').first();
+    await expect(alert).toBeVisible({ timeout: 10000 });
+    await expect(alert).toHaveClass(/\bmsg-banner\b/);
+    await expect(alert).toHaveClass(/\berr\b/);
+    const alertId = await alert.getAttribute("id");
+    expect(alertId).toBeTruthy();
+
+    const emailInput = createSection.getByLabel("Work email");
+    await expect(emailInput).toHaveAttribute("aria-invalid", "true");
+    await expect(emailInput).toHaveAttribute("aria-describedby", alertId!);
+
+    await emailInput.fill("unique.user@acme.test");
+    await expect(emailInput).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("SkillsPanel links invalid JSON textarea and announces polite completion summary on /integrations", async ({ page }) => {
+    await page.goto("/integrations");
+    const skillsSection = page.locator("section.panel", { has: page.getByRole("heading", { name: "AI skills runtime" }) });
+    const textarea = skillsSection.locator("textarea");
+    await expect(textarea).toBeVisible();
+
+    const originalJson = await textarea.inputValue();
+    await textarea.fill("{ invalid json");
+    await skillsSection.getByRole("button", { name: /^Run / }).click();
+
+    const alert = skillsSection.locator('[role="alert"][aria-live="assertive"][aria-atomic="true"]');
+    await expect(alert).toHaveText("Input must be valid JSON.");
+    await expect(alert).toHaveClass(/\bmsg-banner\b/);
+    await expect(alert).toHaveClass(/\berr\b/);
+    const alertId = await alert.getAttribute("id");
+    expect(alertId).toBeTruthy();
+    await expect(textarea).toHaveAttribute("aria-invalid", "true");
+    await expect(textarea).toHaveAttribute("aria-describedby", alertId!);
+
+    await textarea.fill(originalJson);
+    await expect(textarea).not.toHaveAttribute("aria-invalid", "true");
+
+    const runBtn = skillsSection.getByRole("button", { name: /^Run / });
+    if (await runBtn.isEnabled()) {
+      await runBtn.click();
+      const okBanner = skillsSection.locator('.msg-banner.ok[role="status"][aria-live="polite"][aria-atomic="true"]');
+      await expect(okBanner).toContainText(/Completed /i, { timeout: 15000 });
+      const outputContainer = skillsSection.locator(".callout-dashed", { has: page.locator("pre") });
+      await expect(outputContainer).toBeVisible();
+      await expect(outputContainer).not.toHaveAttribute("role", "status");
+      await expect(outputContainer).not.toHaveAttribute("aria-live", /.+/);
+    }
+  });
+
+  test("ConnectorsPanel announces save error and links invalid fields on /integrations", async ({ page }) => {
+    await page.route("**/api/connectors", async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "Display name is already taken" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto("/integrations");
+    const addSection = page.locator("section.panel", { has: page.getByRole("heading", { name: "Add connector" }) });
+    const nameInput = addSection.getByLabel("Display name");
+    await nameInput.fill("Existing Slack");
+    for (const input of await addSection.locator("input[required]").all()) {
+      if ((await input.inputValue()) === "") {
+        await input.fill("https://hooks.example.test/services/123");
+      }
+    }
+    await addSection.getByRole("button", { name: "Save connector" }).click();
+
+    const alert = page.locator('[role="alert"][aria-live="assertive"][aria-atomic="true"]').first();
+    await expect(alert).toHaveText("Display name is already taken");
+    await expect(alert).toHaveClass(/\bmsg-banner\b/);
+    const alertId = await alert.getAttribute("id");
+    expect(alertId).toBeTruthy();
+    await expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    await expect(nameInput).toHaveAttribute("aria-describedby", alertId!);
+
+    await nameInput.fill("New Slack");
+    await expect(nameInput).not.toHaveAttribute("aria-invalid", "true");
   });
 
   test("FilterPillGroup exposes aria-pressed and named groups on /ask", async ({ page }) => {
@@ -1031,6 +1159,32 @@ test.describe("table semantics and heading hierarchy", () => {
   test("unlinked account on /me renders an h1 heading", async ({ page }) => {
     await page.goto("/me");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+});
+
+test.describe("LoginForm error identification", () => {
+  test("mounts persistent live region and links invalid credentials on /login", async ({ page }) => {
+    await page.goto("/login");
+    const liveRegion = page.locator('[role="status"][aria-atomic="true"], [role="alert"][aria-atomic="true"]').first();
+    await expect(liveRegion).toBeAttached();
+
+    const emailInput = page.getByLabel("Email");
+    const passcodeInput = page.getByLabel("Passcode");
+    await emailInput.fill("meenakshi.rao@acme.test");
+    await passcodeInput.fill("wrong-passcode");
+    await page.getByRole("button", { name: "Sign in" }).click();
+
+    const alert = page.locator('[role="alert"][aria-live="assertive"][aria-atomic="true"]');
+    await expect(alert).toBeVisible({ timeout: 10000 });
+    const alertId = await alert.getAttribute("id");
+    expect(alertId).toBeTruthy();
+    await expect(emailInput).toHaveAttribute("aria-invalid", "true");
+    await expect(emailInput).toHaveAttribute("aria-describedby", alertId!);
+    await expect(passcodeInput).toHaveAttribute("aria-invalid", "true");
+    await expect(passcodeInput).toHaveAttribute("aria-describedby", alertId!);
+
+    await emailInput.fill("other@acme.test");
+    await expect(emailInput).not.toHaveAttribute("aria-invalid", "true");
   });
 });
 
