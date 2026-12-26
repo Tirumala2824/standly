@@ -62,7 +62,7 @@ def team_employee_ids(conn: sqlite3.Connection, team: str) -> set[int]:
 
 
 def compute_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
-    """Derive insights for `as_of` from stored updates. Pure read; see build_insights for persistence."""
+    """Derive insights for `as_of` from stored updates. Pure read; see sync_insights for persistence."""
     updates = load_updates(conn, as_of)
     names = _names(conn)
     by_id = {u["id"]: u for u in updates}
@@ -319,11 +319,7 @@ def meta_summary(
 ) -> dict[str, Any]:
     """Lightweight RBAC-scoped counts and available update dates using aggregate SQL."""
     ids = sorted(int(i) for i in allowed_employee_ids)
-    if can_read_all_calls:
-        calls_count = int(
-            conn.execute("SELECT COUNT(*) FROM calls c JOIN employees e ON e.id = c.employee_id").fetchone()[0]
-        )
-    elif can_read_own_calls and ids:
+    if (can_read_all_calls or can_read_own_calls) and ids:
         placeholders = ",".join("?" for _ in ids)
         calls_count = int(
             conn.execute(

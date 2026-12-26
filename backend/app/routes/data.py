@@ -45,6 +45,18 @@ def _sync_insight_days(conn: sqlite3.Connection, *dates: str | None) -> None:
         reports.sync_insights(conn, day)
 
 
+def _action_visible(conn: sqlite3.Connection, action: dict[str, Any], scope: dict[str, Any]) -> bool:
+    """Enforce target employee scope on targeted actions; fall back to insight visibility when untargeted."""
+    target_id = action.get("target_employee_id")
+    if target_id is not None:
+        return int(target_id) in scope["allowedBackendIds"]
+    insight_id = action.get("insight_id")
+    if insight_id:
+        row = conn.execute("SELECT employees FROM insights WHERE id = ?", (insight_id,)).fetchone()
+        return row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
+    return False
+
+
 @router.get("/meta/summary")
 def meta_summary(
     user: dict = Depends(rbac.require_session),
@@ -224,7 +236,10 @@ def insight_detail(
     found = next((i for i in reports.build_insights(conn, day) if i["id"] == insight_id), None)
     if found is None or not rbac.is_insight_visible(found["employees"], scope["allowedNames"]):
         raise HTTPException(404, "insight not found for that date")
-    found["actions"] = [a for a in action_svc.list_actions(conn) if a["insight_id"] == insight_id]
+    found["actions"] = [
+        a for a in action_svc.list_actions(conn)
+        if a["insight_id"] == insight_id and _action_visible(conn, a, scope)
+    ]
     return found
 
 
@@ -244,6 +259,15 @@ def review_insight(
     insight = next((i for i in reports.sync_insights(conn, body.as_of) if i["id"] == insight_id), None)
     if insight is None or not rbac.is_insight_visible(insight["employees"], scope["allowedNames"]):
         raise HTTPException(404, "insight not found for that date")
+    in_scope_targets: list[int] = []
+    if body.decision == "clarification_requested":
+        in_scope_targets = [
+            int(emp_id)
+            for emp_id in insight.get("employee_ids", [])
+            if int(emp_id) in scope["allowedBackendIds"]
+        ]
+        if not in_scope_targets:
+            raise HTTPException(403, "No eligible in-scope employee to target for clarification")
     try:
         saved = reviews.record_review(
             conn, insight, body.decision, reviewer_id=user["accountId"], reviewer_name=user["name"],
@@ -252,10 +276,10 @@ def review_insight(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if body.decision == "clarification_requested":
-        for emp_id in insight.get("employee_ids", [])[:1]:
+        for emp_id in in_scope_targets[:1]:
             question = body.note or f"Standly noted: {insight['title']}. Can you tell us more about where this stands?"
             aid = action_svc.propose(conn, "follow_up_question", f"Ask on the next call: {question}",
-                                     insight_id=insight_id, target_employee_id=int(emp_id),
+                                     insight_id=insight_id, target_employee_id=emp_id,
                                      payload={"question": question}, created_date=body.as_of)
             if aid is not None and action_svc.get(conn, aid)["state"] == "proposed":
                 action_svc.decide(conn, aid, "approved", user["name"], "requested by the reviewing lead", commit=False)
@@ -273,13 +297,7 @@ def list_actions(
     names = broker.names(conn)
     out = []
     for a in action_svc.list_actions(conn, state):
-        people_ids = [a["target_employee_id"]] if a["target_employee_id"] else []
-        if a["insight_id"]:
-            row = conn.execute("SELECT employees FROM insights WHERE id = ?", (a["insight_id"],)).fetchone()
-            visible = row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
-        else:
-            visible = any(int(i) in scope["allowedBackendIds"] for i in people_ids)
-        if visible:
+        if _action_visible(conn, a, scope):
             a["target_name"] = names.get(a["target_employee_id"]) if a["target_employee_id"] else None
             out.append(a)
     return out
@@ -293,8 +311,11 @@ def decide_action(
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    visible = {a["id"] for a in list_actions(None, user, scope, conn)}
-    if action_id not in visible:
+    try:
+        action = action_svc.get(conn, action_id)
+    except LookupError as exc:
+        raise HTTPException(404, "action not found") from exc
+    if not _action_visible(conn, action, scope):
         raise HTTPException(404, "action not found")
     try:
         return action_svc.decide(conn, action_id, body.decision, user["name"], body.note)
