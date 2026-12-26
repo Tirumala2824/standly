@@ -95,6 +95,31 @@ export interface components {
         };
         /** @enum {string} */
         AppMode: "local" | "demo" | "production";
+        BatchActionDecisionRequest: {
+            action_ids: number[];
+            decision: string;
+            note?: string | null;
+        };
+        BatchActionDecisionResponse: {
+            state: string;
+            decided_by: string;
+            actions: components["schemas"]["ActionDecisionResponse"][];
+        };
+        BatchActionRevertRequest: {
+            action_ids: number[];
+        };
+        BatchInsightReviewRequest: {
+            insight_ids: string[];
+            decision: string;
+            reason?: string | null;
+            note?: string | null;
+            as_of: string;
+        };
+        BatchInsightReviewResponse: {
+            decision: string;
+            reviewer_name: string;
+            reviews: components["schemas"]["InsightReviewCreatedResponse"][];
+        };
         CallCommitmentEvent: {
             /** Format: int64 */
             id: number;
@@ -859,7 +884,7 @@ export interface components {
             effectiveVisibleRoleIds: string[];
         };
         /** @enum {string} */
-        ReviewDecision: "accepted" | "dismissed" | "deferred" | "resolved" | "clarification_requested" | "edited";
+        ReviewDecision: "accepted" | "dismissed" | "deferred" | "resolved" | "clarification_requested" | "edited" | "reopened";
         RevokeAllSessionsRequest: {
             include_current?: boolean;
         };

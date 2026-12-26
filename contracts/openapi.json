@@ -364,6 +364,124 @@
           "production"
         ]
       },
+      "BatchActionDecisionRequest": {
+        "type": "object",
+        "required": [
+          "action_ids",
+          "decision"
+        ],
+        "properties": {
+          "action_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "decision": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BatchActionDecisionResponse": {
+        "type": "object",
+        "required": [
+          "state",
+          "decided_by",
+          "actions"
+        ],
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionDecisionResponse"
+            }
+          }
+        }
+      },
+      "BatchActionRevertRequest": {
+        "type": "object",
+        "required": [
+          "action_ids"
+        ],
+        "properties": {
+          "action_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "BatchInsightReviewRequest": {
+        "type": "object",
+        "required": [
+          "insight_ids",
+          "decision",
+          "as_of"
+        ],
+        "properties": {
+          "insight_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "decision": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "BatchInsightReviewResponse": {
+        "type": "object",
+        "required": [
+          "decision",
+          "reviewer_name",
+          "reviews"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "reviewer_name": {
+            "type": "string"
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InsightReviewCreatedResponse"
+            }
+          }
+        }
+      },
       "CallCommitmentEvent": {
         "type": "object",
         "required": [
@@ -3628,7 +3746,8 @@
           "deferred",
           "resolved",
           "clarification_requested",
-          "edited"
+          "edited",
+          "reopened"
         ]
       },
       "RevokeAllSessionsRequest": {

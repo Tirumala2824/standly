@@ -7,8 +7,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 use standly_domain::{
-    AddAliasRequest, AliasResponse, AppError, DependencyGraphData, Insight,
-    InsightReviewCreatedResponse, InsightReviewRequest, SkillExecuteRequest,
+    AddAliasRequest, AliasResponse, AppError, BatchInsightReviewRequest,
+    BatchInsightReviewResponse, DependencyGraphData, Insight, InsightReviewCreatedResponse,
+    InsightReviewRequest, SkillExecuteRequest,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -19,6 +20,7 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/insights", get(list_insights))
+        .route("/api/insights/batch-review", post(batch_review_insights))
         .route("/api/insights/:insight_id", get(insight_detail))
         .route("/api/insights/:insight_id/review", post(review_insight))
         .route("/api/dependencies/graph", get(dependency_graph))
@@ -198,6 +200,7 @@ async fn review_insight(
     Path(insight_id): Path<String>,
     Json(body): Json<InsightReviewRequest>,
 ) -> AppResult<(StatusCode, Json<InsightReviewCreatedResponse>)> {
+    user.require_permission("commitments:verify")?;
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let list = compute_scoped_insights(
         &state,
@@ -218,6 +221,26 @@ async fn review_insight(
         body,
     )
     .await?;
+    Ok((StatusCode::CREATED, Json(res)))
+}
+
+async fn batch_review_insights(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<BatchInsightReviewRequest>,
+) -> AppResult<(StatusCode, Json<BatchInsightReviewResponse>)> {
+    user.require_permission("commitments:verify")?;
+    let dir = rbac::build_directory(&state.pool, &user).await?;
+    let list = compute_scoped_insights(
+        &state,
+        &body.as_of,
+        &dir.allowed_names,
+        &dir.allowed_backend_ids,
+    )
+    .await?;
+    let res =
+        standly_storage::insights::batch_record_insight_reviews(&state.pool, &user, &list, body)
+            .await?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 

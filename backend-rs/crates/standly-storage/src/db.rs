@@ -8,6 +8,8 @@ use std::time::Duration;
 
 const INIT_SQL: &str = include_str!("../../../migrations/001_init.sql");
 const CONNECTOR_SCOPING_SQL: &str = include_str!("../../../migrations/002_connector_scoping.sql");
+const INSIGHT_REVIEWS_REOPEN_SQL: &str =
+    include_str!("../../../migrations/003_insight_reviews_reopen.sql");
 
 pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     if let Some(parent) = db_path.parent() {
@@ -92,6 +94,25 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         )
         .execute(pool)
         .await?;
+    }
+
+    let applied_003: Option<(String,)> = sqlx::query_as(
+        "SELECT version FROM schema_migrations WHERE version = '003_insight_reviews_reopen'",
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    if applied_003.is_none() {
+        let mut tx = pool.begin().await?;
+        sqlx::raw_sql(INSIGHT_REVIEWS_REOPEN_SQL)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('003_insight_reviews_reopen')",
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
     }
 
     Ok(())
