@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition } from "react";
+import { useId, useRef, useState, useTransition } from "react";
 import { errorText, patchJSON } from "@/lib/api";
 import type { UpdateRow } from "@/lib/types";
+import { useDisclosureFocus } from "@/lib/useDisclosureFocus";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
 const lines = (v: string) => v.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -12,6 +13,9 @@ const lines = (v: string) => v.split("\n").map((s) => s.trim()).filter(Boolean);
 export default function UpdateCorrectionForm({ update }: { update: UpdateRow }) {
   const router = useRouter();
   const statusId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const blockersRef = useRef<HTMLTextAreaElement>(null);
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const [blockers, setBlockers] = useState(update.blockers.join("\n"));
@@ -19,6 +23,15 @@ export default function UpdateCorrectionForm({ update }: { update: UpdateRow }) 
   const [plan, setPlan] = useState(update.today_plan ?? "");
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<StatusMessageValue | null>(null);
+
+  useDisclosureFocus({
+    open,
+    pending,
+    containerRef: formRef,
+    initialFocus: blockersRef,
+    returnFocus: triggerRef,
+    onClose: () => setOpen(false),
+  });
 
   const hasError = msg?.kind === "err";
   const clearError = () => {
@@ -48,14 +61,15 @@ export default function UpdateCorrectionForm({ update }: { update: UpdateRow }) 
   return (
     <div>
       {!open ? (
-        <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen(true)}>
+        <button ref={triggerRef} type="button" className="btn-ghost btn-sm" onClick={() => setOpen(true)}>
           Correct this update
         </button>
       ) : (
-        <div className="review-form">
+        <div ref={formRef} className="review-form">
           <label className="field-label">
             Blockers (one per line)
             <textarea
+              ref={blockersRef}
               rows={3}
               value={blockers}
               onChange={(e) => {

@@ -1034,3 +1034,284 @@ test.describe("table semantics and heading hierarchy", () => {
   });
 });
 
+test.describe("disclosure focus management (WCAG 2.2 SC 2.4.3)", () => {
+  test.beforeEach(async ({ page }) => {
+    await signInAs(page, "Meenakshi Rao");
+  });
+
+  async function expectFocusNotOnBody(page: Page) {
+    const isBody = await page.evaluate(
+      () => !document.activeElement || document.activeElement === document.body,
+    );
+    expect(isBody).toBe(false);
+  }
+
+  test("UpdateCorrectionForm focuses Blockers on open and restores focus on Escape and Cancel", async ({ page }) => {
+    await page.goto("/calls");
+    const callLink = page.locator('a[href^="/calls/"]').first();
+    await expect(callLink).toBeVisible();
+    await callLink.click();
+    await page.waitForURL(/\/calls\/\d+/);
+
+    const openBtn = page.getByRole("button", { name: "Correct this update" });
+    await expect(openBtn).toBeVisible();
+
+    // Open via keyboard -> Blockers textarea receives focus.
+    await openBtn.focus();
+    await page.keyboard.press("Enter");
+    const blockersField = page.getByLabel(/Blockers/i);
+    await expect(blockersField).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Escape closes the form and returns focus to "Correct this update".
+    await page.keyboard.press("Escape");
+    await expect(blockersField).toHaveCount(0);
+    await expect(openBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Re-open and activate Cancel -> returns focus to "Correct this update".
+    await page.keyboard.press("Enter");
+    await expect(blockersField).toBeFocused();
+    const cancelBtn = page.getByRole("button", { name: "Cancel" });
+    await cancelBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(blockersField).toHaveCount(0);
+    await expect(openBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+  });
+
+  test("AccountManager manages aria-expanded and restores focus on Escape, Cancel, and Confirm reset", async ({
+    page,
+  }) => {
+    await page.goto("/accounts");
+
+    // Pick a non-admin account row so resetting its passcode does not affect demo sign-ins.
+    const targetRow = page
+      .locator(".side-list > li")
+      .filter({ hasNotText: "Meenakshi Rao" })
+      .filter({ hasNotText: "Vikramaditya Bose" })
+      .first();
+    await expect(targetRow).toBeVisible();
+
+    const resetBtn = targetRow.getByRole("button", { name: "Reset passcode" });
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "false");
+
+    // Open -> aria-expanded="true" and password input focused.
+    await resetBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "true");
+    const passInput = targetRow.locator('input[type="password"]');
+    await expect(passInput).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Escape -> form closes, aria-expanded="false", focus returns to row's Reset passcode button.
+    await page.keyboard.press("Escape");
+    await expect(passInput).toHaveCount(0);
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(resetBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Re-open and activate Cancel -> focus returns to row's Reset passcode button.
+    await page.keyboard.press("Enter");
+    await expect(passInput).toBeFocused();
+    const cancelBtn = targetRow.getByRole("button", { name: "Cancel" });
+    await cancelBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(passInput).toHaveCount(0);
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(resetBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Re-open, fill new passcode, and submit Confirm reset -> focus returns once rowBusy clears.
+    await page.keyboard.press("Enter");
+    await expect(passInput).toBeFocused();
+    await passInput.fill("standly-demo-reset-1234");
+    const confirmBtn = targetRow.getByRole("button", { name: "Confirm reset" });
+    await confirmBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(passInput).toHaveCount(0);
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(resetBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+  });
+
+  test("AgentStage returns focus to dock input on Dismiss and Escape without blocking speech stop", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const mockSynth = {
+        speaking: false,
+        pending: false,
+        paused: false,
+        speak(utterance: SpeechSynthesisUtterance) {
+          this.speaking = true;
+          utterance.onstart?.(new Event("start") as SpeechSynthesisEvent);
+        },
+        cancel() {
+          this.speaking = false;
+        },
+        pause() {},
+        resume() {},
+        getVoices() {
+          return [];
+        },
+      };
+      Object.defineProperty(window, "speechSynthesis", {
+        configurable: true,
+        value: mockSynth,
+      });
+    });
+
+    await page.goto("/ask", { waitUntil: "networkidle" });
+
+    const dockInput = page.locator(".dock-input");
+    const answerCard = page.locator(".answer-card");
+    const firstPrompt = page.locator(".prompt-chip").first();
+    await expect(firstPrompt).toBeVisible();
+
+    // Trigger cited answer -> card appears without stealing focus from the prompt chip.
+    await firstPrompt.focus();
+    await page.keyboard.press("Enter");
+    await expect(answerCard).toBeVisible({ timeout: 10000 });
+    await expect(firstPrompt).toBeFocused();
+
+    // Activating Dismiss removes the card and returns focus to .dock-input.
+    const dismissBtn = answerCard.getByRole("button", { name: "Dismiss" });
+    await dismissBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(answerCard).toHaveCount(0);
+    await expect(dockInput).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Trigger another cited answer, start speech playback, focus inside .answer-card, press Escape.
+    await firstPrompt.click();
+    await expect(answerCard).toBeVisible({ timeout: 10000 });
+
+    const readBtn = page.locator(".deck-read-btn");
+    const deckCard = page.locator(".deck-card");
+    await readBtn.click();
+    await expect(deckCard).toHaveAttribute("data-state", "speaking");
+
+    await answerCard.getByRole("button", { name: "Dismiss" }).focus();
+    await page.keyboard.press("Escape");
+
+    await expect(answerCard).toHaveCount(0);
+    await expect(deckCard).toHaveAttribute("data-state", "idle");
+    await expect(dockInput).toBeFocused();
+    await expectFocusNotOnBody(page);
+  });
+
+  test("CommitmentActions focuses first status option and restores focus to Wrong match? on Escape and selection", async ({
+    page,
+  }) => {
+    await page.goto("/commitments");
+
+    const triggerBtn = page.getByRole("button", { name: "Wrong match?" }).first();
+    await expect(triggerBtn).toBeVisible();
+    await expect(triggerBtn).toHaveAttribute("aria-expanded", "false");
+
+    // Open -> first revealed status option is focused.
+    await triggerBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(triggerBtn).toHaveAttribute("aria-expanded", "true");
+    const statusGroup = page.getByRole("group", { name: "Correct status" }).first();
+    const firstOption = statusGroup.getByRole("button").first();
+    await expect(firstOption).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Escape closes the group and returns focus to "Wrong match?".
+    await page.keyboard.press("Escape");
+    await expect(statusGroup).toHaveCount(0);
+    await expect(triggerBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(triggerBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // Re-open and select a status -> closes group and returns focus to "Wrong match?" once pending clears.
+    await page.keyboard.press("Enter");
+    await expect(firstOption).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(statusGroup).toHaveCount(0);
+    await expect(triggerBtn).toBeEnabled();
+    await expect(triggerBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+  });
+
+  test("ReviewControls focuses first field and restores focus to triggering button across ask, edit, and dismiss modes", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const firstItemHref = await page.locator("a[href^='/items/']").first().getAttribute("href");
+    expect(firstItemHref).toBeTruthy();
+    await page.goto(firstItemHref!);
+
+    const reviewBar = page.getByRole("group", { name: "Review this insight" });
+    await expect(reviewBar).toBeVisible();
+
+    const askBtn = reviewBar.getByRole("button", { name: "Ask on next call" });
+    const editBtn = reviewBar.getByRole("button", { name: "Edit" });
+    const dismissBtn = reviewBar.getByRole("button", { name: "Dismiss…" });
+
+    // 1. "ask" mode: open -> textarea focused -> Escape -> askBtn focused -> submit -> askBtn focused.
+    await askBtn.focus();
+    await page.keyboard.press("Enter");
+    const askTextarea = page.locator(".review-form textarea");
+    await expect(askTextarea).toBeFocused();
+    await expectFocusNotOnBody(page);
+    await page.keyboard.press("Escape");
+    await expect(askTextarea).toHaveCount(0);
+    await expect(askBtn).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(askTextarea).toBeFocused();
+    await askTextarea.fill("Can you share an update on this dependency during the next call?");
+    const queueBtn = page.locator(".review-form").getByRole("button", { name: "Queue question" });
+    await queueBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(askTextarea).toHaveCount(0);
+    await expect(askBtn).toBeEnabled();
+    await expect(askBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // 2. "edit" mode: open -> textarea focused -> Escape -> editBtn focused -> submit -> editBtn focused.
+    await editBtn.focus();
+    await page.keyboard.press("Enter");
+    const editTextarea = page.locator(".review-form textarea");
+    await expect(editTextarea).toBeFocused();
+    await expectFocusNotOnBody(page);
+    await page.keyboard.press("Escape");
+    await expect(editTextarea).toHaveCount(0);
+    await expect(editBtn).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(editTextarea).toBeFocused();
+    await editTextarea.fill("Reviewed and clarified scope with the team.");
+    const saveEditBtn = page.locator(".review-form").getByRole("button", { name: "Save interpretation" });
+    await saveEditBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(editTextarea).toHaveCount(0);
+    await expect(editBtn).toBeEnabled();
+    await expect(editBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+
+    // 3. "dismiss" mode: open -> select focused -> Escape -> dismissBtn focused -> submit -> dismissBtn focused.
+    await dismissBtn.focus();
+    await page.keyboard.press("Enter");
+    const reasonSelect = page.locator(".review-form select");
+    await expect(reasonSelect).toBeFocused();
+    await expectFocusNotOnBody(page);
+    await page.keyboard.press("Escape");
+    await expect(reasonSelect).toHaveCount(0);
+    await expect(dismissBtn).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(reasonSelect).toBeFocused();
+    const confirmDismissBtn = page.locator(".review-form").getByRole("button", { name: "Dismiss" });
+    await confirmDismissBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(reasonSelect).toHaveCount(0);
+    await expect(dismissBtn).toBeEnabled();
+    await expect(dismissBtn).toBeFocused();
+    await expectFocusNotOnBody(page);
+  });
+});
+
