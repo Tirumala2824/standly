@@ -1601,6 +1601,34 @@ th.num {
 .msg.ok { color: var(--pos-text); }
 .msg.err { color: var(--neg-text); }
 .msg.info { color: var(--muted); }
+
+.msg-banner {
+  border-radius: var(--r-card);
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink-2);
+}
+.msg-banner.ok {
+  background: var(--pos-wash);
+  border-color: rgba(22, 163, 74, 0.35);
+  color: var(--pos-text);
+}
+.msg-banner.err {
+  background: var(--neg-wash);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: var(--neg-text);
+}
+.msg-banner.info {
+  background: var(--raised);
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+.panel > .msg-banner {
+  margin-bottom: 12px;
+}
 .empty-box {
   border: 1px dashed var(--line-strong);
   border-radius: var(--r-card);
