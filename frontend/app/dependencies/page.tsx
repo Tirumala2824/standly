@@ -3,6 +3,7 @@ import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import DependencyGraph from "@/components/DependencyGraph";
 import EvidenceQuotes from "@/components/Evidence";
+import IncidentBanner, { type IncidentItem } from "@/components/IncidentBanner";
 import { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import { Tag, severityTone } from "@/components/Tags";
@@ -49,9 +50,34 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
   const recurring = insights.filter((i) => i.kind === "recurring_blocker");
   const ambiguous = insights.filter((i) => i.kind === "ambiguous_dependency");
   const newToday = dayUpdates.filter((u) => u.blockers.length > 0);
+  const openCircularInsights = insights.filter(
+    (i) => i.kind === "circular_dependency" && (i.state ?? "open") === "open",
+  );
+  const mutualPairs = Math.floor(graph.edges.filter((e) => e.mutual).length / 2);
+  const urgentCircularCount = Math.max(openCircularInsights.length, mutualPairs);
+  const urgentRecurring = recurring.filter((i) => i.severity === "high" && (i.state ?? "open") === "open");
+  const incidentItems: IncidentItem[] = [
+    {
+      id: "deps-circular",
+      count: urgentCircularCount,
+      summary: `${urgentCircularCount} circular ${urgentCircularCount === 1 ? "dependency" : "dependencies"}`,
+      href: "#map-h",
+      actionLabel: "Jump to Dependency map ↓",
+      severity: "critical",
+    },
+    {
+      id: "deps-recurring-high",
+      count: urgentRecurring.length,
+      summary: `${urgentRecurring.length} high-severity recurring ${urgentRecurring.length === 1 ? "blocker" : "blockers"}`,
+      href: "#rec-h",
+      actionLabel: "Jump to Recurring blockers ↓",
+      severity: "critical",
+    },
+  ];
 
   return (
     <>
+      <IncidentBanner routeKey="dependencies" items={incidentItems} />
       <ModeBanner status={status} canReset={hasPermission(session.permissions, "commitments:verify")} />
       <header className="page-head">
         <div>

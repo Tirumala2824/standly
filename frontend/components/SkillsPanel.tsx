@@ -254,9 +254,9 @@ export default function SkillsPanel({
   }
 
   return (
-    <section className="panel">
+    <section className="panel" aria-labelledby="skills-h">
       <div className="panel-head">
-        <h2>AI skills runtime</h2>
+        <h2 id="skills-h">AI skills runtime</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <span className="count">{skills.length} skills</span>
           {aiReachable ? <Tag tone="pos">AI service online</Tag> : <Tag tone="neg">AI service offline</Tag>}

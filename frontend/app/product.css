@@ -14,6 +14,123 @@
   --sp-6: 32px;
 }
 
+/* ---- Sticky incident banner --------------------------------------- */
+.incident-banner-sticky {
+  position: sticky;
+  top: 57px;
+  z-index: 35;
+  padding: 8px 0 12px;
+  margin: -16px 0 var(--sp-3);
+  background: var(--bg);
+}
+.incident-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3) var(--sp-4);
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-radius: var(--r-card);
+  border: 1px solid rgba(200, 30, 30, 0.28);
+  border-left: 4px solid var(--neg);
+  background: linear-gradient(var(--neg-wash), var(--neg-wash)), var(--surface);
+  color: var(--neg-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+.incident-banner[data-severity="warning"] {
+  border-color: rgba(161, 79, 5, 0.3);
+  border-left-color: var(--warn);
+  background: linear-gradient(var(--warn-wash), var(--warn-wash)), var(--surface);
+  color: var(--warn-text);
+}
+.incident-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.incident-banner-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--neg-text);
+  color: #ffffff;
+  font: 600 10px/16px var(--f-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+.incident-banner[data-severity="warning"] .incident-banner-badge {
+  background: var(--warn-text);
+}
+.incident-banner-summary {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+.incident-banner-sep {
+  color: var(--ink-2);
+}
+.incident-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.incident-banner-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 0;
+  color: var(--neg-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.incident-banner[data-severity="warning"] .incident-banner-link {
+  color: var(--warn-text);
+}
+.incident-banner-link:hover {
+  color: var(--ink);
+}
+.incident-banner-link:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.incident-banner-dismiss {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  min-width: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.incident-banner-dismiss:hover {
+  color: var(--ink);
+  background: rgba(24, 24, 27, 0.08);
+}
+.incident-banner-dismiss:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 /* ---- Mode banner -------------------------------------------------- */
 .mode-banner {
   display: flex;

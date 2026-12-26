@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import ActionQueue from "@/components/ActionQueue";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
+import IncidentBanner, { type IncidentItem } from "@/components/IncidentBanner";
 import InsightCard from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import { getJSON, getJSONOr } from "@/lib/api";
@@ -49,9 +50,35 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
   const decided = actions.filter((a) => a.state !== "proposed");
+  const openInsights = insights.filter((i) => (i.state ?? "open") === "open");
+  const urgentHighOpen = openInsights.filter((i) => i.severity === "high" && i.kind !== "circular_dependency");
+  const urgentCircularOpen = openInsights.filter((i) => i.kind === "circular_dependency");
+  const openQueueHref =
+    filter === "open" || filter === "all"
+      ? "#review-insights-h"
+      : `/review?date=${date}&state=open#review-insights-h`;
+  const incidentItems: IncidentItem[] = [
+    {
+      id: "review-high-open",
+      count: urgentHighOpen.length,
+      summary: `${urgentHighOpen.length} high-severity open ${urgentHighOpen.length === 1 ? "item" : "items"}`,
+      href: openQueueHref,
+      actionLabel: "Jump to open queue ↓",
+      severity: "critical",
+    },
+    {
+      id: "review-circular-open",
+      count: urgentCircularOpen.length,
+      summary: `${urgentCircularOpen.length} open circular ${urgentCircularOpen.length === 1 ? "dependency" : "dependencies"}`,
+      href: openQueueHref,
+      actionLabel: "Review open queue ↓",
+      severity: "critical",
+    },
+  ];
 
   return (
     <>
+      <IncidentBanner routeKey="review" items={incidentItems} />
       <ModeBanner status={status} canReset={canReview} />
       <header className="page-head">
         <div>

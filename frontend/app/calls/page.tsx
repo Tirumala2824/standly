@@ -5,6 +5,7 @@ import AccessRestricted from "@/components/AccessRestricted";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
+import IncidentBanner, { type IncidentItem } from "@/components/IncidentBanner";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
@@ -45,10 +46,33 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   const bySource = new Map<string, number>();
   for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
   const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
+  const failedCalls = attention.filter((c) => c.processing_status === "failed" || c.status === "failed");
+  const retryableCalls = attention.filter(
+    (c) => c.retry_eligible && c.processing_status !== "failed" && c.status !== "failed",
+  );
+  const incidentItems: IncidentItem[] = [
+    {
+      id: "calls-failed",
+      count: failedCalls.length,
+      summary: `${failedCalls.length} failed ${failedCalls.length === 1 ? "call" : "calls"}`,
+      href: "#calls-attention-h",
+      actionLabel: "Jump to Needs a look ↓",
+      severity: "critical",
+    },
+    {
+      id: "calls-retryable",
+      count: retryableCalls.length,
+      summary: `${retryableCalls.length} retryable ${retryableCalls.length === 1 ? "call" : "calls"}`,
+      href: "#calls-attention-h",
+      actionLabel: "Review retryable calls ↓",
+      severity: "warning",
+    },
+  ];
   const canCall = hasPermission(session.permissions, "calls:initiate");
 
   return (
     <>
+      <IncidentBanner routeKey="calls" items={incidentItems} />
       <ModeBanner status={status} canReset={hasPermission(session.permissions, "commitments:verify")} />
       <header className="page-head">
         <div>
@@ -154,9 +178,9 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <SimulateCallPanel scenarios={status.scenarios} employeeIds={Object.fromEntries(employees.map((e) => [e.name, e.id]))} />
             </section>
           ) : null}
-          <section className="panel">
+          <section className="panel" aria-labelledby="calls-attention-h">
             <div className="panel-head">
-              <h2>Needs a look</h2>
+              <h2 id="calls-attention-h">Needs a look</h2>
               <span className="count">{attention.length}</span>
             </div>
             {attention.length === 0 ? (

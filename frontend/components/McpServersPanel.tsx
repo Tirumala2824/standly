@@ -333,9 +333,9 @@ export default function McpServersPanel({
         </form>
       </section>
 
-      <section className="panel">
+      <section className="panel" aria-labelledby="mcp-servers-h">
         <div className="panel-head">
-          <h2>Registered MCP servers</h2>
+          <h2 id="mcp-servers-h">Registered MCP servers</h2>
           <span className="count">{servers.length}</span>
         </div>
 
