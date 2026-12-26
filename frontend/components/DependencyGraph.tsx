@@ -66,8 +66,8 @@ export default function DependencyGraph({
   function path(e: GraphEdge): string {
     const a = layout.pos.get(e.from_id)!;
     const b = layout.pos.get(e.to_id)!;
-    const ay = a.y + NODE_H / 2 + (e.mutual ? -5 : 0);
-    const by = b.y + NODE_H / 2 + (e.mutual ? 5 : 0);
+    const ay = a.y + NODE_H / 2 + (e.mutual ? -12 : 0);
+    const by = b.y + NODE_H / 2 + (e.mutual ? 12 : 0);
     if (a.x === b.x) {
       const x = a.x + NODE_W;
       const bend = 40 + Math.abs(by - ay) * 0.25;
@@ -87,7 +87,7 @@ export default function DependencyGraph({
           width={layout.width}
           height={layout.height}
           viewBox={`0 0 ${layout.width} ${layout.height}`}
-          role="img"
+          role="group"
           aria-label={`Dependency map: ${graph.edges.length} stated waits between ${graph.nodes.length} people`}
         >
           <defs>
@@ -103,20 +103,38 @@ export default function DependencyGraph({
               {c.name.toUpperCase()}
             </text>
           ))}
-          {graph.edges.map((e) => (
-            <g key={key(e)} onClick={() => setSelected(key(e))}>
-              <path className="g-edge-hit" d={path(e)} />
-              <path
-                className="g-edge"
-                d={path(e)}
-                data-mutual={e.mutual}
-                data-active={selected === key(e)}
-                markerEnd={e.mutual ? "url(#arrow-hot)" : "url(#arrow)"}
+          {graph.edges.map((e) => {
+            const k = key(e);
+            const label = `${e.from} is waiting on ${e.to} (${e.mutual ? "mutual wait" : "one-way wait"}): ${e.subject || "their input"}`;
+            return (
+              <g
+                key={k}
+                className="g-edge-group"
+                role="button"
+                tabIndex={0}
+                aria-pressed={selected === k}
+                aria-label={label}
+                onClick={() => setSelected(k)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    setSelected(k);
+                  }
+                }}
               >
-                <title>{`${e.from} is waiting on ${e.to}: ${e.subject}`}</title>
-              </path>
-            </g>
-          ))}
+                <path className="g-edge-hit" d={path(e)} />
+                <path
+                  className="g-edge"
+                  d={path(e)}
+                  data-mutual={e.mutual}
+                  data-active={selected === k}
+                  markerEnd={e.mutual ? "url(#arrow-hot)" : "url(#arrow)"}
+                >
+                  <title>{label}</title>
+                </path>
+              </g>
+            );
+          })}
           {graph.nodes.map((n) => {
             const p = layout.pos.get(n.id)!;
             return (

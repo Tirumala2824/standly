@@ -5,6 +5,21 @@ import { expect, test } from "@playwright/test";
 const PAGES = ["/", "/ask", "/review", "/dependencies", "/commitments", "/calls", "/brief", "/team"];
 
 test.describe("accessibility", () => {
+  test.beforeAll(async ({ request, baseURL }) => {
+    const login = await request.post(`${baseURL}/api/auth/login`, {
+      data: { email: "em.platform@technova.example", passcode: "mgr-eng" },
+    });
+    if (login.ok()) {
+      const statusRes = await request.get(`${baseURL}/api/demo/status`);
+      if (statusRes.ok()) {
+        const status = await statusRes.json();
+        if (status.is_demo) {
+          await request.post(`${baseURL}/api/demo/reset`);
+        }
+      }
+    }
+  });
+
   test.beforeEach(async ({ page }) => {
     await page.goto("/login");
     await page.getByRole("button", { name: /Vikramaditya Bose/ }).click();
@@ -38,8 +53,18 @@ test.describe("accessibility", () => {
             Boolean(el.closest("p, .callout-dashed, .brief-doc li")) &&
             !el.classList.contains("action-link");
           if (isInlineProseLink) continue;
-          if (rect.width < 23.9 || rect.height < 23.9) {
-            bad.push(`${currentPath}: <${el.tagName.toLowerCase()}> "${(el.textContent || "").trim().slice(0, 40)}" (${rect.width.toFixed(1)}x${rect.height.toFixed(1)})`);
+          // SVG getBoundingClientRect() measures path geometry without stroke-width;
+          // include .g-edge-hit stroke-width for SVG dependency edge hit targets.
+          let effWidth = rect.width;
+          let effHeight = rect.height;
+          if (el.classList.contains("g-edge-group")) {
+            const hit = el.querySelector(".g-edge-hit");
+            const strokeW = hit ? parseFloat(window.getComputedStyle(hit).strokeWidth) || 0 : 0;
+            effWidth = Math.max(effWidth, strokeW);
+            effHeight = Math.max(effHeight, strokeW);
+          }
+          if (effWidth < 23.9 || effHeight < 23.9) {
+            bad.push(`${currentPath}: <${el.tagName.toLowerCase()}> "${(el.textContent || "").trim().slice(0, 40)}" (${effWidth.toFixed(1)}x${effHeight.toFixed(1)})`);
           }
         }
         return bad;
@@ -59,6 +84,84 @@ test.describe("accessibility", () => {
     await expect(blockedCall).toHaveAccessibleDescription("Consent required");
     await expect(page.locator(".row-action-reason", { hasText: "Consent required" }).first()).toBeVisible();
   });
+
+  for (const path of ["/", "/dependencies"]) {
+    test(`dependency graph edges are keyboard and screen-reader accessible on ${path}`, async ({ page }) => {
+      await page.goto(path);
+
+      const svg = page.locator(".graph-canvas svg");
+      await expect(svg).toBeVisible();
+      await expect(svg).toHaveAttribute("role", "group");
+      await expect(svg).toHaveAttribute("aria-label", /Dependency map:/);
+
+      const edges = svg.locator('g[role="button"]');
+      const edgeCount = await edges.count();
+      expect(edgeCount).toBeGreaterThan(1);
+
+      const firstEdge = edges.first();
+      await expect(firstEdge).toHaveAttribute("tabindex", "0");
+      await expect(firstEdge).toHaveAttribute("aria-label", /.+ is waiting on .+ \((mutual wait|one-way wait)\): .+/);
+
+      // Find two distinct edges that are not currently selected so we can verify Enter and Space activation.
+      const unselectedIndices: number[] = [];
+      for (let i = 0; i < edgeCount && unselectedIndices.length < 2; i++) {
+        if ((await edges.nth(i).getAttribute("aria-pressed")) === "false") {
+          unselectedIndices.push(i);
+        }
+      }
+      expect(unselectedIndices.length).toBeGreaterThanOrEqual(2);
+
+      // Focus and activate with Enter.
+      const enterEdge = edges.nth(unselectedIndices[0]);
+      await enterEdge.focus();
+      await expect(enterEdge).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(enterEdge).toHaveAttribute("aria-pressed", "true");
+
+      // Focus and activate with Space without scrolling the page.
+      const spaceEdge = edges.nth(unselectedIndices[1]);
+      await spaceEdge.focus();
+      await expect(spaceEdge).toBeFocused();
+      const scrollBefore = await page.evaluate(() => window.scrollY);
+      await page.keyboard.press("Space");
+      await expect(spaceEdge).toHaveAttribute("aria-pressed", "true");
+      await expect(enterEdge).toHaveAttribute("aria-pressed", "false");
+      const scrollAfter = await page.evaluate(() => window.scrollY);
+      expect(scrollAfter).toBe(scrollBefore);
+
+      // Mutual edges use a non-color dash pattern and matching dashed legend indicator.
+      const mutualPaths = svg.locator('.g-edge[data-mutual="true"]');
+      if ((await mutualPaths.count()) > 0) {
+        const dashArray = await mutualPaths.first().evaluate((el) => getComputedStyle(el).strokeDasharray);
+        expect(dashArray).not.toBe("none");
+        const legendStyle = await page
+          .locator(".legend i.mutual")
+          .evaluate((el) => getComputedStyle(el).borderTopStyle);
+        expect(legendStyle).toBe("dashed");
+      }
+
+      // Hit targets meet WCAG 2.2 SC 2.5.8 24px minimum size.
+      const hitStrokeWidth = await svg
+        .locator(".g-edge-hit")
+        .first()
+        .evaluate((el) => parseFloat(getComputedStyle(el).strokeWidth));
+      expect(hitStrokeWidth).toBeGreaterThanOrEqual(24);
+
+      // Equivalent button list items also meet 24px minimum height.
+      await page.locator(".graph-side details summary").click();
+      const listButtons = page.locator(".edge-list button");
+      const buttonCount = await listButtons.count();
+      expect(buttonCount).toBe(edgeCount);
+      const firstBtnBox = await listButtons.first().boundingBox();
+      expect(firstBtnBox).not.toBeNull();
+      expect(firstBtnBox!.height).toBeGreaterThanOrEqual(24);
+
+      // Verify clean axe-core scan on the page.
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
+      const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+    });
+  }
 
   test("/ask Space activates focused native controls without hijacking voice", async ({ page }) => {
     await page.goto("/ask", { waitUntil: "networkidle" });
