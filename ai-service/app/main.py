@@ -10,7 +10,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 
 from .config import load_settings, validate_production_config
-from .routes import intelligence, skills
+from .mcp import bridge_manager, create_skills_session_manager
+from .routes import intelligence, mcp as mcp_routes, skills
 from .skills import registry
 
 
@@ -22,14 +23,20 @@ def _configure_logging() -> None:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     cfg = load_settings()
     validate_production_config(cfg)
     registry.discover_builtins()
+    session_manager = create_skills_session_manager()
+    app.state.mcp_skills_session_manager = session_manager
     logging.getLogger("standly.ai").info(
         "started mode=%s skills=%d", cfg.mode, len(registry.list_metadata())
     )
-    yield
+    async with session_manager.run():
+        try:
+            yield
+        finally:
+            await bridge_manager.shutdown()
 
 
 def create_app() -> FastAPI:
@@ -43,7 +50,7 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         response.headers["X-Request-Id"] = req_id
-        # Never log raw transcripts or internal tokens (CLAUDE.md rule 8).
+        # Never log raw transcripts, MCP secrets, or internal tokens (CLAUDE.md rule 8).
         logging.getLogger("standly.ai.http").info(
             "request_id=%s method=%s path=%s status=%d duration_ms=%.2f",
             req_id,
@@ -56,6 +63,7 @@ def create_app() -> FastAPI:
 
     app.include_router(skills.router)
     app.include_router(intelligence.router)
+    app.include_router(mcp_routes.router)
 
     @app.get("/health", tags=["meta"])
     def health() -> dict:

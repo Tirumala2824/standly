@@ -36,12 +36,24 @@ The Rust service (`standly-api`) is the single system of record and public API b
 - **Connectors Framework (`src/connectors/`)**:
   - Trait-based `Connector` abstraction with `ConnectorRegistry` and ChaCha20-Poly1305 encryption at rest (plus `env:VAR_NAME` indirection and automatic secret masking).
   - 5 built-in connectors: `bolna`, `slack`, `github`, `linear_jira`, and `webhook` (HMAC-SHA256 signed).
+- **MCP Governance Proxy (`src/routes/mcp.rs`, `src/ai_client.rs`)**:
+  - Persists external MCP server definitions (`mcp_servers`) and per-tool human approval records (`mcp_tool_approvals`) in SQLite, encrypting server secrets with ChaCha20-Poly1305 (`connectors::crypto`).
+  - Enforces RBAC (`connectors:manage` for server CRUD/test/approvals; `skills:run` for tool invocation, cancellation, and `/api/mcp/rpc`), per-tool human-in-the-loop approvals, and `audit_log` writes before forwarding any request to `ai-service` over `X-Standly-Internal-Token`.
+  - Supports configurable per-tool proxy timeouts (`STANDLY_MCP_DEFAULT_TIMEOUT_SECONDS`, `STANDLY_MCP_MAX_TIMEOUT_SECONDS`) and explicit cancellation forwarding (`POST /api/mcp/calls/:call_id/cancel`).
+  - Proxies authenticated external MCP client JSON-RPC traffic (`POST /api/mcp/rpc`) to `ai-service`'s `SkillRegistry` MCP server.
 
 ## 2. Python AI & Skills Microservice (`ai-service/`)
 
-The Python FastAPI service isolates all NLP, transcript analysis, and LLM/deterministic intelligence:
+The Python FastAPI service isolates all NLP, transcript analysis, LLM/deterministic intelligence, and the official Model Context Protocol (`mcp`) SDK runtime:
 
-- **Authentication**: All non-health endpoints require `X-Standly-Internal-Token` (constant-time comparison).
+- **Authentication**: All non-health endpoints (including `/internal/mcp/*`) require `X-Standly-Internal-Token` (constant-time comparison). `ai-service` never accepts unauthenticated public traffic and never logs decrypted MCP secrets.
+- **Official Python MCP SDK Bridge (`ai-service/app/mcp/`)**:
+  - `McpBridgeManager` (`app/mcp/bridge.py`) manages async `ClientSession` lifecycles for both **Streamable HTTP** (`streamable_http_client`) and **stdio** (`stdio_client`) external MCP servers, performs capability discovery, validates tool inputs at runtime with `jsonschema`, tracks in-flight calls by `call_id`, emits `notifications/cancelled` when aborted, and terminates all stdio child processes cleanly on FastAPI lifespan shutdown.
+  - Stdio servers are restricted to a strict command allowlist (`STANDLY_MCP_STDIO_ALLOWLIST`, default `npx,uvx,node,python3`).
+  - `skills_server.py` wraps `SkillRegistry` in an official `mcp.server.lowlevel.Server` (`standly-skills`) served via `StreamableHTTPSessionManager` at `/internal/mcp/server`, exposing all 7 built-in skills as MCP tools with runtime JSON Schema validation and async cancellation.
+  - **Example MCP Server Configurations** (configured via `/integrations` or `POST /api/mcp/servers`):
+    - *Streamable HTTP*: `{"name": "Docs MCP", "transport": "streamable_http", "endpoint_url": "https://mcp.example.com/mcp", "timeout_seconds": 45, "secrets": {"bearer_token": "env:MCP_API_TOKEN"}, "approval_required_tools": ["publish_doc"]}`
+    - *Stdio (allowlisted)*: `{"name": "Local Repo MCP", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"], "timeout_seconds": 30}`
 - **Modular Skills Runtime (`ai-service/app/skills/`)**:
   - Abstract `Skill` base class declaring `name`, `version`, `description`, `category`, `input_schema`, `output_schema`, and `async run(payload)`.
   - Auto-discovery via `pkgutil` on startup (`ai-service/app/skills/builtins/`).

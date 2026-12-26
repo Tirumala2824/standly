@@ -1,10 +1,11 @@
 import AccessRestricted from "@/components/AccessRestricted";
 import ConnectorsPanel from "@/components/ConnectorsPanel";
+import McpServersPanel from "@/components/McpServersPanel";
 import SkillsPanel from "@/components/SkillsPanel";
 import { getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
-import type { ConnectorCatalogEntry, ConnectorView, SkillMetadata } from "@/lib/types";
+import type { ConnectorCatalogEntry, ConnectorView, McpServerView, SkillMetadata } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export default async function IntegrationsPage() {
     );
   }
 
-  const [connData, skillData] = await Promise.all([
+  const [connData, mcpData, skillData] = await Promise.all([
     canConnectors
       ? getJSONOr<{ connectors: ConnectorView[]; catalog: ConnectorCatalogEntry[] }>(
           "/api/connectors",
@@ -31,6 +32,9 @@ export default async function IntegrationsPage() {
           { connectors: [], catalog: [] },
         )
       : Promise.resolve({ connectors: [], catalog: [] }),
+    canConnectors
+      ? getJSONOr<{ servers: McpServerView[] }>("/api/mcp/servers", cookieHeader, { servers: [] })
+      : Promise.resolve({ servers: [] }),
     canSkills
       ? getJSONOr<{ skills: SkillMetadata[]; reachable?: boolean }>("/api/skills", cookieHeader, {
           skills: [],
@@ -49,18 +53,24 @@ export default async function IntegrationsPage() {
             <span className="mono">{connData.connectors.length}</span> configured connectors
           </span>
           <span>
+            <span className="mono">{mcpData.servers.length}</span> MCP servers
+          </span>
+          <span>
             <span className="mono">{connData.catalog.length}</span> connector plugins
           </span>
           <span>
             <span className="mono">{skillData.skills.length}</span> AI skills
           </span>
         </div>
-        <h1>Integrations & skills</h1>
+        <h1>Integrations &amp; skills</h1>
         <p>
-          Configure external connectors (Bolna Voice, Slack, GitHub, Linear/Jira, Outbound Webhooks) with encrypted
-          credential storage, and inspect or run modular intelligence skills hosted by the Python AI microservice.
+          Configure external connectors (Bolna Voice, Slack, GitHub, Linear/Jira, Outbound Webhooks) and Model Context
+          Protocol (MCP) servers with encrypted credential storage, and inspect or run modular intelligence skills
+          hosted by the Python AI microservice.
         </p>
       </header>
+
+      {canConnectors ? <McpServersPanel servers={mcpData.servers} /> : null}
 
       {canConnectors ? (
         <ConnectorsPanel connectors={connData.connectors} catalog={connData.catalog} />

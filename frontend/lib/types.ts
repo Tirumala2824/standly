@@ -379,3 +379,40 @@ export type SkillRunResult = {
   duration_ms: number;
   output: Record<string, unknown>;
 };
+
+export type McpDiscoveredTool = {
+  name: string;
+  title?: string | null;
+  description?: string;
+  input_schema?: Record<string, unknown>;
+  output_schema?: Record<string, unknown> | null;
+};
+
+export type McpServerView = {
+  id: string;
+  name: string;
+  transport: "streamable_http" | "stdio" | string;
+  enabled: boolean;
+  endpoint_url: string | null;
+  command: string | null;
+  args: string[];
+  headers: Record<string, string>;
+  secrets: Record<string, string>;
+  timeout_seconds: number;
+  approval_required_tools: string[];
+  discovered_tools: McpDiscoveredTool[];
+  server_info: Record<string, unknown>;
+  last_tested_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_message: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type McpTestResult = {
+  ok: boolean;
+  message: string;
+  protocol_version?: string;
+  latency_ms?: number;
+  tools?: McpDiscoveredTool[];
+};

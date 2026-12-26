@@ -261,4 +261,39 @@ CREATE TABLE IF NOT EXISTS connectors (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    transport TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    endpoint_url TEXT,
+    command TEXT,
+    args_json TEXT NOT NULL DEFAULT '[]',
+    headers_json TEXT NOT NULL DEFAULT '{}',
+    secrets_encrypted TEXT NOT NULL DEFAULT '',
+    timeout_seconds INTEGER NOT NULL DEFAULT 30,
+    approval_required_tools_json TEXT NOT NULL DEFAULT '[]',
+    discovered_tools_json TEXT NOT NULL DEFAULT '[]',
+    server_info_json TEXT NOT NULL DEFAULT '{}',
+    last_tested_at TEXT,
+    last_test_ok INTEGER,
+    last_test_message TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS mcp_tool_approvals (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    tool_name TEXT NOT NULL,
+    arguments_json TEXT NOT NULL DEFAULT '{}',
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    decided_by TEXT,
+    decided_at TEXT,
+    decision_note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_approvals_server_tool ON mcp_tool_approvals(server_id, tool_name, status);
+
 INSERT OR IGNORE INTO teams (id, name) VALUES (1, 'Default Team');

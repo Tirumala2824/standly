@@ -53,6 +53,8 @@ pub struct Config {
     pub session_ttl_seconds: i64,
     pub login_rate_limit_per_min: u32,
     pub webhook_rate_limit_per_min: u32,
+    pub mcp_default_timeout_secs: u64,
+    pub mcp_max_timeout_secs: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -137,6 +139,14 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(20),
             webhook_rate_limit_per_min: env::var("STANDLY_WEBHOOK_RATE_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(120),
+            mcp_default_timeout_secs: env::var("STANDLY_MCP_DEFAULT_TIMEOUT_SECONDS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30),
+            mcp_max_timeout_secs: env::var("STANDLY_MCP_MAX_TIMEOUT_SECONDS")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(120),

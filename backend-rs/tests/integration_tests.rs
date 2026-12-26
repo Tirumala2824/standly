@@ -31,6 +31,8 @@ fn test_config(dir: &TempDir, mode: RunMode) -> Config {
         session_ttl_seconds: 3600,
         login_rate_limit_per_min: 100,
         webhook_rate_limit_per_min: 100,
+        mcp_default_timeout_secs: 30,
+        mcp_max_timeout_secs: 120,
     }
 }
 
@@ -801,4 +803,405 @@ async fn test_promise_state_enforces_rbac_scope() {
         mgr_body,
         json!({ "id": fe_promise_id, "state": "cancelled" })
     );
+}
+
+#[tokio::test]
+async fn test_mcp_rbac_secret_masking_approval_and_cancellation_forwarding() {
+    use axum::{
+        extract::Path as AxumPath, http::HeaderMap, routing::post as axum_post, Json as AxumJson,
+        Router as AxumRouter,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let received_calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let cancelled_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let calls_ref = received_calls.clone();
+    let cancel_ref = cancelled_ids.clone();
+
+    let mock_ai = AxumRouter::new()
+        .route(
+            "/internal/mcp/servers/test",
+            axum_post(
+                move |headers: HeaderMap, AxumJson(body): AxumJson<Value>| async move {
+                    assert_eq!(
+                        headers
+                            .get("x-standly-internal-token")
+                            .and_then(|v| v.to_str().ok()),
+                        Some("test-int")
+                    );
+                    assert_eq!(body["secrets"]["bearer_token"], "demo-val");
+                    AxumJson(json!({
+                        "ok": true,
+                        "message": "Connected via streamable_http; discovered 2 tools",
+                        "protocol_version": "2025-11-25",
+                        "server_info": { "name": "mock-upstream", "version": "1.0.0" },
+                        "capabilities": { "tools": {} },
+                        "tools": [
+                            {
+                                "name": "read_status",
+                                "description": "Read status",
+                                "input_schema": { "type": "object", "properties": {} }
+                            },
+                            {
+                                "name": "deploy_prod",
+                                "description": "Deploy to prod",
+                                "input_schema": { "type": "object", "properties": {} }
+                            }
+                        ],
+                        "latency_ms": 12.5
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/internal/mcp/servers/call",
+            axum_post(move |headers: HeaderMap, AxumJson(body): AxumJson<Value>| {
+                let calls = calls_ref.clone();
+                async move {
+                    assert_eq!(
+                        headers
+                            .get("x-standly-internal-token")
+                            .and_then(|v| v.to_str().ok()),
+                        Some("test-int")
+                    );
+                    let tool = body["tool_name"].as_str().unwrap_or("").to_string();
+                    calls.lock().unwrap().push(tool.clone());
+                    AxumJson(json!({
+                        "ok": true,
+                        "call_id": body["call_id"],
+                        "tool_name": tool,
+                        "is_error": false,
+                        "content": [{ "type": "text", "text": "executed" }],
+                        "structured_content": { "status": "ok" },
+                        "duration_ms": 4.2
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/internal/mcp/calls/:call_id/cancel",
+            axum_post(
+                move |headers: HeaderMap, AxumPath(call_id): AxumPath<String>| {
+                    let cancels = cancel_ref.clone();
+                    async move {
+                        assert_eq!(
+                            headers
+                                .get("x-standly-internal-token")
+                                .and_then(|v| v.to_str().ok()),
+                            Some("test-int")
+                        );
+                        cancels.lock().unwrap().push(call_id.clone());
+                        AxumJson(json!({ "cancelled": true, "call_id": call_id }))
+                    }
+                },
+            ),
+        )
+        .route(
+            "/internal/mcp/server",
+            axum_post(
+                |headers: HeaderMap, AxumJson(body): AxumJson<Value>| async move {
+                    assert_eq!(
+                        headers
+                            .get("x-standly-internal-token")
+                            .and_then(|v| v.to_str().ok()),
+                        Some("test-int")
+                    );
+                    AxumJson(json!({
+                        "jsonrpc": "2.0",
+                        "id": body["id"],
+                        "result": { "tools": [{ "name": "standup-extraction" }] }
+                    }))
+                },
+            ),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ai_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, mock_ai).await.unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Demo);
+    cfg.ai_service_url = format!("http://{ai_addr}");
+    let (app, state) = build_app(cfg).await.unwrap();
+
+    // 1. Unauthenticated requests rejected with 401
+    let unauth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/mcp/servers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let (team_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    // 2. Team contributor lacks connectors:manage and skills:run -> 403 on list, create, rpc
+    let team_list = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/mcp/servers")
+                .header(header::AUTHORIZATION, format!("Bearer {team_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(team_list.status(), StatusCode::FORBIDDEN);
+
+    let team_rpc = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/mcp/rpc")
+                .header(header::AUTHORIZATION, format!("Bearer {team_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(team_rpc.status(), StatusCode::FORBIDDEN);
+
+    // 3. Team lead cannot create MCP servers (lacks connectors:manage) -> 403
+    let lead_create = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/mcp/servers")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Lead Server",
+                        "transport": "streamable_http",
+                        "endpoint_url": "http://127.0.0.1:9999/mcp"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_create.status(), StatusCode::FORBIDDEN);
+
+    // 4. CTO creates MCP server with secret & approval rule; secret is masked in response & encrypted at rest
+    let create_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/mcp/servers")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "External Ops MCP",
+                        "transport": "streamable_http",
+                        "endpoint_url": "http://127.0.0.1:9999/mcp",
+                        "secrets": { "bearer_token": "demo-val" },
+                        "timeout_seconds": 45,
+                        "approval_required_tools": ["deploy_prod"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let created = body_json(create_res).await;
+    let server_id = created["server"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["server"]["secrets"]["bearer_token"], "••••••••");
+    assert!(!created.to_string().contains("demo-val"));
+
+    let stored_enc: String =
+        sqlx::query_scalar("SELECT secrets_encrypted FROM mcp_servers WHERE id = ?")
+            .bind(&server_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert!(!stored_enc.is_empty() && !stored_enc.contains("demo-val"));
+
+    // 5. CTO tests connection; discovered tools saved
+    let test_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/mcp/servers/{server_id}/test"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(test_res.status(), StatusCode::OK);
+    let tested = body_json(test_res).await;
+    assert_eq!(tested["result"]["ok"], true);
+    assert_eq!(
+        tested["server"]["discovered_tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 6. Team contributor still cannot invoke tools -> 403
+    let team_call = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/mcp/servers/{server_id}/tools/read_status/call"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {team_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "arguments": {} }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(team_call.status(), StatusCode::FORBIDDEN);
+
+    // 7. Team lead invokes approval-gated tool -> 409 approval_required; AI service not called
+    let gated_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/mcp/servers/{server_id}/tools/deploy_prod/call"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "arguments": {} }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gated_res.status(), StatusCode::CONFLICT);
+    let gated_body = body_json(gated_res).await;
+    assert_eq!(gated_body["approval_required"], true);
+    let approval_id = gated_body["approval_id"].as_str().unwrap().to_string();
+    assert!(received_calls.lock().unwrap().is_empty());
+
+    // 8. CTO approves the pending request; team lead retries with approval_id -> 200 OK
+    let approve_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/mcp/approvals/{approval_id}/decide"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "decision": "approved", "note": "Looks good" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approve_res.status(), StatusCode::OK);
+
+    let approved_call = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/mcp/servers/{server_id}/tools/deploy_prod/call"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "arguments": {},
+                        "approval_id": approval_id,
+                        "call_id": "call-42",
+                        "timeout_seconds": 60
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approved_call.status(), StatusCode::OK);
+    assert_eq!(received_calls.lock().unwrap().as_slice(), &["deploy_prod"]);
+
+    // 9. Cancellation forwarding to ai-service
+    let cancel_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/mcp/calls/call-99/cancel")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "reason": "user_aborted" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancel_res.status(), StatusCode::OK);
+    let cancel_body = body_json(cancel_res).await;
+    assert_eq!(cancel_body["cancelled"], true);
+    assert_eq!(cancelled_ids.lock().unwrap().as_slice(), &["call-99"]);
+
+    // 10. Authenticated MCP JSON-RPC proxy to Standly skills server
+    let rpc_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/mcp/rpc")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rpc_res.status(), StatusCode::OK);
+    let rpc_body = body_json(rpc_res).await;
+    assert_eq!(rpc_body["id"], 7);
+
+    // 11. Audit log captured all MCP governance events
+    let actions: Vec<(String,)> =
+        sqlx::query_as("SELECT action FROM audit_log WHERE action LIKE 'mcp_%'")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    let action_set: std::collections::HashSet<String> = actions.into_iter().map(|(a,)| a).collect();
+    for expected in [
+        "mcp_server_created",
+        "mcp_server_tested",
+        "mcp_tool_approval_requested",
+        "mcp_approval_decided",
+        "mcp_tool_invoked",
+        "mcp_call_cancelled",
+        "mcp_server_rpc",
+    ] {
+        assert!(
+            action_set.contains(expected),
+            "missing audit_log action '{expected}'"
+        );
+    }
 }
