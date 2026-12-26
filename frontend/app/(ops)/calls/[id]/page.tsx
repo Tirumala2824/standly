@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
 import ActionLink from "@/components/ActionLink";
 import CancelCallButton from "@/components/CancelCallButton";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import { Tag, callTone } from "@/components/Tags";
 import TextCheckInForm from "@/components/TextCheckInForm";
 import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
@@ -130,7 +131,12 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
         ) : null}
       </header>
 
-      <section className="panel">
+      <CollapsiblePanel
+        panelId="call-metadata"
+        routeKey="/calls/[id]"
+        title="Call details"
+        badge={<Tag tone={callTone(call.status)}>{formatLabel(call.status)}</Tag>}
+      >
         <dl className="field-grid">
           <dt>Status</dt>
           <dd><Tag tone={callTone(call.status)}>{formatLabel(call.status)}</Tag> <span className="cell-muted">provider: {call.provider_status ?? "–"}</span></dd>
@@ -153,14 +159,16 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
             )}
           </dd>
         </dl>
-      </section>
+      </CollapsiblePanel>
 
       <div className="call-split">
-        <section className="panel" aria-labelledby="tr-h">
-          <div className="panel-head">
-            <h2 id="tr-h">Transcript</h2>
-            <span className="count">redacted · access logged</span>
-          </div>
+        <CollapsiblePanel
+          panelId="transcript"
+          routeKey="/calls/[id]"
+          title="Transcript"
+          headingId="tr-h"
+          badge={<span className="count">redacted · access logged</span>}
+        >
           {call.transcript ? (
             <Turns transcript={call.transcript} />
           ) : (
@@ -170,13 +178,15 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
                 : "No transcript stored for this call."}
             </div>
           )}
-        </section>
+        </CollapsiblePanel>
 
-        <section className="panel" aria-labelledby="ex-h">
-          <div className="panel-head">
-            <h2 id="ex-h">Structured update</h2>
-            {u ? <span className="count">#{u.id}{u.corrected ? " · corrected" : ""}</span> : null}
-          </div>
+        <CollapsiblePanel
+          panelId="structured-update"
+          routeKey="/calls/[id]"
+          title="Structured update"
+          headingId="ex-h"
+          badge={u ? <span className="count">#{u.id}{u.corrected ? " · corrected" : ""}</span> : <span className="count">none</span>}
+        >
           {!u ? (
             <div id="text-fallback">
               <div className="empty-box">
@@ -229,13 +239,17 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
               {canCorrect ? <div style={{ marginTop: 16 }}><UpdateCorrectionForm update={u} /></div> : null}
             </>
           )}
-        </section>
+        </CollapsiblePanel>
       </div>
 
       {u ? (
         <div className="call-split">
-          <section className="panel">
-            <div className="panel-head"><h2>Commitments this call changed</h2><span className="count">{call.commitment_events?.length ?? 0}</span></div>
+          <CollapsiblePanel
+            panelId="commitments-changed"
+            routeKey="/calls/[id]"
+            title="Commitments this call changed"
+            badge={<span className="count">{call.commitment_events?.length ?? 0}</span>}
+          >
             {call.commitment_events?.length ? (
               <ul className="side-list">
                 {call.commitment_events.map((e) => (
@@ -248,9 +262,13 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
             ) : (
               <div className="empty-box">No commitment changed.</div>
             )}
-          </section>
-          <section className="panel">
-            <div className="panel-head"><h2>Promises recorded</h2><span className="count">{call.promises?.length ?? 0}</span></div>
+          </CollapsiblePanel>
+          <CollapsiblePanel
+            panelId="promises-recorded"
+            routeKey="/calls/[id]"
+            title="Promises recorded"
+            badge={<span className="count">{call.promises?.length ?? 0}</span>}
+          >
             {call.promises?.length ? (
               <ul className="side-list">
                 {call.promises.map((p) => (
@@ -273,7 +291,7 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
                 </ul>
               </>
             ) : null}
-          </section>
+          </CollapsiblePanel>
         </div>
       ) : null}
     </div>

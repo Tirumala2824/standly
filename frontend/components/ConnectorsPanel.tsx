@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ConnectorCatalogEntry, ConnectorView } from "@/lib/types";
+import CollapsiblePanel from "./CollapsiblePanel";
 import { Tag } from "./Tags";
 
 export default function ConnectorsPanel({
@@ -118,11 +119,11 @@ export default function ConnectorsPanel({
         <div className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>{msg.text}</div>
       ) : null}
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Add connector</h2>
-          <span className="count">{catalog.length} types</span>
-        </div>
+      <CollapsiblePanel
+        panelId="add-connector"
+        title="Add connector"
+        badge={<span className="count">{catalog.length} types</span>}
+      >
         <p className="panel-note">
           Secrets are encrypted at rest using ChaCha20-Poly1305 or referenced via <span className="mono">env:VAR_NAME</span>{" "}
           and are always masked in API responses.
@@ -191,13 +192,13 @@ export default function ConnectorsPanel({
             </button>
           </div>
         </form>
-      </section>
+      </CollapsiblePanel>
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Configured connectors</h2>
-          <span className="count">{connectors.length}</span>
-        </div>
+      <CollapsiblePanel
+        panelId="configured-connectors"
+        title="Configured connectors"
+        badge={<span className="count">{connectors.length}</span>}
+      >
         {connectors.length === 0 ? (
           <div className="empty-box">
             No connectors configured yet. Add Slack, GitHub, Linear/Jira, Bolna Voice, or an Outbound Webhook above.
@@ -262,7 +263,7 @@ export default function ConnectorsPanel({
             ))}
           </ul>
         )}
-      </section>
+      </CollapsiblePanel>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { McpPolicyInfo, McpServerView, McpToolView } from "@/lib/types";
+import CollapsiblePanel from "./CollapsiblePanel";
 import { Tag } from "./Tags";
 
 export default function McpServersPanel({
@@ -191,18 +192,20 @@ export default function McpServersPanel({
         </div>
       ) : null}
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Register MCP server</h2>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <CollapsiblePanel
+        panelId="register-mcp-server"
+        title="Register MCP server"
+        badge={
+          <>
             <Tag tone="quiet">Streamable HTTP &amp; stdio</Tag>
             {policy.stdio_allowlist_configured ? (
               <Tag tone="pos">stdio allowlist active</Tag>
             ) : (
               <Tag tone="quiet">stdio disabled (empty allowlist)</Tag>
             )}
-          </div>
-        </div>
+          </>
+        }
+      >
         <p className="panel-note">
           Connect external Model Context Protocol (MCP) tool servers through the Rust gateway. Secrets are encrypted at
           rest with ChaCha20-Poly1305 or referenced via <span className="mono">env:VAR_NAME</span>. Every tool call
@@ -331,14 +334,13 @@ export default function McpServersPanel({
             </button>
           </div>
         </form>
-      </section>
+      </CollapsiblePanel>
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Registered MCP servers</h2>
-          <span className="count">{servers.length}</span>
-        </div>
-
+      <CollapsiblePanel
+        panelId="registered-mcp-servers"
+        title="Registered MCP servers"
+        badge={<span className="count">{servers.length}</span>}
+      >
         {servers.length === 0 ? (
           <div className="empty-box">
             No external MCP servers registered yet. Register a Streamable HTTP or allowlisted stdio MCP server above to
@@ -471,7 +473,7 @@ export default function McpServersPanel({
             ))}
           </ul>
         )}
-      </section>
+      </CollapsiblePanel>
     </div>
   );
 }

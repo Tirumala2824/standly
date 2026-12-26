@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { McpInfo } from "@/lib/types";
+import CollapsiblePanel from "./CollapsiblePanel";
 import { Tag } from "./Tags";
 
 export default function McpPanel({ info }: { info: McpInfo }) {
@@ -29,14 +30,17 @@ export default function McpPanel({ info }: { info: McpInfo }) {
   }
 
   return (
-    <section className="panel" aria-label="Model Context Protocol server">
-      <div className="panel-head">
-        <h2>MCP server (Model Context Protocol)</h2>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+    <CollapsiblePanel
+      panelId="mcp-server"
+      title="MCP server (Model Context Protocol)"
+      ariaLabel="Model Context Protocol server"
+      badge={
+        <>
           <span className="count">{info.tools_count} tools · {info.resources_count} resources</span>
           {info.reachable ? <Tag tone="pos">MCP online</Tag> : <Tag tone="neg">MCP offline</Tag>}
-        </div>
-      </div>
+        </>
+      }
+    >
       <p className="panel-note">
         JSON-RPC 2.0 MCP server (<span className="mono">{info.name}</span>
         {info.protocolVersion ? ` · protocol ${info.protocolVersion}` : ""}) exposing guarded skills, plugins, and
@@ -115,6 +119,6 @@ export default function McpPanel({ info }: { info: McpInfo }) {
           ) : null}
         </div>
       )}
-    </section>
+    </CollapsiblePanel>
   );
 }

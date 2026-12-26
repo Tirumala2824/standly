@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PluginExecuteResult, PluginManifest } from "@/lib/types";
+import CollapsiblePanel from "./CollapsiblePanel";
 import { Tag } from "./Tags";
 
 const SAMPLE_PLUGIN_INPUTS: Record<string, string> = {
@@ -139,14 +140,17 @@ export default function PluginsPanel({
   }
 
   return (
-    <section className="panel" aria-label="Plugins runtime">
-      <div className="panel-head">
-        <h2>Plugins runtime</h2>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+    <CollapsiblePanel
+      panelId="plugins-runtime"
+      title="Plugins runtime"
+      ariaLabel="Plugins runtime"
+      badge={
+        <>
           <span className="count">{plugins.length} plugins</span>
           {reachable ? <Tag tone="pos">Runtime online</Tag> : <Tag tone="neg">Runtime offline</Tag>}
-        </div>
-      </div>
+        </>
+      }
+    >
       <p className="panel-note">
         Extensible plugins powered by <span className="mono">standly-extensions</span> with JSON Schema validation,
         lifecycle controls, timeouts, and mandatory human-in-the-loop approval for consequential actions.
@@ -264,6 +268,6 @@ export default function PluginsPanel({
           ) : null}
         </div>
       )}
-    </section>
+    </CollapsiblePanel>
   );
 }

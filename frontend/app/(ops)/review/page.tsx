@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import ActionQueue from "@/components/ActionQueue";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import InsightCard from "@/components/InsightCard";
@@ -91,25 +92,27 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           )}
         </section>
         <div className="dash-col">
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Approval queue</h2>
-              <span className="count">{actions.filter((a) => a.state === "proposed").length} proposed</span>
-            </div>
+          <CollapsiblePanel
+            panelId="approval-queue"
+            title="Approval queue"
+            badge={<span className="count">{actions.filter((a) => a.state === "proposed").length} proposed</span>}
+          >
             <ActionQueue actions={actions.filter((a) => a.state === "proposed")} canDecide={canReview} date={date} />
-          </section>
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Decided</h2>
-              <span className="count">{decided.length}</span>
-            </div>
+          </CollapsiblePanel>
+          <CollapsiblePanel
+            panelId="decided"
+            title="Decided"
+            badge={<span className="count">{decided.length}</span>}
+          >
             <ActionQueue actions={decided.slice(0, 8)} canDecide={false} date={date} />
-          </section>
+          </CollapsiblePanel>
           {canReview ? (
-            <section className="panel">
-              <div className="panel-head">
-                <h2 id="review-outcomes-h">Review outcomes</h2>
-              </div>
+            <CollapsiblePanel
+              panelId="review-outcomes"
+              title="Review outcomes"
+              headingId="review-outcomes-h"
+              badge={<span className="count">{byKindRows.length}</span>}
+            >
               <p className="panel-sub">From your team&apos;s labelled decisions only. Small samples are shown as small samples.</p>
               {byKindRows.length === 0 ? (
                 <div className="empty-box">No reviewed insights yet.</div>
@@ -133,7 +136,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
                   ))}
                 </DataTableContainer>
               )}
-            </section>
+            </CollapsiblePanel>
           ) : null}
         </div>
       </div>

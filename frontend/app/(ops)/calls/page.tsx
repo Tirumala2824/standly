@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import AccessRestricted from "@/components/AccessRestricted";
+import CollapsiblePanel from "@/components/CollapsiblePanel";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
@@ -76,7 +77,11 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               active: s === source,
             }))}
           />
-          <section className="panel">
+          <CollapsiblePanel
+            panelId="calls-table"
+            title="Standup calls"
+            badge={<span className="count">{shown.length}</span>}
+          >
             {shown.length === 0 ? (
               <div className="empty-box">No calls here yet.</div>
             ) : (
@@ -142,23 +147,23 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                 })}
               </DataTableContainer>
             )}
-          </section>
+          </CollapsiblePanel>
         </div>
         <div className="dash-col">
           {status?.is_demo && canCall ? (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>Simulate a standup call</h2>
-                <span className="source-badge" data-source="simulated">simulated</span>
-              </div>
+            <CollapsiblePanel
+              panelId="simulate-call"
+              title="Simulate a standup call"
+              badge={<span className="source-badge" data-source="simulated">simulated</span>}
+            >
               <SimulateCallPanel scenarios={status.scenarios} employeeIds={Object.fromEntries(employees.map((e) => [e.name, e.id]))} />
-            </section>
+            </CollapsiblePanel>
           ) : null}
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Needs a look</h2>
-              <span className="count">{attention.length}</span>
-            </div>
+          <CollapsiblePanel
+            panelId="needs-a-look"
+            title="Needs a look"
+            badge={<span className="count">{attention.length}</span>}
+          >
             {attention.length === 0 ? (
               <div className="empty-box">No pending, failed or retryable calls.</div>
             ) : (
@@ -173,9 +178,12 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                 ))}
               </ul>
             )}
-          </section>
-          <section className="panel">
-            <div className="panel-head"><h2>How a call becomes an update</h2></div>
+          </CollapsiblePanel>
+          <CollapsiblePanel
+            panelId="how-call-works"
+            title="How a call becomes an update"
+            badge={<span className="count">5 steps</span>}
+          >
             <ol className="trace">
               <li><span>Consent, skip-today and calling-window guards run before any request.</span></li>
               <li><span>Bolna calls with the engineer&apos;s open commitments and teammates&apos; asks as context.</span></li>
@@ -183,7 +191,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <li><span>On <code>completed</code> the execution is re-fetched from Bolna when a key is set; the transcript is redacted and stored.</span></li>
               <li><span>Extraction (Bolna fields, then rules), commitment matching, promises. Missed webhooks are recovered with Sync.</span></li>
             </ol>
-          </section>
+          </CollapsiblePanel>
         </div>
       </div>
     </>

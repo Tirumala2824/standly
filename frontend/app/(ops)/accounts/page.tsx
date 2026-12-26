@@ -64,7 +64,7 @@ export default async function AccountsPage() {
         currentUserId={session.accountId}
       />
 
-      <SessionManager sessions={sessRes.sessions} />
+      <SessionManager sessions={sessRes.sessions} collapsible />
     </div>
   );
 }
