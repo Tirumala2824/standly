@@ -275,7 +275,9 @@ async fn dependency_graph(
                             .iter()
                             .flat_map(|e| [e.from_id, e.to_id])
                             .collect();
-                        graph.nodes.retain(|n| active_ids.contains(&n.id));
+                        graph.nodes.retain(|n| {
+                            dir.allowed_backend_ids.contains(&n.id) || active_ids.contains(&n.id)
+                        });
                         for node in &mut graph.nodes {
                             if node.team.is_empty() {
                                 if let Some(t) = team_by_id.get(&node.id) {

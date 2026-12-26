@@ -67,6 +67,7 @@ async fn skill_health(
     _user: ApiAuthUser,
     Path(skill_id): Path<String>,
 ) -> AppResult<Json<Value>> {
+    validate_skill_id(&skill_id)?;
     let health = state.ai.skill_health(&skill_id).await?;
     Ok(Json(health))
 }
@@ -83,6 +84,7 @@ async fn toggle_skill(
     Json(body): Json<ToggleSkillIn>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
+    validate_skill_id(&skill_id)?;
     let updated = state.ai.toggle_skill(&skill_id, body.enabled).await?;
     audit_log(
         &state.pool,

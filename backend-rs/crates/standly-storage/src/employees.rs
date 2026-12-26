@@ -147,6 +147,32 @@ pub async fn employee_calls(
         .collect())
 }
 
+fn is_valid_hh_mm(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b':' {
+        return false;
+    }
+    if !(bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit())
+    {
+        return false;
+    }
+    let hour = (bytes[0] - b'0') * 10 + (bytes[1] - b'0');
+    let minute = (bytes[3] - b'0') * 10 + (bytes[4] - b'0');
+    hour <= 23 && minute <= 59
+}
+
+fn is_valid_yyyy_mm_dd(value: &str) -> bool {
+    value.len() == 10 && chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+}
+
+fn is_valid_timezone(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && trimmed.parse::<chrono_tz::Tz>().is_ok()
+}
+
 pub async fn edit_employee(
     pool: &SqlitePool,
     user: &AuthUser,
@@ -155,6 +181,53 @@ pub async fn edit_employee(
     today: &str,
 ) -> AppResult<Employee> {
     user.require_permission("team:manage")?;
+    let allowed = rbac::build_directory(pool, user).await?.allowed_backend_ids;
+    if !allowed.contains(&emp_id) {
+        return Err(AppError::NotFound("employee not found".into()));
+    }
+
+    if let Some(ref v) = body.name {
+        if v.trim().is_empty() {
+            return Err(AppError::Unprocessable("name cannot be empty".into()));
+        }
+    }
+    if let Some(ref v) = body.phone {
+        if v.trim().len() < 6 {
+            return Err(AppError::Unprocessable(
+                "phone must be at least 6 characters".into(),
+            ));
+        }
+    }
+    if let Some(ref v) = body.calling_window_start {
+        if !is_valid_hh_mm(v.trim()) {
+            return Err(AppError::Unprocessable(
+                "calling_window_start must be in HH:MM format".into(),
+            ));
+        }
+    }
+    if let Some(ref v) = body.calling_window_end {
+        if !is_valid_hh_mm(v.trim()) {
+            return Err(AppError::Unprocessable(
+                "calling_window_end must be in HH:MM format".into(),
+            ));
+        }
+    }
+    if let Some(ref v) = body.timezone {
+        if !is_valid_timezone(v) {
+            return Err(AppError::Unprocessable(
+                "timezone must be a valid IANA timezone".into(),
+            ));
+        }
+    }
+    if let Some(ref v) = body.skip_date {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() && !is_valid_yyyy_mm_dd(trimmed) {
+            return Err(AppError::Unprocessable(
+                "skip_date must be in YYYY-MM-DD format".into(),
+            ));
+        }
+    }
+
     let before = shape_employee(pool, emp_id, today).await?;
 
     if let Some(ref v) = body.name {
@@ -209,7 +282,7 @@ pub async fn edit_employee(
     }
     if let Some(ref v) = body.calling_window_start {
         sqlx::query("UPDATE employees SET calling_window_start = ? WHERE id = ?")
-            .bind(v)
+            .bind(v.trim())
             .bind(emp_id)
             .execute(pool)
             .await
@@ -217,7 +290,7 @@ pub async fn edit_employee(
     }
     if let Some(ref v) = body.calling_window_end {
         sqlx::query("UPDATE employees SET calling_window_end = ? WHERE id = ?")
-            .bind(v)
+            .bind(v.trim())
             .bind(emp_id)
             .execute(pool)
             .await
@@ -225,7 +298,7 @@ pub async fn edit_employee(
     }
     if let Some(ref v) = body.timezone {
         sqlx::query("UPDATE employees SET timezone = ? WHERE id = ?")
-            .bind(v)
+            .bind(v.trim())
             .bind(emp_id)
             .execute(pool)
             .await
@@ -240,7 +313,12 @@ pub async fn edit_employee(
             .map_err(map_sqlx_err)?;
     }
     if let Some(ref v) = body.skip_date {
-        let val = if v.is_empty() { None } else { Some(v.as_str()) };
+        let trimmed = v.trim();
+        let val = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
         sqlx::query("UPDATE employees SET skip_date = ? WHERE id = ?")
             .bind(val)
             .bind(emp_id)

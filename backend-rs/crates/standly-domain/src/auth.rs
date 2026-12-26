@@ -51,6 +51,7 @@ pub struct AuthUser {
     pub name: String,
     pub title: String,
     pub team: String,
+    pub employee_id: Option<i64>,
     pub role: ResolvedRole,
 }
 

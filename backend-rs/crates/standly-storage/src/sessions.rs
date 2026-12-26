@@ -68,7 +68,7 @@ pub async fn create_session(
 pub async fn authenticate_token(pool: &SqlitePool, raw_token: &str) -> AppResult<AuthUser> {
     let token_hash = hash_token(raw_token);
     let row = sqlx::query(
-        "SELECT s.id AS session_id, a.id AS account_id, a.email, a.name, a.title, a.team, a.role_id, a.active
+        "SELECT s.id AS session_id, a.id AS account_id, a.email, a.name, a.title, a.team, a.role_id, a.employee_id, a.active
          FROM sessions s
          JOIN auth_accounts a ON a.id = s.account_id
          WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > datetime('now')",
@@ -102,6 +102,7 @@ pub async fn authenticate_token(pool: &SqlitePool, raw_token: &str) -> AppResult
         name: row.get("name"),
         title: row.get("title"),
         team: row.get("team"),
+        employee_id: row.get("employee_id"),
         role,
     })
 }

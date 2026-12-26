@@ -212,11 +212,29 @@ pub async fn add_alias(
 
 pub async fn get_quality(pool: &SqlitePool, user: &AuthUser) -> AppResult<QualityResponse> {
     user.require_permission(LEAD_PERM)?;
-    let rows =
-        sqlx::query("SELECT field, COUNT(*) AS n FROM corrections GROUP BY field ORDER BY n DESC")
-            .fetch_all(pool)
-            .await
-            .map_err(map_sqlx_err)?;
+    let dir = rbac::build_directory(pool, user).await?;
+    let mut ids: Vec<i64> = dir.allowed_backend_ids.into_iter().collect();
+    ids.sort_unstable();
+    if ids.is_empty() {
+        return Ok(QualityResponse {
+            by_kind: HashMap::new(),
+            corrections: Vec::new(),
+        });
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT c.field, COUNT(*) AS n
+         FROM corrections c
+         JOIN updates u ON u.id = c.update_id
+         WHERE u.employee_id IN ({placeholders})
+         GROUP BY c.field
+         ORDER BY n DESC"
+    );
+    let mut q = sqlx::query(&sql);
+    for id in &ids {
+        q = q.bind(*id);
+    }
+    let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
     let corrections = rows
         .into_iter()
         .map(|r| CorrectionCount {

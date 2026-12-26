@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
-use reqwest::{Client, RequestBuilder};
+use reqwest::{Client, RequestBuilder, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -174,6 +174,20 @@ impl AiServiceClient {
         self.decode_response(resp).await
     }
 
+    fn build_internal_url(&self, segments: &[&str]) -> AppResult<Url> {
+        let mut url = Url::parse(&self.base_url)
+            .map_err(|e| AppError::Internal(format!("invalid AI service base URL: {e}")))?;
+        {
+            let mut path_segments = url
+                .path_segments_mut()
+                .map_err(|_| AppError::Internal("AI service base URL cannot be a base".into()))?;
+            for segment in segments {
+                path_segments.push(segment);
+            }
+        }
+        Ok(url)
+    }
+
     pub async fn describe_skill(&self, skill_id: &str) -> AppResult<SkillMetadata> {
         self.describe_skill_with_context(skill_id, None, None).await
     }
@@ -185,9 +199,8 @@ impl AiServiceClient {
         request_id: Option<&str>,
     ) -> AppResult<SkillMetadata> {
         validate_skill_id(skill_id)?;
-        let encoded_id = percent_encode_path_segment(skill_id);
-        let url = format!("{}/internal/skills/{encoded_id}", self.base_url);
-        let req = self.apply_context(self.http.get(&url), actor, request_id)?;
+        let url = self.build_internal_url(&["internal", "skills", skill_id])?;
+        let req = self.apply_context(self.http.get(url), actor, request_id)?;
         let resp = req
             .send()
             .await
@@ -212,11 +225,37 @@ impl AiServiceClient {
         request_id: Option<&str>,
     ) -> AppResult<SkillExecuteResponse> {
         validate_skill_id(skill_id)?;
-        let encoded_id = percent_encode_path_segment(skill_id);
-        let url = format!("{}/internal/skills/{encoded_id}/execute", self.base_url);
-        let req = self.apply_context(self.http.post(&url), actor, request_id)?;
+        let url = self.build_internal_url(&["internal", "skills", skill_id, "execute"])?;
+        let req = self.apply_context(self.http.post(url), actor, request_id)?;
         let resp = req
             .json(request)
+            .send()
+            .await
+            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
+        self.decode_response(resp).await
+    }
+
+    async fn get_internal_url<T: DeserializeOwned>(&self, url: Url) -> AppResult<T> {
+        let resp = self
+            .http
+            .get(url)
+            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+            .send()
+            .await
+            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
+        self.decode_response(resp).await
+    }
+
+    async fn post_internal_url<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        url: Url,
+        body: &B,
+    ) -> AppResult<T> {
+        let resp = self
+            .http
+            .post(url)
+            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+            .json(body)
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
@@ -254,15 +293,15 @@ impl AiServiceClient {
 
     pub async fn skill_health(&self, skill_id: &str) -> AppResult<Value> {
         validate_skill_id(skill_id)?;
-        self.get_internal(&format!("/internal/skills/{skill_id}/health"))
-            .await
+        let url = self.build_internal_url(&["internal", "skills", skill_id, "health"])?;
+        self.get_internal_url(url).await
     }
 
     pub async fn toggle_skill(&self, skill_id: &str, enabled: bool) -> AppResult<Value> {
         validate_skill_id(skill_id)?;
         let action = if enabled { "enable" } else { "disable" };
-        self.post_internal(&format!("/internal/skills/{skill_id}/{action}"), &json!({}))
-            .await
+        let url = self.build_internal_url(&["internal", "skills", skill_id, action])?;
+        self.post_internal_url(url, &json!({})).await
     }
 
     pub async fn list_plugins(&self) -> AppResult<Value> {
@@ -271,33 +310,28 @@ impl AiServiceClient {
 
     pub async fn describe_plugin(&self, plugin_id: &str) -> AppResult<Value> {
         validate_skill_id(plugin_id)?;
-        self.get_internal(&format!("/internal/plugins/{plugin_id}"))
-            .await
+        let url = self.build_internal_url(&["internal", "plugins", plugin_id])?;
+        self.get_internal_url(url).await
     }
 
     pub async fn plugin_health(&self, plugin_id: &str) -> AppResult<Value> {
         validate_skill_id(plugin_id)?;
-        self.get_internal(&format!("/internal/plugins/{plugin_id}/health"))
-            .await
+        let url = self.build_internal_url(&["internal", "plugins", plugin_id, "health"])?;
+        self.get_internal_url(url).await
     }
 
     pub async fn configure_plugin(&self, plugin_id: &str, config: Value) -> AppResult<Value> {
         validate_skill_id(plugin_id)?;
-        self.post_internal(
-            &format!("/internal/plugins/{plugin_id}/configure"),
-            &json!({ "config": config }),
-        )
-        .await
+        let url = self.build_internal_url(&["internal", "plugins", plugin_id, "configure"])?;
+        self.post_internal_url(url, &json!({ "config": config }))
+            .await
     }
 
     pub async fn toggle_plugin(&self, plugin_id: &str, enabled: bool) -> AppResult<Value> {
         validate_skill_id(plugin_id)?;
         let action = if enabled { "enable" } else { "disable" };
-        self.post_internal(
-            &format!("/internal/plugins/{plugin_id}/{action}"),
-            &json!({}),
-        )
-        .await
+        let url = self.build_internal_url(&["internal", "plugins", plugin_id, action])?;
+        self.post_internal_url(url, &json!({})).await
     }
 
     pub async fn execute_plugin(
@@ -307,11 +341,9 @@ impl AiServiceClient {
         context: Option<Value>,
     ) -> AppResult<Value> {
         validate_skill_id(plugin_id)?;
-        self.post_internal(
-            &format!("/internal/plugins/{plugin_id}/execute"),
-            &json!({ "input": input, "context": context }),
-        )
-        .await
+        let url = self.build_internal_url(&["internal", "plugins", plugin_id, "execute"])?;
+        self.post_internal_url(url, &json!({ "input": input, "context": context }))
+            .await
     }
 
     pub async fn mcp_info(&self) -> AppResult<Value> {
@@ -432,5 +464,17 @@ mod tests {
         assert!(validate_skill_id("-leading-dash").is_err());
         assert!(validate_skill_id("UpperCase").is_err());
         assert!(validate_skill_id(&"a".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn builds_internal_urls_with_path_segments() {
+        let client = AiServiceClient::new("http://127.0.0.1:8001/".into(), "tok".into());
+        let url = client
+            .build_internal_url(&["internal", "skills", "standup-extraction", "execute"])
+            .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "http://127.0.0.1:8001/internal/skills/standup-extraction/execute"
+        );
     }
 }
