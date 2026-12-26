@@ -1,18 +1,24 @@
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, HeaderValue, StatusCode},
     routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use uuid::Uuid;
+use sqlx::Row;
+use std::sync::OnceLock;
 
 use crate::auth::rbac::{self, AuthUser};
+use crate::config::random_hex_32;
+use crate::connectors::builtins::sign_hmac;
 use crate::db::audit_log;
 use crate::error::{AppError, AppResult};
-use crate::seed::{redact_pii, reset_and_seed};
+use crate::routes::{calls, webhooks};
+use crate::seed::reset_and_seed;
 use crate::state::AppState;
+
+static SIM_SECRET: OnceLock<String> = OnceLock::new();
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -89,6 +95,20 @@ struct SimulateCallIn {
     employee_id: i64,
     scenario_id: Option<String>,
     transcript: Option<Vec<String>>,
+    duration_seconds: Option<i64>,
+}
+
+async fn deliver_signed(state: &AppState, secret: &str, payload: &Value) -> AppResult<String> {
+    let body = serde_json::to_vec(payload)
+        .map_err(|e| AppError::Internal(format!("failed serializing webhook payload: {e}")))?;
+    let sig = sign_hmac(secret, &body);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "x-standly-signature",
+        HeaderValue::from_str(&sig)
+            .map_err(|e| AppError::Internal(format!("invalid signature header: {e}")))?,
+    );
+    webhooks::ingest_webhook_event(state, &headers, &body, Some(secret)).await
 }
 
 async fn simulate_call(
@@ -107,21 +127,30 @@ async fn simulate_call(
         return Err(AppError::NotFound("employee not found".into()));
     }
 
-    let lines = if let Some(ref sc_id) = body.scenario_id {
+    let (lines, duration_seconds) = if let Some(ref sc_id) = body.scenario_id {
         let sc = load_scenarios(&state)
             .into_iter()
             .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(sc_id.as_str()))
             .ok_or_else(|| AppError::NotFound("scenario not found".into()))?;
-        sc.get("transcript")
+        let sc_lines = sc
+            .get("transcript")
             .and_then(|v| v.as_array())
             .map(|arr| {
                 arr.iter()
                     .filter_map(|v| v.as_str().map(|s| s.to_string()))
                     .collect::<Vec<_>>()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let sc_dur = body
+            .duration_seconds
+            .or_else(|| sc.get("duration_seconds").and_then(|v| v.as_i64()))
+            .unwrap_or(60);
+        (sc_lines, sc_dur)
     } else {
-        body.transcript.unwrap_or_default()
+        (
+            body.transcript.unwrap_or_default(),
+            body.duration_seconds.unwrap_or(60),
+        )
     };
 
     if lines.is_empty() {
@@ -130,97 +159,100 @@ async fn simulate_call(
         ));
     }
 
-    let today = state.config.today_ist();
-    let redacted = redact_pii(&lines.join("\n"));
-    let exec_id = format!("sim-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    let mut trace: Vec<Value> = Vec::with_capacity(4);
 
-    let call_res = sqlx::query(
-        "INSERT INTO calls (employee_id, execution_id, status, provider_status, source, call_date, transcript, duration_seconds, processing_status, updated_at)
-         VALUES (?, ?, 'completed', 'completed', 'simulated', ?, ?, 60.0, 'processed', datetime('now'))",
+    // Step 1: Exercise call guards (consent, calling window, skip-today) & create dry-run call.
+    let call = calls::initiate_dry_run_call(&state, body.employee_id).await?;
+    let exec_id = call.execution_id.clone();
+    trace.push(json!({
+        "step": "initiate",
+        "detail": "Guards passed (consent, window, skip-today). Dry-run call created.",
+        "call_id": call.call_id,
+        "execution_id": exec_id,
+        "source": call.source,
+    }));
+
+    let secret = state
+        .config
+        .bolna_webhook_secret
+        .clone()
+        .unwrap_or_else(|| SIM_SECRET.get_or_init(random_hex_32).clone());
+
+    // Step 2: Signed non-terminal `call-disconnected` webhook.
+    let r1 = deliver_signed(
+        &state,
+        &secret,
+        &json!({ "id": exec_id, "status": "call-disconnected" }),
     )
-    .bind(body.employee_id)
-    .bind(&exec_id)
-    .bind(&today)
-    .bind(&redacted)
-    .execute(&state.pool)
     .await?;
-    let call_id = call_res.last_insert_rowid();
+    trace.push(json!({
+        "step": "webhook",
+        "status": "call-disconnected",
+        "result": r1,
+        "detail": "Signed webhook accepted; not terminal, so nothing is extracted yet.",
+    }));
 
-    let emp_name: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
-        .bind(body.employee_id)
-        .fetch_one(&state.pool)
+    // Step 3: Signed terminal `completed` webhook with scripted transcript.
+    let completed = json!({
+        "id": exec_id,
+        "status": "completed",
+        "conversation_duration": duration_seconds,
+        "transcript": format!("{}\n", lines.join("\n")),
+        "extracted_data": {},
+        "telephony_data": {
+            "duration": duration_seconds,
+            "call_type": "outbound",
+            "provider": "simulated",
+        },
+        "context_details": {
+            "recipient_data": { "timezone": "Asia/Kolkata" },
+        },
+    });
+    let r2 = deliver_signed(&state, &secret, &completed).await?;
+    trace.push(json!({
+        "step": "webhook",
+        "status": "completed",
+        "result": r2,
+        "detail": "Transcript stored (PII-redacted), structured update extracted, commitments matched.",
+    }));
+
+    // Step 4: Duplicate redelivery of the exact same `completed` webhook.
+    let r3 = deliver_signed(&state, &secret, &completed).await?;
+    trace.push(json!({
+        "step": "webhook",
+        "status": "completed (redelivery)",
+        "result": r3,
+        "detail": "Same execution and status again: deduplicated, no second update.",
+    }));
+
+    let update_row = sqlx::query("SELECT * FROM updates WHERE call_id = ? LIMIT 1")
+        .bind(call.call_id)
+        .fetch_optional(&state.pool)
         .await?;
-    let roster: Vec<String> = sqlx::query_scalar("SELECT name FROM employees")
-        .fetch_all(&state.pool)
-        .await?;
+    let extracted = update_row.map(|u| {
+        let b: String = u.get("blockers");
+        let d: String = u.get("dependencies");
+        let ud: String = u.get("uncertain_dependencies");
+        json!({
+            "id": u.get::<i64, _>("id"),
+            "employee_id": u.get::<i64, _>("employee_id"),
+            "call_id": u.get::<Option<i64>, _>("call_id"),
+            "update_date": u.get::<String, _>("update_date"),
+            "yesterday_update": u.get::<Option<String>, _>("yesterday_update"),
+            "previous_commitment_status": u.get::<String, _>("previous_commitment_status"),
+            "today_plan": u.get::<Option<String>, _>("today_plan"),
+            "blockers": serde_json::from_str::<Value>(&b).unwrap_or_else(|_| json!([])),
+            "dependencies": serde_json::from_str::<Value>(&d).unwrap_or_else(|_| json!([])),
+            "uncertain_dependencies": serde_json::from_str::<Value>(&ud).unwrap_or_else(|_| json!([])),
+            "expected_date": u.get::<Option<String>, _>("expected_date"),
+            "notes": u.get::<Option<String>, _>("notes"),
+            "extraction_method": u.get::<String, _>("extraction_method"),
+            "corrected": u.get::<i64, _>("corrected") != 0,
+            "created_at": u.get::<String, _>("created_at"),
+        })
+    });
 
-    let extracted = state
-        .ai
-        .extract_standup(json!({
-            "transcript": redacted,
-            "employee_name": emp_name,
-            "known_names": roster,
-            "today": today,
-        }))
-        .await
-        .ok();
-
-    let (yesterday, status, plan, blockers, deps, uncertain, method) =
-        if let Some(ext_resp) = extracted {
-            let u = ext_resp.get("update").cloned().unwrap_or_else(|| json!({}));
-            (
-                u.get("yesterday_update")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                u.get("previous_commitment_status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown")
-                    .to_string(),
-                u.get("today_plan")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                serde_json::to_string(u.get("blockers").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("uncertain_dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                ext_resp
-                    .get("method")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("ai-service")
-                    .to_string(),
-            )
-        } else {
-            (
-                Some(redacted.clone()),
-                "unknown".into(),
-                None,
-                "[]".into(),
-                "[]".into(),
-                "[]".into(),
-                "simulated".into(),
-            )
-        };
-
-    let upd_res = sqlx::query(
-        "INSERT INTO updates (employee_id, call_id, update_date, yesterday_update, previous_commitment_status, today_plan, blockers, dependencies, uncertain_dependencies, extraction_method)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(body.employee_id)
-    .bind(call_id)
-    .bind(&today)
-    .bind(yesterday)
-    .bind(status)
-    .bind(plan)
-    .bind(blockers)
-    .bind(deps)
-    .bind(uncertain)
-    .bind(method)
-    .execute(&state.pool)
-    .await?;
-
-    let cid_str = call_id.to_string();
+    let cid_str = call.call_id.to_string();
     audit_log(
         &state.pool,
         &user.name,
@@ -234,11 +266,12 @@ async fn simulate_call(
     Ok((
         StatusCode::CREATED,
         Json(json!({
-            "call_id": call_id,
+            "call_id": call.call_id,
             "execution_id": exec_id,
-            "update_id": upd_res.last_insert_rowid(),
             "source": "simulated",
-            "status": "completed",
+            "context_sent": call.context,
+            "trace": trace,
+            "update": extracted,
         })),
     ))
 }

@@ -17,6 +17,7 @@ impl AiServiceClient {
     pub fn new(base_url: String, internal_token: String) -> Self {
         let http = Client::builder()
             .timeout(Duration::from_secs(15))
+            .pool_idle_timeout(Duration::from_secs(2))
             .build()
             .expect("reqwest client");
         Self {
@@ -24,6 +25,33 @@ impl AiServiceClient {
             internal_token,
             http,
         }
+    }
+
+    async fn post_json(&self, url: &str, body: &Value) -> AppResult<Value> {
+        let mut last_err = None;
+        for attempt in 0..2 {
+            match self
+                .http
+                .post(url)
+                .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+                .json(body)
+                .send()
+                .await
+            {
+                Ok(resp) => return self.decode_response(resp).await,
+                Err(e) => {
+                    if attempt == 0 && (e.is_connect() || e.is_request() || e.is_body()) {
+                        last_err = Some(e);
+                        continue;
+                    }
+                    return Err(AppError::BadGateway(format!("AI service unreachable: {e}")));
+                }
+            }
+        }
+        Err(AppError::BadGateway(format!(
+            "AI service unreachable: {}",
+            last_err.unwrap()
+        )))
     }
 
     pub async fn health_check(&self) -> bool {
@@ -72,28 +100,12 @@ impl AiServiceClient {
     ) -> AppResult<Value> {
         let url = format!("{}/internal/skills/{skill_id}/execute", self.base_url);
         let body = serde_json::json!({ "input": input, "config": config });
-        let resp = self
-            .http
-            .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+        self.post_json(&url, &body).await
     }
 
     pub async fn extract_standup(&self, payload: Value) -> AppResult<Value> {
         let url = format!("{}/internal/intelligence/extract", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+        self.post_json(&url, &payload).await
     }
 
     async fn decode_response(&self, resp: reqwest::Response) -> AppResult<Value> {

@@ -58,25 +58,21 @@ struct CallInitiateIn {
     employee_id: i64,
 }
 
-async fn initiate(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<CallInitiateIn>,
-) -> AppResult<(StatusCode, Json<Value>)> {
-    user.require_permission("calls:initiate")?;
-    let dir = rbac::build_directory(&state.pool, &user).await?;
-    if !dir.allowed_backend_ids.contains(&body.employee_id) {
-        return Err(AppError::Forbidden(format!(
-            "Forbidden: role \"{}\" cannot initiate calls for employee {}",
-            user.role.label, body.employee_id
-        )));
-    }
+#[derive(Debug, Clone)]
+pub struct InitiatedCall {
+    pub call_id: i64,
+    pub execution_id: String,
+    pub status: String,
+    pub source: String,
+    pub context: Value,
+}
 
+pub async fn initiate_dry_run_call(state: &AppState, employee_id: i64) -> AppResult<InitiatedCall> {
     let emp = sqlx::query("SELECT * FROM employees WHERE id = ?")
-        .bind(body.employee_id)
+        .bind(employee_id)
         .fetch_optional(&state.pool)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("employee {} not found", body.employee_id)))?;
+        .ok_or_else(|| AppError::NotFound(format!("employee {employee_id} not found")))?;
 
     let consent: i64 = emp.get("consent");
     if consent == 0 {
@@ -100,7 +96,7 @@ async fn initiate(
         )));
     }
 
-    let context = build_call_context(&state, body.employee_id).await?;
+    let context = build_call_context(state, employee_id).await?;
     let exec_id = format!("dry-{}", &Uuid::new_v4().simple().to_string()[..12]);
     let (status, source) = ("dry_run", "simulated");
 
@@ -108,7 +104,7 @@ async fn initiate(
         "INSERT INTO calls (employee_id, execution_id, status, source, call_date, updated_at)
          VALUES (?, ?, ?, ?, ?, datetime('now'))",
     )
-    .bind(body.employee_id)
+    .bind(employee_id)
     .bind(&exec_id)
     .bind(status)
     .bind(source)
@@ -117,25 +113,49 @@ async fn initiate(
     .await?;
 
     let call_id = res.last_insert_rowid();
-    let cid_str = call_id.to_string();
+    Ok(InitiatedCall {
+        call_id,
+        execution_id: exec_id,
+        status: status.to_string(),
+        source: source.to_string(),
+        context,
+    })
+}
+
+async fn initiate(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CallInitiateIn>,
+) -> AppResult<(StatusCode, Json<Value>)> {
+    user.require_permission("calls:initiate")?;
+    let dir = rbac::build_directory(&state.pool, &user).await?;
+    if !dir.allowed_backend_ids.contains(&body.employee_id) {
+        return Err(AppError::Forbidden(format!(
+            "Forbidden: role \"{}\" cannot initiate calls for employee {}",
+            user.role.label, body.employee_id
+        )));
+    }
+
+    let call = initiate_dry_run_call(&state, body.employee_id).await?;
+    let cid_str = call.call_id.to_string();
     audit_log(
         &state.pool,
         &user.name,
         "call_initiated",
         "call",
         Some(&cid_str),
-        Some(source),
+        Some(&call.source),
     )
     .await;
 
     Ok((
         StatusCode::CREATED,
         Json(json!({
-            "call_id": call_id,
-            "execution_id": exec_id,
-            "status": status,
-            "source": source,
-            "context": context,
+            "call_id": call.call_id,
+            "execution_id": call.execution_id,
+            "status": call.status,
+            "source": call.source,
+            "context": call.context,
         })),
     ))
 }
@@ -352,12 +372,88 @@ async fn call_detail(
         .bind(call_id)
         .fetch_optional(&state.pool)
         .await?;
-    let update = update_row.map(|u| {
+    let mut commitment_events: Vec<Value> = Vec::new();
+    let mut promises: Vec<Value> = Vec::new();
+    let mut corrections: Vec<Value> = Vec::new();
+
+    let update = if let Some(u) = update_row {
+        let uid: i64 = u.get("id");
         let b: String = u.get("blockers");
         let d: String = u.get("dependencies");
         let ud: String = u.get("uncertain_dependencies");
-        json!({
-            "id": u.get::<i64, _>("id"),
+
+        let ce_rows = sqlx::query(
+            "SELECT ce.*, c.description FROM commitment_events ce
+             JOIN commitments c ON c.id = ce.commitment_id
+             WHERE ce.source_update_id = ? ORDER BY ce.id",
+        )
+        .bind(uid)
+        .fetch_all(&state.pool)
+        .await?;
+        commitment_events = ce_rows
+            .into_iter()
+            .map(|e| {
+                json!({
+                    "id": e.get::<i64, _>("id"),
+                    "commitment_id": e.get::<i64, _>("commitment_id"),
+                    "description": e.get::<String, _>("description"),
+                    "status": e.get::<String, _>("status"),
+                    "note": e.get::<Option<String>, _>("note"),
+                    "source_update_id": e.get::<Option<i64>, _>("source_update_id"),
+                    "event_date": e.get::<Option<String>, _>("event_date"),
+                    "actor": e.get::<String, _>("actor"),
+                })
+            })
+            .collect();
+
+        let p_rows = sqlx::query(
+            "SELECT p.*, b.name AS beneficiary_name FROM promises p
+             JOIN employees b ON b.id = p.beneficiary_id
+             WHERE p.source_update_id = ? ORDER BY p.id",
+        )
+        .bind(uid)
+        .fetch_all(&state.pool)
+        .await?;
+        promises = p_rows
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "id": p.get::<i64, _>("id"),
+                    "owner_id": p.get::<i64, _>("owner_id"),
+                    "beneficiary_id": p.get::<i64, _>("beneficiary_id"),
+                    "beneficiary_name": p.get::<String, _>("beneficiary_name"),
+                    "subject": p.get::<String, _>("subject"),
+                    "due_date": p.get::<Option<String>, _>("due_date"),
+                    "due_time": p.get::<Option<String>, _>("due_time"),
+                    "source_update_id": p.get::<Option<i64>, _>("source_update_id"),
+                    "quote": p.get::<Option<String>, _>("quote"),
+                    "state": p.get::<String, _>("state"),
+                    "created_date": p.get::<Option<String>, _>("created_date"),
+                })
+            })
+            .collect();
+
+        let corr_rows = sqlx::query("SELECT * FROM corrections WHERE update_id = ? ORDER BY id")
+            .bind(uid)
+            .fetch_all(&state.pool)
+            .await?;
+        corrections = corr_rows
+            .into_iter()
+            .map(|c| {
+                json!({
+                    "id": c.get::<i64, _>("id"),
+                    "update_id": uid,
+                    "field": c.get::<String, _>("field"),
+                    "old_value": c.get::<Option<String>, _>("old_value"),
+                    "new_value": c.get::<Option<String>, _>("new_value"),
+                    "corrected_by": c.get::<String, _>("corrected_by"),
+                    "created_at": c.get::<String, _>("created_at"),
+                })
+            })
+            .collect();
+
+        Some(json!({
+            "id": uid,
             "employee_id": u.get::<i64, _>("employee_id"),
             "call_id": u.get::<Option<i64>, _>("call_id"),
             "update_date": u.get::<String, _>("update_date"),
@@ -371,8 +467,10 @@ async fn call_detail(
             "notes": u.get::<Option<String>, _>("notes"),
             "extraction_method": u.get::<String, _>("extraction_method"),
             "corrected": u.get::<i64, _>("corrected") != 0,
-        })
-    });
+        }))
+    } else {
+        None
+    };
 
     let exec_id: Option<String> = r.get("execution_id");
     let webhooks = if let Some(ref ex) = exec_id {
@@ -410,9 +508,9 @@ async fn call_detail(
         "processing_status": r.get::<String, _>("processing_status"),
         "processing_error": r.get::<Option<String>, _>("processing_error"),
         "update": update,
-        "commitment_events": [],
-        "promises": [],
-        "corrections": [],
+        "commitment_events": commitment_events,
+        "promises": promises,
+        "corrections": corrections,
         "webhook_events": webhooks,
     })))
 }

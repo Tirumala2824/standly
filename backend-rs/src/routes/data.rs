@@ -11,7 +11,7 @@ use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 
 use crate::auth::rbac::{self, AuthUser};
-use crate::db::audit_log;
+use crate::db::{audit_log, propose_action};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -831,6 +831,29 @@ async fn compute_scoped_insights(
             ("open", true, None)
         };
 
+        if ins.get("kind").and_then(|v| v.as_str()) == Some("circular_dependency") {
+            if let Some(emps) = ins.get("employees").and_then(|v| v.as_array()) {
+                if emps.len() >= 2 {
+                    let a = emps[0].as_str().unwrap_or("Engineer A");
+                    let b = emps[1].as_str().unwrap_or("Engineer B");
+                    let desc = format!(
+                        "Hold a 15-minute sync between {a} and {b} to agree the interface they are both waiting on."
+                    );
+                    let _ = propose_action(
+                        &state.pool,
+                        "coordinate_sync",
+                        &desc,
+                        Some(&id),
+                        None,
+                        None,
+                        &json!({ "employees": [a, b] }),
+                        Some(as_of),
+                    )
+                    .await;
+                }
+            }
+        }
+
         if let Some(obj) = ins.as_object_mut() {
             obj.insert("id".into(), json!(id));
             obj.insert("state".into(), json!(state_str));
@@ -844,6 +867,25 @@ async fn compute_scoped_insights(
         }
         scoped.push(ins);
     }
+    scoped.sort_by(|a, b| {
+        let sev_rank = |v: &Value| match v.get("severity").and_then(|s| s.as_str()) {
+            Some("high") => 0u8,
+            Some("medium") => 1,
+            Some("low") => 2,
+            _ => 9,
+        };
+        let kind_rank = |v: &Value| match v.get("kind").and_then(|s| s.as_str()) {
+            Some("circular_dependency") => 0u8,
+            Some("delayed_commitment") => 1,
+            Some("recurring_blocker") => 2,
+            Some("ambiguous_dependency") => 3,
+            Some("one_way_dependency") => 4,
+            _ => 9,
+        };
+        let title_a = a.get("title").and_then(|s| s.as_str()).unwrap_or("");
+        let title_b = b.get("title").and_then(|s| s.as_str()).unwrap_or("");
+        (sev_rank(a), kind_rank(a), title_a).cmp(&(sev_rank(b), kind_rank(b), title_b))
+    });
     Ok(scoped)
 }
 
@@ -958,12 +1000,12 @@ async fn list_actions(
 ) -> AppResult<Json<Vec<Value>>> {
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let rows = if let Some(ref st) = q.state {
-        sqlx::query("SELECT a.*, e.name AS target_name FROM actions a LEFT JOIN employees e ON e.id = a.target_employee_id WHERE a.state = ? ORDER BY a.id DESC")
+        sqlx::query("SELECT a.*, e.name AS target_name FROM actions a LEFT JOIN employees e ON e.id = a.target_employee_id WHERE a.state = ? ORDER BY CASE a.state WHEN 'proposed' THEN 0 ELSE 1 END, a.id DESC")
             .bind(st)
             .fetch_all(&state.pool)
             .await?
     } else {
-        sqlx::query("SELECT a.*, e.name AS target_name FROM actions a LEFT JOIN employees e ON e.id = a.target_employee_id ORDER BY a.id DESC")
+        sqlx::query("SELECT a.*, e.name AS target_name FROM actions a LEFT JOIN employees e ON e.id = a.target_employee_id ORDER BY CASE a.state WHEN 'proposed' THEN 0 ELSE 1 END, a.id DESC")
             .fetch_all(&state.pool)
             .await?
     };
@@ -977,11 +1019,18 @@ async fn list_actions(
         })
         .map(|r| {
             let p: String = r.get("payload");
+            let kind: String = r.get("kind");
+            let executes = match kind.as_str() {
+                "coordinate_sync" => "Records your approval only. No calendar is connected; book the sync yourself.",
+                "follow_up_question" => "Adds this question to the engineer's next Standly call.",
+                "relay_eta" => "Adds a short paraphrase of the ETA to the waiting engineer's next Standly call.",
+                _ => "Records your approval.",
+            };
             json!({
                 "id": r.get::<i64, _>("id"),
                 "insight_id": r.get::<Option<String>, _>("insight_id"),
                 "promise_id": r.get::<Option<i64>, _>("promise_id"),
-                "kind": r.get::<String, _>("kind"),
+                "kind": kind,
                 "description": r.get::<String, _>("description"),
                 "target_employee_id": r.get::<Option<i64>, _>("target_employee_id"),
                 "target_name": r.get::<Option<String>, _>("target_name"),
@@ -991,6 +1040,7 @@ async fn list_actions(
                 "decided_at": r.get::<Option<String>, _>("decided_at"),
                 "decision_note": r.get::<Option<String>, _>("decision_note"),
                 "created_date": r.get::<Option<String>, _>("created_date"),
+                "executes": executes,
             })
         })
         .collect();
@@ -1233,14 +1283,102 @@ async fn add_alias(
 
 async fn quality(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
     user.require_permission(LEAD_PERM)?;
-    let corrs =
-        sqlx::query("SELECT field, COUNT(*) AS n FROM corrections GROUP BY field ORDER BY n DESC")
-            .fetch_all(&state.pool)
-            .await?
-            .into_iter()
-            .map(|r| json!({ "field": r.get::<String, _>("field"), "n": r.get::<i64, _>("n") }))
-            .collect::<Vec<_>>();
-    Ok(Json(json!({ "by_kind": {}, "corrections": corrs })))
+    let dir = rbac::build_directory(&state.pool, &user).await?;
+
+    let review_rows = sqlx::query(
+        "SELECT r.kind, r.decision, r.insight_snapshot FROM insight_reviews r
+         JOIN (SELECT insight_id, MAX(id) AS last_id FROM insight_reviews
+               WHERE decision != 'edited' GROUP BY insight_id) l ON l.last_id = r.id",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut by_kind_map: std::collections::BTreeMap<String, HashMap<String, i64>> =
+        std::collections::BTreeMap::new();
+    for r in review_rows {
+        let snapshot_str: Option<String> = r.get("insight_snapshot");
+        let snapshot: Value = snapshot_str
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_else(|| json!({}));
+        let visible = snapshot
+            .get("employees")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| e.as_str())
+                    .any(|name| dir.allowed_names.contains(&name.to_lowercase()))
+            })
+            .unwrap_or(false);
+        if !visible {
+            continue;
+        }
+        let kind: String = r.get("kind");
+        let decision: String = r.get("decision");
+        let entry = by_kind_map.entry(kind).or_insert_with(|| {
+            let mut m = HashMap::new();
+            for d in [
+                "accepted",
+                "dismissed",
+                "resolved",
+                "deferred",
+                "clarification_requested",
+            ] {
+                m.insert(d.to_string(), 0);
+            }
+            m
+        });
+        *entry.entry(decision).or_insert(0) += 1;
+    }
+
+    let by_kind: Vec<Value> = by_kind_map
+        .into_iter()
+        .map(|(kind, counts)| {
+            let accepted = *counts.get("accepted").unwrap_or(&0);
+            let dismissed = *counts.get("dismissed").unwrap_or(&0);
+            let resolved = *counts.get("resolved").unwrap_or(&0);
+            let deferred = *counts.get("deferred").unwrap_or(&0);
+            let clarification_requested = *counts.get("clarification_requested").unwrap_or(&0);
+            let reviewed: i64 = counts.values().sum();
+            let judged = accepted + dismissed;
+            let acceptance = if judged > 0 {
+                Some(((accepted as f64 / judged as f64) * 1000.0).round() / 1000.0)
+            } else {
+                None
+            };
+            json!({
+                "kind": kind,
+                "reviewed": reviewed,
+                "accepted": accepted,
+                "dismissed": dismissed,
+                "resolved": resolved,
+                "deferred": deferred,
+                "clarification_requested": clarification_requested,
+                "acceptance": acceptance,
+            })
+        })
+        .collect();
+
+    let corr_rows = sqlx::query(
+        "SELECT c.field, u.employee_id FROM corrections c JOIN updates u ON u.id = c.update_id",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let mut corr_counts: HashMap<String, i64> = HashMap::new();
+    for r in corr_rows {
+        let eid: i64 = r.get("employee_id");
+        if dir.allowed_backend_ids.contains(&eid) {
+            *corr_counts.entry(r.get::<String, _>("field")).or_insert(0) += 1;
+        }
+    }
+    let mut corr_vec: Vec<(String, i64)> = corr_counts.into_iter().collect();
+    corr_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let corrs: Vec<Value> = corr_vec
+        .into_iter()
+        .map(|(field, n)| json!({ "field": field, "n": n }))
+        .collect();
+
+    Ok(Json(json!({ "by_kind": by_kind, "corrections": corrs })))
 }
 
 #[derive(Debug, Deserialize)]
