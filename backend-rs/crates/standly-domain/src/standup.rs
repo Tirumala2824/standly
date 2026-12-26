@@ -499,6 +499,79 @@ pub struct CallInitiateRequest {
     pub employee_id: i64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct BatchCallRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub employee_ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchCallCandidate {
+    pub employee_id: i64,
+    pub employee_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    pub calling_window: String,
+    pub timezone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchCallSkipped {
+    pub employee_id: i64,
+    pub employee_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    pub reason_code: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchCallInitiated {
+    pub employee_id: i64,
+    pub employee_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    pub call_id: i64,
+    pub execution_id: String,
+    pub status: String,
+    pub source: CallSource,
+    pub is_simulated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchCallFailed {
+    pub employee_id: i64,
+    pub employee_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchCallPreviewResponse {
+    pub as_of: String,
+    pub mode: String,
+    pub is_simulated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    pub eligible: Vec<BatchCallCandidate>,
+    pub skipped: Vec<BatchCallSkipped>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchCallInitiateResponse {
+    pub as_of: String,
+    pub mode: String,
+    pub is_simulated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    pub initiated: Vec<BatchCallInitiated>,
+    pub skipped: Vec<BatchCallSkipped>,
+    pub failed: Vec<BatchCallFailed>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CallContextCommitment {
     pub description: String,

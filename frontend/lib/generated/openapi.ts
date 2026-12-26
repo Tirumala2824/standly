@@ -95,6 +95,62 @@ export interface components {
         };
         /** @enum {string} */
         AppMode: "local" | "demo" | "production";
+        BatchCallCandidate: {
+            /** Format: int64 */
+            employee_id: number;
+            employee_name: string;
+            team?: string | null;
+            calling_window: string;
+            timezone: string;
+        };
+        BatchCallFailed: {
+            /** Format: int64 */
+            employee_id: number;
+            employee_name: string;
+            team?: string | null;
+            error: string;
+        };
+        BatchCallInitiateResponse: {
+            as_of: string;
+            mode: string;
+            is_simulated: boolean;
+            provider?: string | null;
+            initiated: components["schemas"]["BatchCallInitiated"][];
+            skipped: components["schemas"]["BatchCallSkipped"][];
+            failed: components["schemas"]["BatchCallFailed"][];
+        };
+        BatchCallInitiated: {
+            /** Format: int64 */
+            employee_id: number;
+            employee_name: string;
+            team?: string | null;
+            /** Format: int64 */
+            call_id: number;
+            execution_id: string;
+            status: string;
+            source: components["schemas"]["CallSource"];
+            is_simulated: boolean;
+        };
+        BatchCallPreviewResponse: {
+            as_of: string;
+            mode: string;
+            is_simulated: boolean;
+            provider?: string | null;
+            eligible: components["schemas"]["BatchCallCandidate"][];
+            skipped: components["schemas"]["BatchCallSkipped"][];
+        };
+        BatchCallRequest: {
+            team?: string | null;
+            employee_ids?: number[] | null;
+        };
+        BatchCallSkipped: {
+            /** Format: int64 */
+            employee_id: number;
+            employee_name: string;
+            team?: string | null;
+            reason_code: string;
+            reason: string;
+        };
         CallCommitmentEvent: {
             /** Format: int64 */
             id: number;

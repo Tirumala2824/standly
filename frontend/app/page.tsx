@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import ActionQueue from "@/components/ActionQueue";
-import CallControls from "@/components/CallControls";
 import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import NotCalledYetPanel from "@/components/NotCalledYetPanel";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
@@ -207,42 +207,23 @@ export default async function DashboardPage({ searchParams }: Props) {
             </section>
           ) : null}
 
-          <section className="panel" aria-labelledby="notcalled-h">
-            <div className="panel-head">
-              <h2 id="notcalled-h">Not called yet</h2>
-              <span className="count">{report.not_called_yet.length}</span>
-            </div>
-            {report.not_called_yet.length === 0 ? (
-              <div className="empty-box">Everyone eligible has been called.</div>
-            ) : (
-              <ul className="side-list">
-                {report.not_called_yet.slice(0, 8).map((p) => {
-                  const e = empById.get(p.employee_id);
-                  return (
-                    <li key={p.employee_id}>
-                      <div className="side-row">
-                        <div>
-                          <span className="side-title">{p.employee}</span>
-                          <span className="side-sub">
-                            {e?.team || "No team"} · window {e?.calling_window_start}–{e?.calling_window_end}
-                          </span>
-                        </div>
-                        {date === today ? (
-                          <CallControls
-                            employeeId={p.employee_id}
-                            employeeName={p.employee}
-                            consent={Boolean(e?.consent)}
-                            canCall={canCall}
-                            skipping={e?.skipping_today}
-                          />
-                        ) : null}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+          <NotCalledYetPanel
+            items={report.not_called_yet.map((p) => {
+              const e = empById.get(p.employee_id);
+              return {
+                employeeId: p.employee_id,
+                employeeName: p.employee,
+                team: e?.team || "No team",
+                callingWindowStart: e?.calling_window_start || "",
+                callingWindowEnd: e?.calling_window_end || "",
+                consent: Boolean(e?.consent),
+                skippingToday: Boolean(e?.skipping_today),
+              };
+            })}
+            canCall={canCall}
+            isToday={date === today}
+            team={team || undefined}
+          />
 
           <section className="panel" aria-labelledby="promise-h">
             <div className="panel-head">

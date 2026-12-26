@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import BatchCallControl from "./BatchCallControl";
 import CallButton from "./CallButton";
 import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
@@ -47,6 +48,29 @@ export default function TeamRoster({
       return true;
     });
   }, [query, roleFilter, teamFilter, users]);
+
+  const isFiltered = roleFilter !== "all" || teamFilter !== "all" || query.trim().length > 0;
+
+  const callableIdsInView = useMemo(
+    () =>
+      filtered
+        .filter((u): u is DirectoryUser & { backendEmployeeId: number } => typeof u.backendEmployeeId === "number")
+        .map((u) => u.backendEmployeeId),
+    [filtered]
+  );
+
+  const directoryOnlyInView = useMemo(
+    () =>
+      filtered
+        .filter((u) => typeof u.backendEmployeeId !== "number")
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          team: u.team || undefined,
+          reason: "Directory only — not callable",
+        })),
+    [filtered]
+  );
 
   return (
     <div className="stack-lg">
@@ -100,6 +124,20 @@ export default function TeamRoster({
       )}
 
       <section className="panel">
+        {canInitiateCall && filtered.length > 0 ? (
+          <div className="batch-roster-bar">
+            <BatchCallControl
+              label={isFiltered ? "Call eligible in view" : "Call all eligible"}
+              employeeIds={callableIdsInView}
+              directoryOnlySkipped={directoryOnlyInView}
+              summaryText={
+                isFiltered
+                  ? `Scoped to ${filtered.length} filtered ${filtered.length === 1 ? "person" : "people"}`
+                  : `${filtered.length} visible ${filtered.length === 1 ? "person" : "people"} in roster`
+              }
+            />
+          </div>
+        ) : null}
         <DataTableContainer
           label="Team roster"
           columns={[

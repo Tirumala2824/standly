@@ -364,6 +364,241 @@
           "production"
         ]
       },
+      "BatchCallCandidate": {
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee_name",
+          "calling_window",
+          "timezone"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "calling_window": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        }
+      },
+      "BatchCallFailed": {
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee_name",
+          "error"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "BatchCallInitiateResponse": {
+        "type": "object",
+        "required": [
+          "as_of",
+          "mode",
+          "is_simulated",
+          "initiated",
+          "skipped",
+          "failed"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "is_simulated": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "initiated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchCallInitiated"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchCallSkipped"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchCallFailed"
+            }
+          }
+        }
+      },
+      "BatchCallInitiated": {
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee_name",
+          "call_id",
+          "execution_id",
+          "status",
+          "source",
+          "is_simulated"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "call_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/CallSource"
+          },
+          "is_simulated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BatchCallPreviewResponse": {
+        "type": "object",
+        "required": [
+          "as_of",
+          "mode",
+          "is_simulated",
+          "eligible",
+          "skipped"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "is_simulated": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "eligible": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchCallCandidate"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchCallSkipped"
+            }
+          }
+        }
+      },
+      "BatchCallRequest": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "employee_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "BatchCallSkipped": {
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee_name",
+          "reason_code",
+          "reason"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
       "CallCommitmentEvent": {
         "type": "object",
         "required": [
