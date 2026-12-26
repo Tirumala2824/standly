@@ -83,13 +83,13 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <DataTableContainer
                 label="Standup calls"
                 columns={[
-                  { label: "Call" },
+                  { label: "Call", className: "num" },
                   { label: "Engineer" },
                   { label: "Source" },
                   { label: "Status" },
                   { label: "Processing" },
-                  { label: "Duration" },
-                  { label: "Day" },
+                  { label: "Duration", className: "num" },
+                  { label: "Day", className: "num" },
                   { label: "Execution id" },
                   { label: "Actions" },
                 ]}
@@ -100,7 +100,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                   const showFallback = !c.update_id && FALLBACK_STATUSES.has(c.status);
                   return (
                     <tr key={c.id}>
-                      <td className="mono">
+                      <td className="mono num">
                         <ActionLink
                           variant="meta"
                           href={`/calls/${c.id}`}
@@ -121,8 +121,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                         {c.update_id ? <span className="explain">update #{c.update_id}</span> : null}
                         {c.processing_error ? <span className="explain">{c.processing_error}</span> : null}
                       </td>
-                      <td className="mono">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
-                      <td className="mono">{formatShortDate(c.call_date)}</td>
+                      <td className="mono num">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
+                      <td className="mono num">{formatShortDate(c.call_date)}</td>
                       <td className="mono cell-muted" title={c.last_synced_at ? `last synced ${formatStamp(c.last_synced_at)}` : undefined}>
                         {c.execution_id}
                       </td>
