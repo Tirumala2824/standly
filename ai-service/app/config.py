@@ -33,6 +33,7 @@ def _llm_api_key(provider: str | None = None) -> str | None:
     if explicit:
         return explicit
     prov = (provider or _llm_provider()).strip().lower()
+    candidates: tuple[str, ...]
     if prov == "gemini":
         candidates = ("GEMINI_API_KEY",)
     elif prov == "anthropic":

@@ -1104,7 +1104,7 @@ async fn call_server_tool(
             )
             .await;
 
-            Err(map_transport_error(err))
+            Err(map_transport_error(err).into())
         }
     }
 }

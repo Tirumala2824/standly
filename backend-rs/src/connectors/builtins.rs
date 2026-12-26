@@ -1202,6 +1202,14 @@ pub struct BolnaVoiceProvider {
     allowed_ips: Vec<String>,
 }
 
+fn http_client() -> Client {
+    Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent("Standly/1.0")
+        .build()
+        .expect("reqwest client")
+}
+
 impl BolnaVoiceProvider {
     pub fn new(
         base_url: String,

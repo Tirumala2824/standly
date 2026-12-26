@@ -120,7 +120,7 @@ class SkillMcpAdapter:
             self._cancelled_ids.discard(request_key)
             raise asyncio.CancelledError("Request cancelled before execution")
 
-        task = asyncio.create_task(asyncio.to_thread(self._registry.execute, name, arguments, None))
+        task = asyncio.create_task(self._registry.execute(name, arguments, config=None))
         if request_key:
             self._in_flight[request_key] = task
 
