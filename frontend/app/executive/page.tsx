@@ -27,16 +27,22 @@ export default async function ExecutivePage() {
     );
   }
 
-  const [dir, meta] = await Promise.all([
+  const metaPromise = getJSON<MetaSummary>("/api/meta/summary", cookieHeader);
+  const reportPromise = metaPromise.then((m) => {
+    const latestDate = m.latest_update_date ?? "";
+    return getJSON<DailyReport>(
+      latestDate ? `/api/reports/daily?date=${encodeURIComponent(latestDate)}` : "/api/reports/daily",
+      cookieHeader,
+    );
+  });
+
+  const [dir, meta, report] = await Promise.all([
     getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
-    getJSON<MetaSummary>("/api/meta/summary", cookieHeader),
+    metaPromise,
+    reportPromise,
   ]);
 
   const latestDate = meta.latest_update_date ?? "";
-  const report = await getJSON<DailyReport>(
-    latestDate ? `/api/reports/daily?date=${encodeURIComponent(latestDate)}` : "/api/reports/daily",
-    cookieHeader
-  );
 
   const missingRoles = dir.roleCoverage.filter((r) => !r.visible);
   const highBlockers = report.insights.filter((i) => i.severity === "high");

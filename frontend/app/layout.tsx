@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 import "./product.css";
-import { getJSON } from "@/lib/api";
+import { getJSONOr } from "@/lib/api";
 import { getCookieHeader, getSessionFromBackend } from "@/lib/auth";
 import SiteHeader from "@/components/SiteHeader";
 import type { MetaSummary } from "@/lib/types";
@@ -30,20 +30,15 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const session = await getSessionFromBackend();
-  let visiblePeopleCount = 0;
-  let callsCount = 0;
-
-  if (session) {
-    const cookieHeader = await getCookieHeader();
-    try {
-      const meta = await getJSON<MetaSummary>("/api/meta/summary", cookieHeader);
-      visiblePeopleCount = meta.visible_people_count;
-      callsCount = meta.calls_count;
-    } catch {
-      // Keep shell resilient if backend is temporarily unreachable.
-    }
-  }
+  const cookieHeader = await getCookieHeader();
+  const [session, meta] = cookieHeader
+    ? await Promise.all([
+        getSessionFromBackend(),
+        getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
+      ])
+    : [null, null];
+  const visiblePeopleCount = session && meta ? meta.visible_people_count : 0;
+  const callsCount = session && meta ? meta.calls_count : 0;
 
   return (
     <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>

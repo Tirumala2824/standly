@@ -12,7 +12,7 @@ import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
+import { resolveDateWithContext, shiftDate } from "@/lib/server";
 import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -30,16 +30,28 @@ function pct(n: number, d: number) {
 export default async function DashboardPage({ searchParams }: Props) {
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/");
-  const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(sp.date) ? sp.date : today;
   const team = sp.team?.trim() || "";
-  const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
-    getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
+  const [
+    {
+      status,
+      today,
+      date,
+      data: [report, graph, timeline],
+    },
+    actions,
+    meta,
+    employees,
+  ] = await Promise.all([
+    resolveDateWithContext(cookieHeader, sp.date, (d) => {
+      const q = `date=${encodeURIComponent(d)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
+      return Promise.all([
+        getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
+        getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${d}`, cookieHeader, { as_of: d, nodes: [], edges: [], promises: [] }),
+        getJSONOr<TimelineEvent[]>(`/api/timeline?date=${d}`, cookieHeader, []),
+      ]);
+    }),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
-    getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
-    getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
     getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);

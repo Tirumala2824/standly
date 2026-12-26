@@ -7,7 +7,7 @@ import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatLabel, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext, isIsoDate } from "@/lib/server";
+import { resolveDateWithContext } from "@/lib/server";
 import type { Commitment } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -29,13 +29,13 @@ const VIEWS = ["active", "awaiting", "all"] as const;
 export default async function CommitmentsPage({ searchParams }: { searchParams: Promise<{ date?: string; view?: string; q?: string }> }) {
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/commitments");
-  const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(sp.date) ? sp.date : today;
   const view = (VIEWS as readonly string[]).includes(sp.view ?? "") ? sp.view : "active";
   const q = (sp.q ?? "").trim().toLowerCase();
   const canAct = hasPermission(session.permissions, "commitments:verify");
 
-  const all = await getJSON<Commitment[]>(`/api/commitments?as_of=${date}&include_events=true`, cookieHeader);
+  const { status, date, data: all } = await resolveDateWithContext(cookieHeader, sp.date, (d) =>
+    getJSON<Commitment[]>(`/api/commitments?as_of=${d}&include_events=true`, cookieHeader),
+  );
   const filtered = all
     .filter((c) =>
       view === "all" ? true : view === "awaiting" ? c.reported_done && !c.verified : c.effective_status !== "reported_done",

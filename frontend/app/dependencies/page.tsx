@@ -10,7 +10,7 @@ import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext, isIsoDate } from "@/lib/server";
+import { resolveDateWithContext } from "@/lib/server";
 import type { DependencyGraphData, Insight, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -38,14 +38,18 @@ function suggestion(text: string): string {
 export default async function DependenciesPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/dependencies");
-  const { status, today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(sp.date) ? sp.date : today;
 
-  const [graph, insights, dayUpdates] = await Promise.all([
-    getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
-    getJSON<Insight[]>(`/api/insights?as_of=${date}`, cookieHeader),
-    getJSONOr<UpdateRow[]>(`/api/updates?date=${encodeURIComponent(date)}`, cookieHeader, []),
-  ]);
+  const {
+    status,
+    date,
+    data: [graph, insights, dayUpdates],
+  } = await resolveDateWithContext(cookieHeader, sp.date, (d) =>
+    Promise.all([
+      getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${d}`, cookieHeader, { as_of: d, nodes: [], edges: [], promises: [] }),
+      getJSON<Insight[]>(`/api/insights?as_of=${d}`, cookieHeader),
+      getJSONOr<UpdateRow[]>(`/api/updates?date=${encodeURIComponent(d)}`, cookieHeader, []),
+    ]),
+  );
   const recurring = insights.filter((i) => i.kind === "recurring_blocker");
   const ambiguous = insights.filter((i) => i.kind === "ambiguous_dependency");
   const newToday = dayUpdates.filter((u) => u.blockers.length > 0);

@@ -52,11 +52,14 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession(`/items/${id}`);
-  const { today } = await getAppContext(cookieHeader);
-  const date = isIsoDate(sp.date) ? sp.date : today;
+  const date = isIsoDate(sp.date) ? sp.date : (await getAppContext(cookieHeader)).today;
   let item: Insight;
+  let commitments: Commitment[];
   try {
-    item = await getJSON<Insight>(`/api/insights/${encodeURIComponent(id)}?as_of=${date}`, cookieHeader);
+    [item, commitments] = await Promise.all([
+      getJSON<Insight>(`/api/insights/${encodeURIComponent(id)}?as_of=${date}`, cookieHeader),
+      getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}`, cookieHeader, []),
+    ]);
   } catch (err) {
     if (err instanceof ApiError && err.status === 403) {
       return <AccessRestricted roleLabel={session.roleLabel} missingPermission="brief:read" resource={`Item ${id}`} />;
@@ -66,7 +69,6 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
     }
     throw err;
   }
-  const commitments = await getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}`, cookieHeader, []);
   const canReview = hasPermission(session.permissions, "commitments:verify");
   const related = commitments.filter((c) => item.employees.includes(c.employee_name) && c.effective_status !== "reported_done").slice(0, 8);
 
