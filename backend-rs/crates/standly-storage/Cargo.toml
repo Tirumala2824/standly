@@ -18,8 +18,6 @@ sha2 = { workspace = true }
 sqlx = { workspace = true }
 standly-domain = { path = "../standly-domain" }
 subtle = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
 uuid = { workspace = true }
-
-[dev-dependencies]
-tokio = { workspace = true }

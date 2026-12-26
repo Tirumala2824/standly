@@ -2852,3 +2852,64 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn test_concurrent_logins_do_not_stall_unrelated_endpoints() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (_bearer, session_cookie, _csrf, _headers) =
+        login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    let logins_completed = Arc::new(AtomicUsize::new(0));
+    let login_count = 4usize;
+
+    let login_handles: Vec<_> = (0..login_count)
+        .map(|_| {
+            let app = app.clone();
+            let completed = Arc::clone(&logins_completed);
+            tokio::spawn(async move {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/auth/login")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "email": "cto@technova.example", "passcode": "exec-cto" })
+                            .to_string(),
+                    ))
+                    .unwrap();
+                let res = app.oneshot(req).await.unwrap();
+                assert_eq!(res.status(), StatusCode::OK);
+                completed.fetch_add(1, Ordering::SeqCst);
+            })
+        })
+        .collect();
+
+    let mut me_completed_during_logins = 0usize;
+    while logins_completed.load(Ordering::SeqCst) < login_count {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/auth/me")
+            .header(header::COOKIE, format!("standly_session={session_cookie}"))
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        me_completed_during_logins += 1;
+        tokio::task::yield_now().await;
+    }
+
+    for handle in login_handles {
+        handle.await.unwrap();
+    }
+
+    assert!(
+        me_completed_during_logins > 0,
+        "GET /api/auth/me must complete on a 1-worker Tokio runtime while concurrent logins are hashing"
+    );
+}
