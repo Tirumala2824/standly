@@ -54,7 +54,7 @@ export default function VoiceDeck({
   const statusLabel: Record<AgentState, string> = {
     idle: "Standby",
     connecting: "Connecting mic…",
-    listening: `Listening · ${Math.round(level * 100)}%`,
+    listening: "Listening",
     thinking: "Checking updates",
     speaking: "Speaking",
     error: "Voice unavailable",
@@ -63,22 +63,29 @@ export default function VoiceDeck({
   return (
     <aside className="deck-card" data-state={state} aria-label="Voice line">
       <div className="deck-top">
-        <span className="deck-status" aria-live="polite" aria-atomic="true">
-          <span className="deck-status-dot" aria-hidden="true" />
-          {statusLabel[state]}
+        <div className="deck-status-row">
+          <span className="deck-status" role="status" aria-live="polite" aria-atomic="true">
+            <span className="deck-status-dot" aria-hidden="true" />
+            {statusLabel[state]}
+          </span>
+          {state === "listening" ? (
+            <span className="deck-level" aria-hidden="true">
+              · {Math.round(level * 100)}%
+            </span>
+          ) : null}
           {line ? <span className="deck-line">{line}</span> : null}
-        </span>
+        </div>
         <button
           type="button"
           className="deck-read-btn"
           onClick={onReadToggle}
-          aria-label={state === "speaking" ? "Stop audio" : "Read brief aloud"}
         >
           {state === "speaking" ? "Stop" : "Read aloud"}
+          <span className="sr-only">{state === "speaking" ? " audio" : " brief"}</span>
           {state === "speaking" ? (
-            <kbd>Esc</kbd>
+            <kbd aria-hidden="true">Esc</kbd>
           ) : shortcutsEnabled ? (
-            <kbd>R</kbd>
+            <kbd aria-hidden="true">R</kbd>
           ) : null}
         </button>
       </div>

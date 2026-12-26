@@ -61,6 +61,7 @@ async function startAudioLevelMeter(onLevel: (level: number) => void): Promise<{
   const data = new Uint8Array(analyser.frequencyBinCount);
   let rafId: number | null = null;
   let stopped = false;
+  let lastPct = -1;
 
   const tick = () => {
     if (stopped) return;
@@ -71,7 +72,12 @@ async function startAudioLevelMeter(onLevel: (level: number) => void): Promise<{
       sum += v * v;
     }
     const rms = Math.sqrt(sum / data.length);
-    onLevel(Math.min(1, rms * 3.8));
+    const nextLevel = Math.min(1, rms * 3.8);
+    const nextPct = Math.round(nextLevel * 100);
+    if (nextPct !== lastPct) {
+      lastPct = nextPct;
+      onLevel(nextLevel);
+    }
     rafId = requestAnimationFrame(tick);
   };
   tick();

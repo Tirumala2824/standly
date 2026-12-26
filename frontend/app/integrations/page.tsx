@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import AccessRestricted from "@/components/AccessRestricted";
 import ConnectorsPanel from "@/components/ConnectorsPanel";
 import McpPanel from "@/components/McpPanel";
@@ -15,6 +16,10 @@ import type {
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Integrations",
+};
 
 export default async function IntegrationsPage() {
   const { session, cookieHeader } = await requireSession("/integrations");
