@@ -320,6 +320,7 @@ pub struct Employee {
     pub calling_window_end: String,
     pub timezone: String,
     pub language: String,
+    pub region_code: Option<String>,
     pub skip_date: Option<String>,
     pub skipping_today: bool,
     pub consent_updated_at: Option<String>,
@@ -344,6 +345,8 @@ pub struct CreateEmployeeRequest {
     pub timezone: String,
     #[serde(default = "default_lang")]
     pub language: String,
+    #[serde(default)]
+    pub region_code: Option<String>,
 }
 
 fn default_team_id() -> i64 {
@@ -362,6 +365,15 @@ fn default_lang() -> String {
     "en".into()
 }
 
+fn deserialize_optional_nullable<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct UpdateEmployeeRequest {
     pub name: Option<String>,
@@ -372,6 +384,9 @@ pub struct UpdateEmployeeRequest {
     pub calling_window_end: Option<String>,
     pub timezone: Option<String>,
     pub language: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    #[schema(value_type = Option<String>)]
+    pub region_code: Option<Option<String>>,
     pub skip_date: Option<String>,
 }
 
@@ -794,6 +809,23 @@ pub struct ReportTeamMember {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RegionalActivityBucket {
+    pub region_code: String,
+    pub employee_count: usize,
+    pub eligible_count: usize,
+    pub updates_today: usize,
+    pub active_blockers: usize,
+    pub blockers_today: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RegionalActivitySummary {
+    pub distinct_regions: usize,
+    pub unassigned_employees: usize,
+    pub regions: Vec<RegionalActivityBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DailyReport {
     pub date: String,
     pub team_filter: Option<String>,
@@ -805,6 +837,7 @@ pub struct DailyReport {
     pub recommended_actions: Vec<String>,
     pub insights: Vec<Insight>,
     pub team: Vec<ReportTeamMember>,
+    pub regional_activity: RegionalActivitySummary,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -944,8 +977,20 @@ pub struct SelfEmployeeProfile {
     pub calling_window_end: String,
     pub timezone: String,
     pub language: String,
+    pub region_code: Option<String>,
     pub skip_date: Option<String>,
     pub skipping_today: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RegionUpdateRequest {
+    #[serde(default)]
+    pub region_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RegionUpdateResponse {
+    pub region_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

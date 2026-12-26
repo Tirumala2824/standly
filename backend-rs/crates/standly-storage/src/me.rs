@@ -1,7 +1,7 @@
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AppError, AppResult, AuthUser, Commitment, EffectiveCommitmentStatus, SelfEmployeeProfile,
-    SelfRecordResponse, TranscriptViewEvent,
+    validate_region_code, AppError, AppResult, AuthUser, Commitment, EffectiveCommitmentStatus,
+    SelfEmployeeProfile, SelfRecordResponse, TranscriptViewEvent,
 };
 
 use crate::{db::audit_log, map_sqlx_err, updates::row_to_update};
@@ -133,6 +133,7 @@ pub async fn build_self_record(
             calling_window_end: emp.get("calling_window_end"),
             timezone: emp.get("timezone"),
             language: emp.get("language"),
+            region_code: emp.get("region_code"),
             skipping_today: skip_date.as_deref() == Some(today),
             skip_date,
         },
@@ -204,6 +205,34 @@ pub async fn self_skip_today(pool: &SqlitePool, user: &AuthUser, today: &str) ->
     )
     .await;
     Ok(today.to_string())
+}
+
+pub async fn set_self_region(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    raw_region_code: Option<&str>,
+) -> AppResult<Option<String>> {
+    let emp = find_self_employee(pool, user).await?;
+    let emp_id: i64 = emp.get("id");
+    let validated = validate_region_code(raw_region_code)?;
+    sqlx::query("UPDATE employees SET region_code = ? WHERE id = ?")
+        .bind(&validated)
+        .bind(emp_id)
+        .execute(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+
+    let id_str = emp_id.to_string();
+    audit_log(
+        pool,
+        &user.name,
+        "region_updated",
+        "employee",
+        Some(&id_str),
+        Some("self-service"),
+    )
+    .await;
+    Ok(validated)
 }
 
 pub async fn request_self_deletion(pool: &SqlitePool, user: &AuthUser) -> AppResult<()> {

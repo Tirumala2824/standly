@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
 import DataTableContainer from "@/components/DataTableContainer";
+import RegionalChoropleth from "@/components/RegionalChoropleth";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
@@ -66,6 +67,10 @@ export default async function ExecutivePage() {
           Who can see what across {dir.roleCoverage.length} roles, and the high-priority items for {dateLabel}
         </p>
       </header>
+
+      {report.regional_activity.distinct_regions >= 2 ? (
+        <RegionalChoropleth summary={report.regional_activity} heading="Regional activity overview" />
+      ) : null}
 
       <section className="panel">
         <h2 id="role-coverage-h">

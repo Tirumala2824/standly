@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 use standly_domain::{
-    AppError, ConsentRequest, ConsentResponse, DeletionRequestResponse, SelfRecordResponse,
-    SkipTodayResponse,
+    AppError, ConsentRequest, ConsentResponse, DeletionRequestResponse, RegionUpdateRequest,
+    RegionUpdateResponse, SelfRecordResponse, SkipTodayResponse,
 };
 
 use crate::auth::rbac::ApiAuthUser;
@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/me", get(my_record))
         .route("/api/me/check-in", post(my_check_in))
         .route("/api/me/consent", post(my_consent))
+        .route("/api/me/region", post(my_region).patch(my_region))
         .route("/api/me/skip-today", post(my_skip_today))
         .route("/api/me/export", get(my_export))
         .route("/api/me/deletion-request", post(my_deletion_request))
@@ -192,6 +193,17 @@ async fn my_consent(
 ) -> AppResult<Json<ConsentResponse>> {
     let consent = standly_storage::me::set_self_consent(&state.pool, &user, body.consent).await?;
     Ok(Json(ConsentResponse { consent }))
+}
+
+async fn my_region(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<RegionUpdateRequest>,
+) -> AppResult<Json<RegionUpdateResponse>> {
+    let region_code =
+        standly_storage::me::set_self_region(&state.pool, &user, body.region_code.as_deref())
+            .await?;
+    Ok(Json(RegionUpdateResponse { region_code }))
 }
 
 async fn my_skip_today(

@@ -7,6 +7,7 @@ import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import RegionalChoropleth from "@/components/RegionalChoropleth";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
@@ -319,6 +320,10 @@ export default async function DashboardPage({ searchParams }: Props) {
         <p className="panel-sub">Only stated waits from blocker updates. A name mentioned in passing is never an edge.</p>
         <DependencyGraph graph={graphForTeam} />
       </section>
+
+      {report.regional_activity.distinct_regions >= 2 ? (
+        <RegionalChoropleth summary={report.regional_activity} />
+      ) : null}
 
       {recurring.length > 0 ? (
         <section className="panel" style={{ marginTop: 24 }} aria-labelledby="recurring-h">

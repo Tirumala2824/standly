@@ -1,7 +1,8 @@
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
     AppResult, AuthUser, DailyReport, EffectiveCommitmentStatus, Insight, MetaSummary,
-    ReportEmployeeRef, ReportSummary, ReportTeamMember, TimelineEvent, TimelineEventType,
+    RegionalActivityBucket, RegionalActivitySummary, ReportEmployeeRef, ReportSummary,
+    ReportTeamMember, TimelineEvent, TimelineEventType,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -10,11 +11,14 @@ use crate::{commitments, map_sqlx_err, rbac};
 pub struct ReportContext {
     pub scoped_ids: HashSet<i64>,
     pub allowed_names: HashSet<String>,
+    pub emp_regions: HashMap<i64, Option<String>>,
     pub eligible: Vec<(i64, String)>,
     pub skipped: Vec<ReportEmployeeRef>,
     pub latest_by_emp: HashMap<i64, ReportTeamMember>,
     pub updates_today: usize,
     pub blockers_today: usize,
+    pub updates_today_by_emp: HashMap<i64, usize>,
+    pub blockers_today_by_emp: HashMap<i64, usize>,
     pub reported_today: HashSet<i64>,
     pub incomplete_commitments: usize,
     pub awaiting_verification: usize,
@@ -27,13 +31,15 @@ pub async fn load_report_context(
     team: Option<&str>,
 ) -> AppResult<ReportContext> {
     let dir = rbac::build_directory(pool, user).await?;
-    let emp_rows = sqlx::query("SELECT id, name, role, consent, skip_date FROM employees")
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?;
+    let emp_rows =
+        sqlx::query("SELECT id, name, role, consent, skip_date, region_code FROM employees")
+            .fetch_all(pool)
+            .await
+            .map_err(map_sqlx_err)?;
 
     let mut scoped_ids: HashSet<i64> = HashSet::new();
     let mut emp_names: HashMap<i64, String> = HashMap::new();
+    let mut emp_regions: HashMap<i64, Option<String>> = HashMap::new();
     let mut eligible = Vec::new();
     let mut skipped = Vec::new();
 
@@ -49,8 +55,20 @@ pub async fn load_report_context(
             }
         }
         let name: String = r.get("name");
+        let region_code: Option<String> = r.get("region_code");
         scoped_ids.insert(id);
         emp_names.insert(id, name.clone());
+        emp_regions.insert(
+            id,
+            region_code.and_then(|c| {
+                let trimmed = c.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_ascii_uppercase())
+                }
+            }),
+        );
         let consent = r.get::<i64, _>("consent") != 0;
         let skip_date: Option<String> = r.get("skip_date");
         if skip_date.as_deref() == Some(day) {
@@ -73,6 +91,8 @@ pub async fn load_report_context(
     let mut latest_by_emp: HashMap<i64, ReportTeamMember> = HashMap::new();
     let mut updates_today = 0usize;
     let mut blockers_today = 0usize;
+    let mut updates_today_by_emp: HashMap<i64, usize> = HashMap::new();
+    let mut blockers_today_by_emp: HashMap<i64, usize> = HashMap::new();
     let mut reported_today: HashSet<i64> = HashSet::new();
 
     for r in updates_rows {
@@ -86,6 +106,8 @@ pub async fn load_report_context(
         if udate == day {
             updates_today += 1;
             blockers_today += blockers.len();
+            *updates_today_by_emp.entry(eid).or_insert(0) += 1;
+            *blockers_today_by_emp.entry(eid).or_insert(0) += blockers.len();
             reported_today.insert(eid);
         }
         latest_by_emp.insert(
@@ -124,11 +146,14 @@ pub async fn load_report_context(
     Ok(ReportContext {
         scoped_ids,
         allowed_names: dir.allowed_names,
+        emp_regions,
         eligible,
         skipped,
         latest_by_emp,
         updates_today,
         blockers_today,
+        updates_today_by_emp,
+        blockers_today_by_emp,
         reported_today,
         incomplete_commitments,
         awaiting_verification,
@@ -141,6 +166,49 @@ pub fn assemble_daily_report(
     ctx: ReportContext,
     insights: Vec<Insight>,
 ) -> DailyReport {
+    let eligible_ids: HashSet<i64> = ctx.eligible.iter().map(|(id, _)| *id).collect();
+    let mut region_buckets: HashMap<String, RegionalActivityBucket> = HashMap::new();
+    let mut unassigned_employees = 0usize;
+
+    for &emp_id in &ctx.scoped_ids {
+        let Some(region_code) = ctx.emp_regions.get(&emp_id).and_then(|r| r.as_ref()) else {
+            unassigned_employees += 1;
+            continue;
+        };
+        let bucket = region_buckets
+            .entry(region_code.clone())
+            .or_insert_with(|| RegionalActivityBucket {
+                region_code: region_code.clone(),
+                employee_count: 0,
+                eligible_count: 0,
+                updates_today: 0,
+                active_blockers: 0,
+                blockers_today: 0,
+            });
+        bucket.employee_count += 1;
+        if eligible_ids.contains(&emp_id) {
+            bucket.eligible_count += 1;
+        }
+        bucket.updates_today += ctx.updates_today_by_emp.get(&emp_id).copied().unwrap_or(0);
+        bucket.blockers_today += ctx.blockers_today_by_emp.get(&emp_id).copied().unwrap_or(0);
+        if let Some(latest) = ctx.latest_by_emp.get(&emp_id) {
+            bucket.active_blockers += latest.blockers.len();
+        }
+    }
+
+    let mut regions: Vec<RegionalActivityBucket> = region_buckets.into_values().collect();
+    regions.sort_by(|a, b| {
+        b.updates_today
+            .cmp(&a.updates_today)
+            .then_with(|| b.employee_count.cmp(&a.employee_count))
+            .then_with(|| a.region_code.cmp(&b.region_code))
+    });
+    let regional_activity = RegionalActivitySummary {
+        distinct_regions: regions.len(),
+        unassigned_employees,
+        regions,
+    };
+
     let not_called_yet: Vec<ReportEmployeeRef> = ctx
         .eligible
         .iter()
@@ -218,6 +286,7 @@ pub fn assemble_daily_report(
         recommended_actions,
         insights,
         team: team_rows,
+        regional_activity,
     }
 }
 

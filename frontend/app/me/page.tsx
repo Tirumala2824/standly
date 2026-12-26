@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 type MyRecord = {
   employee: {
     id: number; name: string; role: string | null; consent: boolean; calling_window_start: string; calling_window_end: string;
-    timezone: string; language: string; skip_date: string | null; skipping_today: boolean;
+    timezone: string; language: string; region_code: string | null; skip_date: string | null; skipping_today: boolean;
   };
   updates: UpdateRow[];
   commitments: Commitment[];
@@ -80,8 +80,10 @@ export default async function MyStandlyPage() {
           <dd className="mono">{e.calling_window_start}–{e.calling_window_end} · {e.timezone}</dd>
           <dt>Language</dt>
           <dd>{e.language}</dd>
+          <dt>Region</dt>
+          <dd className="mono">{e.region_code ?? "Not set"}</dd>
         </dl>
-        <SelfService consent={e.consent} skipping={e.skipping_today} />
+        <SelfService consent={e.consent} skipping={e.skipping_today} regionCode={e.region_code} />
       </section>
 
       <div className="call-split">

@@ -1,7 +1,7 @@
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AppError, AppResult, AuthUser, CreateEmployeeRequest, Employee, EmployeeCallSummary,
-    EmployeeLastCall, UpdateEmployeeRequest,
+    validate_region_code, AppError, AppResult, AuthUser, CreateEmployeeRequest, Employee,
+    EmployeeCallSummary, EmployeeLastCall, UpdateEmployeeRequest,
 };
 
 use crate::{db::audit_log, map_sqlx_err, rbac};
@@ -40,6 +40,7 @@ pub async fn shape_employee(pool: &SqlitePool, emp_id: i64, today: &str) -> AppR
         calling_window_end: r.get("calling_window_end"),
         timezone: r.get("timezone"),
         language: r.get("language"),
+        region_code: r.get("region_code"),
         skipping_today: skip_date.as_deref() == Some(today),
         skip_date,
         consent_updated_at: r.get("consent_updated_at"),
@@ -60,9 +61,10 @@ pub async fn create_employee(
             "valid name and phone are required".into(),
         ));
     }
+    let region_code = validate_region_code(body.region_code.as_deref())?;
     let res = sqlx::query(
-        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language, consent_updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language, region_code, consent_updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
     )
     .bind(body.team_id)
     .bind(body.name.trim())
@@ -73,6 +75,7 @@ pub async fn create_employee(
     .bind(&body.calling_window_end)
     .bind(&body.timezone)
     .bind(&body.language)
+    .bind(&region_code)
     .execute(pool)
     .await
     .map_err(map_sqlx_err)?;
@@ -234,6 +237,15 @@ pub async fn edit_employee(
     if let Some(ref v) = body.language {
         sqlx::query("UPDATE employees SET language = ? WHERE id = ?")
             .bind(v)
+            .bind(emp_id)
+            .execute(pool)
+            .await
+            .map_err(map_sqlx_err)?;
+    }
+    if let Some(ref raw_region) = body.region_code {
+        let validated = validate_region_code(raw_region.as_deref())?;
+        sqlx::query("UPDATE employees SET region_code = ? WHERE id = ?")
+            .bind(&validated)
             .bind(emp_id)
             .execute(pool)
             .await
