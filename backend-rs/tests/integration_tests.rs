@@ -1842,7 +1842,7 @@ async fn test_voice_provider_live_call_sync_and_context_population() {
     assert_eq!(status_body["provider"], "bolna");
     assert_eq!(status_body["mode"], "live");
     assert_eq!(status_body["configured"], true);
-    assert_eq!(status_body["config_source"], "connector");
+    assert_eq!(status_body["configSource"], "connector");
 
     // Seed two employees + coordination records (promise, actions, teammate blocker update)
     let rahul_id: i64 = sqlx::query(
