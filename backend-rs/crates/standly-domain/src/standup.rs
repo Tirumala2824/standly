@@ -226,6 +226,9 @@ pub struct Commitment {
     pub verification_label: Option<String>,
     pub blocker: Option<String>,
     pub source_update_id: Option<i64>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub source_call_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

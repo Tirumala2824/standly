@@ -46,6 +46,11 @@ class DependencyDetectionSkill(Skill):
         names = {int(k): str(v) for k, v in names_raw.items()}
         as_of = payload.get("as_of") or (max(u["update_date"] for u in updates) if updates else "2026-01-01")
         window_days = int(payload.get("window_days") or (config or {}).get("window_days", dependencies.WINDOW_DAYS))
-        insights = dependencies.detect(updates, names, as_of=as_of, window_days=window_days)
-        graph = dependencies.graph(updates, names, as_of=as_of, window_days=window_days)
+        latest_by_emp = dependencies._latest_in_window(updates, as_of, window_days)
+        insights = dependencies.detect(
+            updates, names, as_of=as_of, window_days=window_days, latest_by_emp=latest_by_emp
+        )
+        graph = dependencies.graph(
+            updates, names, as_of=as_of, window_days=window_days, latest_by_emp=latest_by_emp
+        )
         return {"insights": insights, "graph": graph}

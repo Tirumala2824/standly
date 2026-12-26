@@ -14,10 +14,18 @@ WINDOW_DAYS = 3
 def _latest_in_window(updates: list[dict[str, Any]], as_of: str, window_days: int) -> dict[int, dict[str, Any]]:
     cutoff = (date.fromisoformat(as_of) - timedelta(days=window_days)).isoformat()
     latest: dict[int, dict[str, Any]] = {}
-    for u in sorted(updates, key=lambda r: (r["update_date"], r["id"])):
-        if cutoff <= u["update_date"] <= as_of:
-            latest[int(u["employee_id"])] = u
-    return latest
+    for u in updates:
+        udate = u["update_date"]
+        if cutoff <= udate <= as_of:
+            eid = int(u["employee_id"])
+            cur = latest.get(eid)
+            if cur is None or (udate, u["id"]) >= (cur["update_date"], cur["id"]):
+                latest[eid] = u
+    if len(latest) <= 1:
+        return latest
+    # Sort only the small per-employee map (<= number of employees) to preserve
+    # exact deterministic insertion order matching (update_date, id).
+    return dict(sorted(latest.items(), key=lambda kv: (kv[1]["update_date"], kv[1]["id"])))
 
 
 def _subject_for(item: str, mention: people.Mention, names: dict[int, str]) -> str:
@@ -33,23 +41,31 @@ def edges(
     as_of: str | None = None,
     window_days: int = WINDOW_DAYS,
     aliases: list[tuple[str, int, int | None]] | None = None,
+    latest_by_emp: dict[int, dict[str, Any]] | None = None,
 ) -> tuple[dict[tuple[int, int], list[dict[str, Any]]], dict[tuple[int, str], dict[str, Any]]]:
-    if not updates:
+    if latest_by_emp is not None:
+        latest = latest_by_emp
+    else:
+        if not updates:
+            return {}, {}
+        as_of = as_of or max(u["update_date"] for u in updates)
+        latest = _latest_in_window(updates, as_of, window_days)
+    if not latest:
         return {}, {}
-    as_of = as_of or max(u["update_date"] for u in updates)
-    latest = _latest_in_window(updates, as_of, window_days)
     resolved: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
     ambiguous: dict[tuple[int, str], dict[str, Any]] = {}
     for emp_id, u in latest.items():
         for item in list(u.get("blockers", [])) + list(u.get("dependencies", [])):
             for m in people.resolve(item, names, emp_id, aliases):
-                ev = {
+                ev: dict[str, Any] = {
                     "update_id": u["id"],
                     "employee": names[emp_id],
                     "update_date": u["update_date"],
                     "quote": item,
                     "subject": _subject_for(item, m, names),
                 }
+                if u.get("call_id") is not None:
+                    ev["call_id"] = u["call_id"]
                 if m.ambiguous:
                     entry = ambiguous.setdefault((emp_id, m.text.lower()), {"candidates": m.candidates, "evidence": []})
                     entry["evidence"].append(ev)
@@ -74,8 +90,11 @@ def detect(
     as_of: str | None = None,
     window_days: int = WINDOW_DAYS,
     aliases: list[tuple[str, int, int | None]] | None = None,
+    latest_by_emp: dict[int, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    resolved, ambiguous = edges(updates, names, as_of, window_days, aliases)
+    resolved, ambiguous = edges(
+        updates, names, as_of, window_days, aliases, latest_by_emp=latest_by_emp
+    )
     results: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
     for (a, b), forward in resolved.items():
@@ -154,8 +173,11 @@ def graph(
     as_of: str,
     window_days: int = WINDOW_DAYS,
     aliases: list[tuple[str, int, int | None]] | None = None,
+    latest_by_emp: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    resolved, _ = edges(updates, names, as_of, window_days, aliases)
+    resolved, _ = edges(
+        updates, names, as_of, window_days, aliases, latest_by_emp=latest_by_emp
+    )
     node_ids = sorted({i for pair in resolved for i in pair})
     out_edges = []
     for (a, b), evidence in sorted(resolved.items()):
