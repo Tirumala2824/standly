@@ -37,6 +37,8 @@ export default async function AccountsPage() {
 
   const activeCount = acctRes.accounts.filter((a) => a.active).length;
 
+  const canManageTeam = hasPermission(session.permissions, "team:manage");
+
   return (
     <div className="stack-lg">
       <header className="hero-panel">
@@ -62,6 +64,7 @@ export default async function AccountsPage() {
         accounts={acctRes.accounts}
         roles={roleRes.roles}
         currentUserId={session.accountId}
+        canManageTeam={canManageTeam}
       />
 
       <SessionManager sessions={sessRes.sessions} />

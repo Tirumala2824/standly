@@ -1,8 +1,11 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { errorText, patchJSON } from "@/lib/api";
 import CallButton from "./CallButton";
 import DataTableContainer from "./DataTableContainer";
+import type { UnlinkedAccountOption } from "./EmployeeForm";
 import FilterPillGroup from "./FilterPillGroup";
 import { RoleTag } from "./Tags";
 import type { DirectoryUser, HiddenRoleReport, RoleCoverageItem } from "@/lib/rbac";
@@ -12,15 +15,48 @@ export default function TeamRoster({
   roleCoverage,
   hiddenRoles,
   canInitiateCall,
+  canManageTeam = false,
+  unlinkedAccounts = [],
 }: {
   users: DirectoryUser[];
   roleCoverage: RoleCoverageItem[];
   hiddenRoles: HiddenRoleReport[];
   canInitiateCall: boolean;
+  canManageTeam?: boolean;
+  unlinkedAccounts?: UnlinkedAccountOption[];
 }) {
+  const router = useRouter();
   const [roleFilter, setRoleFilter] = useState("all");
   const [teamFilter, setTeamFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [linkingEmpId, setLinkingEmpId] = useState<number | null>(null);
+  const [editingLinkEmpId, setEditingLinkEmpId] = useState<number | null>(null);
+  const [selectedLinkAccount, setSelectedLinkAccount] = useState<Record<number, string>>({});
+  const [linkMsg, setLinkMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  async function onLinkAccount(empId: number) {
+    const accountId = selectedLinkAccount[empId];
+    if (!accountId) return;
+    setLinkingEmpId(empId);
+    setLinkMsg(null);
+    try {
+      const res = await patchJSON(`/api/employees/${empId}`, { account_id: accountId });
+      if (!res.ok) {
+        setLinkMsg({ kind: "err", text: errorText(res.data, "Could not link account") });
+        return;
+      }
+      setLinkMsg({ kind: "ok", text: "Linked login account to engineer profile." });
+      setEditingLinkEmpId(null);
+      setSelectedLinkAccount((prev) => {
+        const next = { ...prev };
+        delete next[empId];
+        return next;
+      });
+      router.refresh();
+    } finally {
+      setLinkingEmpId(null);
+    }
+  }
 
   const visibleRoleTabs = useMemo(
     () => roleCoverage.filter((r) => r.visibleCount > 0),
@@ -99,6 +135,10 @@ export default function TeamRoster({
         />
       )}
 
+      {linkMsg ? (
+        <div className={linkMsg.kind === "err" ? "callout-warn" : "callout-dashed"}>{linkMsg.text}</div>
+      ) : null}
+
       <section className="panel">
         <DataTableContainer
           label="Team roster"
@@ -117,6 +157,60 @@ export default function TeamRoster({
               <td>
                 <div className="cell-name">{u.name}</div>
                 {u.email ? <div className="cell-sub">{u.email}</div> : null}
+                {canManageTeam && u.backendEmployeeId && !u.accountId && unlinkedAccounts.length > 0 ? (
+                  editingLinkEmpId === u.backendEmployeeId ? (
+                    <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <select
+                        aria-label={`Link account for ${u.name}`}
+                        value={selectedLinkAccount[u.backendEmployeeId] ?? ""}
+                        disabled={linkingEmpId === u.backendEmployeeId}
+                        onChange={(e) =>
+                          setSelectedLinkAccount((prev) => ({
+                            ...prev,
+                            [u.backendEmployeeId as number]: e.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">Select account…</option>
+                        {unlinkedAccounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} ({a.email})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-ink"
+                        disabled={
+                          linkingEmpId === u.backendEmployeeId ||
+                          !selectedLinkAccount[u.backendEmployeeId]
+                        }
+                        onClick={() => void onLinkAccount(u.backendEmployeeId as number)}
+                      >
+                        {linkingEmpId === u.backendEmployeeId ? "Saving…" : "Save"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={linkingEmpId === u.backendEmployeeId}
+                        onClick={() => setEditingLinkEmpId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ padding: "2px 8px", fontSize: 12 }}
+                        onClick={() => setEditingLinkEmpId(u.backendEmployeeId as number)}
+                      >
+                        Link account
+                      </button>
+                    </div>
+                  )
+                ) : null}
               </td>
               <td>
                 <RoleTag label={u.roleLabel} tone={u.roleTone} />

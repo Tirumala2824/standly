@@ -1,3 +1,4 @@
+use chrono::NaiveTime;
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
     AppError, AppResult, AuthUser, CreateEmployeeRequest, Employee, EmployeeCallSummary,
@@ -5,6 +6,60 @@ use standly_domain::{
 };
 
 use crate::{db::audit_log, map_sqlx_err, rbac};
+
+pub fn validate_calling_window(start: &str, end: &str) -> AppResult<()> {
+    let start_trimmed = start.trim();
+    let end_trimmed = end.trim();
+    let s = NaiveTime::parse_from_str(start_trimmed, "%H:%M").map_err(|_| {
+        AppError::Unprocessable("Invalid calling window start time; expected HH:MM".into())
+    })?;
+    let e = NaiveTime::parse_from_str(end_trimmed, "%H:%M").map_err(|_| {
+        AppError::Unprocessable("Invalid calling window end time; expected HH:MM".into())
+    })?;
+    if s >= e {
+        return Err(AppError::Unprocessable(
+            "Calling window start time must be earlier than end time".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn validate_account_link(
+    pool: &SqlitePool,
+    raw_account_id: &str,
+    exclude_emp_id: Option<i64>,
+) -> AppResult<String> {
+    let account_id = raw_account_id.trim();
+    if account_id.is_empty() {
+        return Err(AppError::Unprocessable("account_id cannot be empty".into()));
+    }
+    let acc_row = sqlx::query("SELECT active FROM auth_accounts WHERE id = ?")
+        .bind(account_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(map_sqlx_err)?
+        .ok_or_else(|| AppError::Unprocessable(format!("Account '{account_id}' does not exist")))?;
+    if acc_row.get::<i64, _>("active") == 0 {
+        return Err(AppError::Unprocessable(format!(
+            "Account '{account_id}' is inactive and cannot be linked"
+        )));
+    }
+    let existing_emp: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM employees WHERE account_id = ? AND (? IS NULL OR id != ?) LIMIT 1",
+    )
+    .bind(account_id)
+    .bind(exclude_emp_id)
+    .bind(exclude_emp_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+    if existing_emp.is_some() {
+        return Err(AppError::Conflict(format!(
+            "Account '{account_id}' is already linked to another employee"
+        )));
+    }
+    Ok(account_id.to_string())
+}
 
 pub async fn shape_employee(pool: &SqlitePool, emp_id: i64, today: &str) -> AppResult<Employee> {
     let r = sqlx::query("SELECT * FROM employees WHERE id = ?")
@@ -31,6 +86,7 @@ pub async fn shape_employee(pool: &SqlitePool, emp_id: i64, today: &str) -> AppR
     Ok(Employee {
         id: emp_id,
         team_id: r.get("team_id"),
+        account_id: r.get("account_id"),
         name: r.get("name"),
         phone: r.get("phone"),
         team: rbac::parse_team(role.as_deref()),
@@ -60,17 +116,24 @@ pub async fn create_employee(
             "valid name and phone are required".into(),
         ));
     }
+    validate_calling_window(&body.calling_window_start, &body.calling_window_end)?;
+    let linked_account_id = match body.account_id.as_deref().map(str::trim) {
+        Some(aid) if !aid.is_empty() => Some(validate_account_link(pool, aid, None).await?),
+        _ => None,
+    };
+
     let res = sqlx::query(
-        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language, consent_updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+        "INSERT INTO employees (team_id, account_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language, consent_updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
     )
     .bind(body.team_id)
+    .bind(linked_account_id.as_deref())
     .bind(body.name.trim())
     .bind(body.phone.trim())
     .bind(&body.role)
     .bind(if body.consent { 1 } else { 0 })
-    .bind(&body.calling_window_start)
-    .bind(&body.calling_window_end)
+    .bind(body.calling_window_start.trim())
+    .bind(body.calling_window_end.trim())
     .bind(&body.timezone)
     .bind(&body.language)
     .execute(pool)
@@ -92,6 +155,17 @@ pub async fn create_employee(
         None,
     )
     .await;
+    if let Some(ref aid) = linked_account_id {
+        audit_log(
+            pool,
+            &user.name,
+            "account_employee_linked",
+            "employee",
+            Some(&id_str),
+            Some(&format!("account_id={aid}")),
+        )
+        .await;
+    }
     shape_employee(pool, id, today).await
 }
 
@@ -157,6 +231,24 @@ pub async fn edit_employee(
     user.require_permission("team:manage")?;
     let before = shape_employee(pool, emp_id, today).await?;
 
+    if body.calling_window_start.is_some() || body.calling_window_end.is_some() {
+        let next_start = body
+            .calling_window_start
+            .as_deref()
+            .unwrap_or(&before.calling_window_start);
+        let next_end = body
+            .calling_window_end
+            .as_deref()
+            .unwrap_or(&before.calling_window_end);
+        validate_calling_window(next_start, next_end)?;
+    }
+
+    let next_account_link: Option<Option<String>> = match body.account_id.as_deref() {
+        Some(raw) if raw.trim().is_empty() => Some(None),
+        Some(raw) => Some(Some(validate_account_link(pool, raw, Some(emp_id)).await?)),
+        None => None,
+    };
+
     if let Some(ref v) = body.name {
         sqlx::query("UPDATE employees SET name = ? WHERE id = ?")
             .bind(v.trim())
@@ -180,6 +272,42 @@ pub async fn edit_employee(
             .execute(pool)
             .await
             .map_err(map_sqlx_err)?;
+    }
+    if let Some(ref link_opt) = next_account_link {
+        sqlx::query("UPDATE employees SET account_id = ? WHERE id = ?")
+            .bind(link_opt.as_deref())
+            .bind(emp_id)
+            .execute(pool)
+            .await
+            .map_err(map_sqlx_err)?;
+        if before.account_id != *link_opt {
+            let id_str = emp_id.to_string();
+            match link_opt {
+                Some(aid) => {
+                    audit_log(
+                        pool,
+                        &user.name,
+                        "account_employee_linked",
+                        "employee",
+                        Some(&id_str),
+                        Some(&format!("account_id={aid}")),
+                    )
+                    .await;
+                }
+                None => {
+                    let prev = before.account_id.as_deref().unwrap_or("");
+                    audit_log(
+                        pool,
+                        &user.name,
+                        "account_employee_unlinked",
+                        "employee",
+                        Some(&id_str),
+                        Some(&format!("previous_account_id={prev}")),
+                    )
+                    .await;
+                }
+            }
+        }
     }
     if let Some(v) = body.consent {
         sqlx::query(
@@ -209,7 +337,7 @@ pub async fn edit_employee(
     }
     if let Some(ref v) = body.calling_window_start {
         sqlx::query("UPDATE employees SET calling_window_start = ? WHERE id = ?")
-            .bind(v)
+            .bind(v.trim())
             .bind(emp_id)
             .execute(pool)
             .await
@@ -217,7 +345,7 @@ pub async fn edit_employee(
     }
     if let Some(ref v) = body.calling_window_end {
         sqlx::query("UPDATE employees SET calling_window_end = ? WHERE id = ?")
-            .bind(v)
+            .bind(v.trim())
             .bind(emp_id)
             .execute(pool)
             .await

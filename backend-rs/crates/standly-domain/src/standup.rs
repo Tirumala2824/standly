@@ -311,6 +311,7 @@ pub struct EmployeeLastCall {
 pub struct Employee {
     pub id: i64,
     pub team_id: i64,
+    pub account_id: Option<String>,
     pub name: String,
     pub phone: String,
     pub role: Option<String>,
@@ -332,6 +333,8 @@ pub struct CreateEmployeeRequest {
     pub name: String,
     pub phone: String,
     pub role: Option<String>,
+    #[serde(default)]
+    pub account_id: Option<String>,
     #[serde(default = "default_team_id")]
     pub team_id: i64,
     #[serde(default)]
@@ -367,6 +370,8 @@ pub struct UpdateEmployeeRequest {
     pub name: Option<String>,
     pub phone: Option<String>,
     pub role: Option<String>,
+    #[serde(default)]
+    pub account_id: Option<String>,
     pub consent: Option<bool>,
     pub calling_window_start: Option<String>,
     pub calling_window_end: Option<String>,

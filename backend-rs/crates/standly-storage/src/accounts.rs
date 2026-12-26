@@ -5,7 +5,7 @@ use standly_domain::{
 };
 use uuid::Uuid;
 
-use crate::{db::audit_log, map_sqlx_err, password, sessions};
+use crate::{db::audit_log, employees::validate_calling_window, map_sqlx_err, password, sessions};
 
 fn require_account_admin(user: &AuthUser) -> AppResult<()> {
     if user.has_permission("accounts:manage") || user.has_permission("roles:manage") {
@@ -20,8 +20,11 @@ fn require_account_admin(user: &AuthUser) -> AppResult<()> {
 
 pub async fn fetch_account(pool: &SqlitePool, id: &str) -> AppResult<AccountView> {
     let r = sqlx::query(
-        "SELECT id, name, email, title, team, role_id, active, source, created_at, updated_at
-         FROM auth_accounts WHERE id = ?",
+        "SELECT a.id, a.name, a.email, a.title, a.team, a.role_id, a.active, a.source,
+                a.created_at, a.updated_at, e.id AS linked_employee_id, e.name AS linked_employee_name
+         FROM auth_accounts a
+         LEFT JOIN employees e ON e.account_id = a.id
+         WHERE a.id = ?",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -39,14 +42,19 @@ pub async fn fetch_account(pool: &SqlitePool, id: &str) -> AppResult<AccountView
         source: r.get("source"),
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
+        linked_employee_id: r.get("linked_employee_id"),
+        linked_employee_name: r.get("linked_employee_name"),
     })
 }
 
 pub async fn list_accounts(pool: &SqlitePool, user: &AuthUser) -> AppResult<Vec<AccountView>> {
     require_account_admin(user)?;
     let rows = sqlx::query(
-        "SELECT id, name, email, title, team, role_id, active, source, created_at, updated_at
-         FROM auth_accounts ORDER BY active DESC, created_at DESC",
+        "SELECT a.id, a.name, a.email, a.title, a.team, a.role_id, a.active, a.source,
+                a.created_at, a.updated_at, e.id AS linked_employee_id, e.name AS linked_employee_name
+         FROM auth_accounts a
+         LEFT JOIN employees e ON e.account_id = a.id
+         ORDER BY a.active DESC, a.created_at DESC",
     )
     .fetch_all(pool)
     .await
@@ -65,6 +73,8 @@ pub async fn list_accounts(pool: &SqlitePool, user: &AuthUser) -> AppResult<Vec<
             source: r.get("source"),
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
+            linked_employee_id: r.get("linked_employee_id"),
+            linked_employee_name: r.get("linked_employee_name"),
         })
         .collect())
 }
@@ -75,9 +85,14 @@ pub async fn create_account(
     body: CreateAccountRequest,
 ) -> AppResult<AccountView> {
     require_account_admin(user)?;
+    if body.standup_profile.is_some() {
+        user.require_permission("team:manage")?;
+    }
+
     let name = body.name.trim();
     let email = body.email.trim().to_lowercase();
     let title = body.title.trim();
+    let team = body.team.trim();
     let passcode = body.passcode.trim();
     if name.is_empty() || !email.contains('@') || title.is_empty() {
         return Err(AppError::Unprocessable(
@@ -101,9 +116,31 @@ pub async fn create_account(
         )));
     }
 
+    if let Some(ref profile) = body.standup_profile {
+        if profile.phone.trim().len() < 6 {
+            return Err(AppError::Unprocessable(
+                "valid phone is required for standup profile".into(),
+            ));
+        }
+        validate_calling_window(&profile.calling_window_start, &profile.calling_window_end)?;
+        let team_exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM teams WHERE id = ?")
+            .bind(profile.team_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(map_sqlx_err)?;
+        if team_exists.is_none() {
+            return Err(AppError::Unprocessable(format!(
+                "Team '{}' does not exist",
+                profile.team_id
+            )));
+        }
+    }
+
     let id = format!("acc-{}", &Uuid::new_v4().to_string()[..8]);
     let hash = password::hash_passcode(passcode)
         .map_err(|e| AppError::Internal(format!("password hash failed: {e}")))?;
+
+    let mut tx = pool.begin().await.map_err(map_sqlx_err)?;
 
     sqlx::query(
         "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
@@ -113,12 +150,50 @@ pub async fn create_account(
     .bind(name)
     .bind(&email)
     .bind(title)
-    .bind(body.team.trim())
+    .bind(team)
     .bind(&body.role_id)
     .bind(hash)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(map_sqlx_err)?;
+
+    let created_emp: Option<(i64, bool)> = if let Some(ref profile) = body.standup_profile {
+        let emp_role = profile
+            .role
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| {
+                if team.is_empty() {
+                    title.to_string()
+                } else {
+                    format!("{title} · {team}")
+                }
+            });
+        let res = sqlx::query(
+            "INSERT INTO employees (team_id, account_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language, consent_updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+        )
+        .bind(profile.team_id)
+        .bind(&id)
+        .bind(name)
+        .bind(profile.phone.trim())
+        .bind(&emp_role)
+        .bind(if profile.consent { 1 } else { 0 })
+        .bind(profile.calling_window_start.trim())
+        .bind(profile.calling_window_end.trim())
+        .bind(&profile.timezone)
+        .bind(&profile.language)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+        Some((res.last_insert_rowid(), profile.consent))
+    } else {
+        None
+    };
+
+    tx.commit().await.map_err(map_sqlx_err)?;
 
     audit_log(
         pool,
@@ -129,6 +204,32 @@ pub async fn create_account(
         Some(&format!("role={}", body.role_id)),
     )
     .await;
+
+    if let Some((emp_id, consent)) = created_emp {
+        let emp_id_str = emp_id.to_string();
+        audit_log(
+            pool,
+            &user.name,
+            if consent {
+                "consent_set"
+            } else {
+                "consent_not_given"
+            },
+            "employee",
+            Some(&emp_id_str),
+            None,
+        )
+        .await;
+        audit_log(
+            pool,
+            &user.name,
+            "account_employee_linked",
+            "employee",
+            Some(&emp_id_str),
+            Some(&format!("account_id={id}")),
+        )
+        .await;
+    }
 
     fetch_account(pool, &id).await
 }

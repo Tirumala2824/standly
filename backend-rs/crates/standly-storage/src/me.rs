@@ -6,16 +6,27 @@ use standly_domain::{
 
 use crate::{db::audit_log, map_sqlx_err, updates::row_to_update};
 
-async fn find_self_employee(
+pub async fn find_self_employee(
     pool: &SqlitePool,
     user: &AuthUser,
 ) -> AppResult<sqlx::sqlite::SqliteRow> {
-    sqlx::query("SELECT * FROM employees WHERE lower(name) = lower(?)")
-        .bind(&user.name)
+    if let Some(row) = sqlx::query("SELECT * FROM employees WHERE account_id = ? LIMIT 1")
+        .bind(&user.account_id)
         .fetch_optional(pool)
         .await
         .map_err(map_sqlx_err)?
-        .ok_or_else(|| AppError::NotFound("No engineer record is linked to this account".into()))
+    {
+        return Ok(row);
+    }
+
+    sqlx::query(
+        "SELECT * FROM employees WHERE account_id IS NULL AND lower(name) = lower(?) LIMIT 1",
+    )
+    .bind(&user.name)
+    .fetch_optional(pool)
+    .await
+    .map_err(map_sqlx_err)?
+    .ok_or_else(|| AppError::NotFound("No engineer record is linked to this account".into()))
 }
 
 pub async fn build_self_record(

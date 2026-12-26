@@ -36,6 +36,7 @@ export type DirectoryUser = {
   consent?: boolean;
   callingWindow?: string;
   backendEmployeeId?: number;
+  accountId?: string;
 };
 
 export type HiddenRoleReport = {

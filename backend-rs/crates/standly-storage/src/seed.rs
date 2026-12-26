@@ -170,6 +170,10 @@ pub async fn load_seed_if_exists(
         emp_ids.insert(emp.name.clone(), eid);
     }
 
+    crate::db::backfill_employee_account_links(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+
     let mut updates = data.updates;
     updates.sort_by(|a, b| a.date.cmp(&b.date));
 

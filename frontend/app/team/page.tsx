@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import TeamRoster from "@/components/TeamRoster";
-import EmployeeForm from "@/components/EmployeeForm";
-import { getJSON } from "@/lib/api";
+import EmployeeForm, { type UnlinkedAccountOption } from "@/components/EmployeeForm";
+import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
+import type { AccountView } from "@/lib/types";
 import { RoleTag } from "@/components/Tags";
 
 export const dynamic = "force-dynamic";
@@ -14,10 +15,38 @@ export const metadata: Metadata = {
 
 export default async function TeamPage() {
   const { session, cookieHeader } = await requireSession("/team");
-  const dir = await getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader);
-
   const canAdd = hasPermission(session.permissions, "team:manage");
   const canCall = hasPermission(session.permissions, "calls:initiate");
+  const canListAccounts =
+    hasPermission(session.permissions, "accounts:manage") ||
+    hasPermission(session.permissions, "roles:manage");
+
+  const [dir, acctRes] = await Promise.all([
+    getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
+    canAdd && canListAccounts
+      ? getJSONOr<{ accounts: AccountView[] }>("/api/accounts", cookieHeader, { accounts: [] })
+      : Promise.resolve(null),
+  ]);
+
+  const unlinkedAccounts: UnlinkedAccountOption[] = acctRes
+    ? acctRes.accounts
+        .filter((a) => a.active && !a.linkedEmployeeId)
+        .map((a) => ({
+          id: a.id,
+          name: a.name,
+          email: a.email,
+          title: a.title,
+          team: a.team,
+        }))
+    : dir.visibleUsers
+        .filter((u) => !u.backendEmployeeId && u.accountId && u.email)
+        .map((u) => ({
+          id: u.accountId as string,
+          name: u.name,
+          email: u.email as string,
+          title: u.title,
+          team: u.team,
+        }));
 
   return (
     <div className="stack-lg">
@@ -39,7 +68,7 @@ export default async function TeamPage() {
       {canAdd ? (
         <section className="panel">
           <h2>Add engineer</h2>
-          <EmployeeForm />
+          <EmployeeForm unlinkedAccounts={unlinkedAccounts} />
         </section>
       ) : (
         <div className="callout-dashed">
@@ -55,6 +84,8 @@ export default async function TeamPage() {
           roleCoverage={dir.roleCoverage}
           hiddenRoles={dir.hiddenRoles}
           canInitiateCall={canCall}
+          canManageTeam={canAdd}
+          unlinkedAccounts={unlinkedAccounts}
         />
       )}
     </div>
