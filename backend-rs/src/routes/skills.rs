@@ -26,10 +26,7 @@ async fn list_skills(
 ) -> AppResult<Json<SkillListResponse>> {
     let actor = ActorContext::from_user(&user);
     let rid = request_id.as_ref().map(|Extension(r)| r.0.as_str());
-    let skills = state
-        .ai
-        .list_skills_with_context(Some(&actor), rid)
-        .await?;
+    let skills = state.ai.list_skills_with_context(Some(&actor), rid).await?;
     Ok(Json(SkillListResponse { skills }))
 }
 

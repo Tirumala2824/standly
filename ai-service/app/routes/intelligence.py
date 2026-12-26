@@ -39,7 +39,7 @@ def redact_text(body: RedactRequest) -> RedactResponse:
 @router.post("/extract", response_model=ExtractResponse)
 async def extract_standup(
     body: ExtractRequest,
-    skill_registry: SkillRegistry = Depends(_get_registry),
+    skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
 ) -> ExtractResponse | JSONResponse:
     settings = load_settings()
     payload: dict[str, Any] = {

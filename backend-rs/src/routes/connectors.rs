@@ -103,10 +103,10 @@ async fn enforce_connector_access(
         Some(&format!("action={action} scope_mismatch")),
     )
     .await;
-    Err(AppError::Forbidden(
-        "Forbidden: connector is outside your team or role scope".into(),
+    Err(
+        AppError::Forbidden("Forbidden: connector is outside your team or role scope".into())
+            .into(),
     )
-    .into())
 }
 
 async fn load_connector_row(
@@ -670,10 +670,9 @@ async fn decide_approval(
     enforce_connector_access(&state, &user, &view, "decide_approval").await?;
 
     if body.decision != "approved" && body.decision != "rejected" {
-        return Err(AppError::Unprocessable(
-            "decision must be 'approved' or 'rejected'".into(),
-        )
-        .into());
+        return Err(
+            AppError::Unprocessable("decision must be 'approved' or 'rejected'".into()).into(),
+        );
     }
 
     let res = sqlx::query(
@@ -690,10 +689,9 @@ async fn decide_approval(
     .await?;
 
     if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(
-            "approval request not found or already decided".into(),
-        )
-        .into());
+        return Err(
+            AppError::NotFound("approval request not found or already decided".into()).into(),
+        );
     }
 
     audit_log(

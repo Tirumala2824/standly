@@ -192,7 +192,7 @@ class Skill(ABC):
 
     async def init(self) -> None:
         """Optional startup lifecycle hook invoked during FastAPI lifespan startup."""
-        return None
+        return
 
     async def health_check(self) -> bool | dict[str, Any]:
         """Optional readiness/health hook returning a boolean or dict with a 'healthy' key."""
@@ -200,7 +200,7 @@ class Skill(ABC):
 
     async def shutdown(self) -> None:
         """Optional teardown lifecycle hook invoked during FastAPI lifespan shutdown."""
-        return None
+        return
 
 
 class SkillRegistry:
@@ -320,7 +320,7 @@ class SkillRegistry:
                 continue
             try:
                 await _invoke_maybe_async(skill.shutdown)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "skill_shutdown_failed skill_id=%s error_type=%s",
                     skill_id,
@@ -356,7 +356,7 @@ class SkillRegistry:
                 healthy = False
                 extra = {"reason": "health_check_timeout"}
                 logger.warning("skill_health_timeout skill_id=%s", skill_id)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 healthy = False
                 extra = {"reason": type(exc).__name__}
                 logger.warning(

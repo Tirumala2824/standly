@@ -11,7 +11,8 @@ import jsonschema
 import mcp.types as mcp_types
 from mcp.server.lowlevel import Server
 
-from .skills import SkillError, SkillNotFoundError, SkillRegistry, registry as default_registry
+from .skills import SkillError, SkillNotFoundError, SkillRegistry
+from .skills import registry as default_registry
 
 logger = logging.getLogger("standly.ai.mcp")
 

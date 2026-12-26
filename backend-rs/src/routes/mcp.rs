@@ -378,7 +378,10 @@ async fn persist_discovery(
     Ok(())
 }
 
-async fn list_servers(State(state): State<AppState>, ApiAuthUser(user): ApiAuthUser) -> AppResult<Json<Value>> {
+async fn list_servers(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
     let rows = sqlx::query("SELECT id FROM mcp_servers ORDER BY created_at DESC")
         .fetch_all(&state.pool)
@@ -473,10 +476,7 @@ async fn create_server(
     user.require_permission("connectors:manage")?;
     let name = body.name.trim();
     if name.is_empty() {
-        return Err(AppError::Unprocessable(
-            "MCP server name is required".into(),
-        )
-        .into());
+        return Err(AppError::Unprocessable("MCP server name is required".into()).into());
     }
     let transport = body.transport.trim().to_lowercase();
     validate_server_fields(

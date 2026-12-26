@@ -52,8 +52,8 @@ def _enforce_skill_permissions(actor: ActorContext | None, required_permissions:
 
 @router.get("", response_model=list[SkillMetadata])
 def list_skills(
-    _actor: ActorContext | None = Depends(verify_actor_context),
-    skill_registry: SkillRegistry = Depends(_get_registry),
+    _actor: ActorContext | None = Depends(verify_actor_context),  # noqa: B008
+    skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
 ) -> list[SkillMetadata]:
     return skill_registry.list_metadata()
 
@@ -61,8 +61,8 @@ def list_skills(
 @router.get("/{skill_id}", response_model=SkillMetadata)
 def describe_skill(
     skill_id: str,
-    _actor: ActorContext | None = Depends(verify_actor_context),
-    skill_registry: SkillRegistry = Depends(_get_registry),
+    _actor: ActorContext | None = Depends(verify_actor_context),  # noqa: B008
+    skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
 ) -> SkillMetadata:
     _validate_skill_id(skill_id)
     try:
@@ -75,8 +75,8 @@ def describe_skill(
 async def execute_skill(
     skill_id: str,
     body: SkillExecuteRequest,
-    actor: ActorContext | None = Depends(verify_actor_context),
-    skill_registry: SkillRegistry = Depends(_get_registry),
+    actor: ActorContext | None = Depends(verify_actor_context),  # noqa: B008
+    skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
 ) -> SkillExecuteResponse | JSONResponse:
     _validate_skill_id(skill_id)
     try:

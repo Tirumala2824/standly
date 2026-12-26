@@ -56,9 +56,7 @@ async fn my_check_in(
         .bind(&user.name)
         .fetch_optional(&state.pool)
         .await?
-        .ok_or_else(|| {
-            AppError::NotFound("No engineer record is linked to this account".into())
-        })?;
+        .ok_or_else(|| AppError::NotFound("No engineer record is linked to this account".into()))?;
     let emp_id: i64 = emp.get("id");
     let emp_name: String = emp.get("name");
     let today = state.config.today_ist();

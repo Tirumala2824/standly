@@ -155,11 +155,9 @@ async fn handle_voice_webhook(
     body: Bytes,
 ) -> AppResult<Json<WebhookResultResponse>> {
     let Some(candidates) = resolve_webhook_voice_providers(&state, &provider_name).await else {
-        return Err(AppError::NotFound(format!(
-            "unknown voice provider '{}'",
-            provider_name
-        ))
-        .into());
+        return Err(
+            AppError::NotFound(format!("unknown voice provider '{}'", provider_name)).into(),
+        );
     };
 
     let client_ip = extract_client_ip(&headers, state.config.proxy_hops);
@@ -168,10 +166,7 @@ async fn handle_voice_webhook(
         .find(|p| p.verify_webhook(&headers, &body, Some(client_ip.as_str())));
 
     let Some(voice_provider) = authed_provider else {
-        return Err(AppError::Unauthorized(
-            "invalid or missing webhook credentials".into(),
-        )
-        .into());
+        return Err(AppError::Unauthorized("invalid or missing webhook credentials".into()).into());
     };
 
     let payload: Value = serde_json::from_slice(&body)

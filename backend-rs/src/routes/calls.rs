@@ -95,9 +95,10 @@ async fn initiate(
     let cw_end: String = emp.get("calling_window_end");
     let tz: String = emp.get("timezone");
     if !check_calling_window(state.config.now_ist(), &cw_start, &cw_end, &tz) {
-        return Err(
-            AppError::Conflict(format!("outside calling window {cw_start}-{cw_end} ({tz})")).into(),
-        );
+        return Err(AppError::Conflict(format!(
+            "outside calling window {cw_start}-{cw_end} ({tz})"
+        ))
+        .into());
     }
 
     let context = standly_storage::calls::build_call_context(&state.pool, body.employee_id).await?;
@@ -261,12 +262,8 @@ async fn sync_calls(
                 )
                 .await?;
 
-                standly_storage::webhooks::set_webhook_result(
-                    &state.pool,
-                    &event_key,
-                    ingest_res,
-                )
-                .await;
+                standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, ingest_res)
+                    .await;
 
                 let processed_update = ingest_res == "processed";
                 let has_transcript = exec_status
