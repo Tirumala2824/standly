@@ -51,3 +51,25 @@ def test_evidence_is_not_repeated_when_name_appears_in_blocker_and_dependency():
     out = detect(updates, NAMES)
     ids = [e["update_id"] for e in out[0]["evidence"]]
     assert sorted(ids) == [10, 11]
+
+
+def test_ambiguous_first_name_and_alias_resolution_in_detect():
+    names = {1: "Rahul Mehta", 2: "Priya Nair", 3: "Priya Sharma"}
+    updates = [
+        upd(10, 1, "2026-12-16", ["Waiting on Priya for API specs."]),
+        upd(11, 2, "2026-12-16", ["Waiting on Priya for design review."]),
+    ]
+    # Without aliases: Rahul's mention of Priya is ambiguous; Priya Nair's mention resolves to Priya Sharma.
+    out = detect(updates, names)
+    kinds = {d["subject_key"]: d["kind"] for d in out}
+    assert kinds["ambiguous:1:priya"] == "ambiguous_dependency"
+    assert kinds["oneway:2:3"] == "one_way_dependency"
+
+    # With a speaker-specific alias for Rahul -> Priya Nair, ambiguity resolves into a one-way edge.
+    out_aliased = detect(updates, names, aliases=[("Priya", 2, 1)])
+    kinds_aliased = {d["subject_key"]: d["kind"] for d in out_aliased}
+    assert kinds_aliased == {
+        "oneway:1:2": "one_way_dependency",
+        "oneway:2:3": "one_way_dependency",
+    }
+

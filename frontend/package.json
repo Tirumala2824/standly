@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start -p 3000",
     "lint": "eslint",
+    "generate:types": "openapi-typescript ../contracts/openapi.json -o lib/generated/openapi.ts",
     "test:rbac": "node scripts/verify-rbac.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
@@ -24,6 +25,7 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.0",
     "eslint-config-next": "16.5.3",
+    "openapi-typescript": "^7.13.0",
     "typescript": "^5.9.3"
   }
 }
