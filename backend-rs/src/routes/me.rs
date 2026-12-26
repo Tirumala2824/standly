@@ -43,6 +43,8 @@ struct CheckInIn {
     today_plan: String,
     #[serde(default)]
     blockers: Vec<String>,
+    #[serde(default)]
+    dependencies: Vec<String>,
     call_id: Option<i64>,
     previous_commitment_status: Option<String>,
 }
@@ -77,6 +79,13 @@ async fn my_check_in(
         .filter(|b| !b.is_empty())
         .collect();
 
+    let dependencies: Vec<String> = body
+        .dependencies
+        .into_iter()
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty())
+        .collect();
+
     let prev_status = body
         .previous_commitment_status
         .as_deref()
@@ -104,11 +113,11 @@ async fn my_check_in(
         let method: String = row.get("extraction_method");
         let detail = if method == "text_checkin" {
             format!(
-                "You already submitted a text check-in for today (update #{existing_id}). Edit it via PATCH /api/updates/{existing_id}."
+                "You already submitted a text check-in for today (update #{existing_id}). You can edit today's update in My Standly."
             )
         } else {
             format!(
-                "A completed voice standup update already exists for today (update #{existing_id}). Edit it via PATCH /api/updates/{existing_id}."
+                "A completed voice standup update already exists for today (update #{existing_id}). You can edit today's update in My Standly."
             )
         };
         return Err(AppError::Conflict(detail).into());
@@ -133,11 +142,12 @@ async fn my_check_in(
     }
 
     let blockers_json = serde_json::to_string(&blockers).unwrap_or_else(|_| "[]".into());
+    let dependencies_json = serde_json::to_string(&dependencies).unwrap_or_else(|_| "[]".into());
     let res = sqlx::query(
         "INSERT INTO updates (
             employee_id, call_id, update_date, yesterday_update, previous_commitment_status,
             today_plan, blockers, dependencies, uncertain_dependencies, extraction_method
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 'text_checkin')",
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 'text_checkin')",
     )
     .bind(emp_id)
     .bind(body.call_id)
@@ -146,6 +156,7 @@ async fn my_check_in(
     .bind(prev_status)
     .bind(&today_plan)
     .bind(&blockers_json)
+    .bind(&dependencies_json)
     .execute(&state.pool)
     .await?;
 
@@ -177,7 +188,7 @@ async fn my_check_in(
             "previous_commitment_status": prev_status,
             "today_plan": today_plan,
             "blockers": blockers,
-            "dependencies": [],
+            "dependencies": dependencies,
             "uncertain_dependencies": [],
             "extraction_method": "text_checkin",
             "corrected": false,

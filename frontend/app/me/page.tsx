@@ -120,7 +120,7 @@ export default async function MyStandlyPage() {
         </section>
       </div>
 
-      <section className="panel">
+      <section id="your-updates" className="panel">
         <div className="panel-head"><h2>Your updates</h2><span className="count">{rec.updates.length}</span></div>
         {rec.updates.length === 0 ? <div className="empty-box">No updates yet.</div> : (
           <ul className="side-list">

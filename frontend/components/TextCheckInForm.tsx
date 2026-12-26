@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
@@ -24,9 +25,13 @@ export default function TextCheckInForm({
   const [open, setOpen] = useState(defaultOpen);
   const [pending, start] = useTransition();
   const [yesterday, setYesterday] = useState("");
+  const [previousCommitmentStatus, setPreviousCommitmentStatus] = useState("unknown");
   const [todayPlan, setTodayPlan] = useState("");
   const [blockers, setBlockers] = useState("");
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [dependencies, setDependencies] = useState("");
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string; conflict?: boolean } | null>(
+    null
+  );
 
   if (!open) {
     return (
@@ -53,11 +58,24 @@ export default function TextCheckInForm({
       setMsg(null);
       const res = await postJSON("/api/me/check-in", {
         yesterday_update: y,
+        previous_commitment_status: previousCommitmentStatus,
         today_plan: t,
         blockers: splitLines(blockers),
+        dependencies: splitLines(dependencies),
         call_id: callId ?? null,
       });
       if (!res.ok) {
+        if (res.status === 409) {
+          setMsg({
+            kind: "err",
+            text: errorText(
+              res.data,
+              "You already have an update for today. You can edit it in My Standly."
+            ),
+            conflict: true,
+          });
+          return;
+        }
         setMsg({
           kind: "err",
           text: errorText(res.data, "Could not submit text standup"),
@@ -65,8 +83,10 @@ export default function TextCheckInForm({
         return;
       }
       setYesterday("");
+      setPreviousCommitmentStatus("unknown");
       setTodayPlan("");
       setBlockers("");
+      setDependencies("");
       setMsg({
         kind: "ok",
         text: "Text standup saved. It now appears in your updates and today's daily report.",
@@ -88,6 +108,18 @@ export default function TextCheckInForm({
         />
       </label>
       <label className="field-label">
+        Previous commitment status
+        <select
+          value={previousCommitmentStatus}
+          onChange={(e) => setPreviousCommitmentStatus(e.target.value)}
+        >
+          <option value="unknown">Not sure / not applicable</option>
+          <option value="completed">Completed</option>
+          <option value="partially_completed">Partially completed</option>
+          <option value="not_completed">Not completed</option>
+        </select>
+      </label>
+      <label className="field-label">
         Today&apos;s plan
         <textarea
           rows={2}
@@ -103,7 +135,16 @@ export default function TextCheckInForm({
           rows={2}
           value={blockers}
           onChange={(e) => setBlockers(e.target.value)}
-          placeholder="Any blockers or dependencies?"
+          placeholder="Any blockers?"
+        />
+      </label>
+      <label className="field-label">
+        Dependencies (optional, one per line)
+        <textarea
+          rows={2}
+          value={dependencies}
+          onChange={(e) => setDependencies(e.target.value)}
+          placeholder="Full Name - what"
         />
       </label>
       <div className="side-actions" style={{ marginTop: 0 }}>
@@ -124,6 +165,17 @@ export default function TextCheckInForm({
       {msg ? (
         <div className={`msg ${msg.kind}`} role="status">
           {msg.text}
+          {msg.conflict ? (
+            <>
+              {" "}
+              <Link
+                href="/me#your-updates"
+                style={{ textDecoration: "underline", color: "inherit" }}
+              >
+                Go to your updates
+              </Link>
+            </>
+          ) : null}
         </div>
       ) : null}
     </form>
