@@ -239,7 +239,9 @@ def test_list_endpoints_execute_constant_sql_queries_as_data_grows(tmp_path):
 
     # Query counts must be constant across an 8x increase in dataset size.
     assert counts_by_size[5] == counts_by_size[40]
-    assert counts_by_size[40]["calls"] <= 1
+    # calls_route.history also invokes rbac.build_directory(conn, user) internally
+    # (4 constant queries) in addition to the single batched calls+updates query.
+    assert counts_by_size[40]["calls"] <= 5
     assert counts_by_size[40]["employees"] <= 1
     assert counts_by_size[40]["commitments"] <= 3
     assert counts_by_size[40]["actions"] <= 3

@@ -477,6 +477,22 @@ def require_permission(permission: str):
     return _dep
 
 
+def require_any_permission(*permissions: str):
+    if not permissions:
+        raise ValueError("require_any_permission requires at least one permission")
+
+    def _dep(user: dict[str, Any] = Depends(require_session)) -> dict[str, Any]:
+        if not any(has_permission(user, permission) for permission in permissions):
+            required = " or ".join(f'"{permission}"' for permission in permissions)
+            raise HTTPException(
+                403,
+                f'Forbidden: role "{user["role"]["label"]}" lacks permission {required}',
+            )
+        return user
+
+    return _dep
+
+
 def evaluate_visibility(actor: dict[str, Any], target: dict[str, Any]) -> tuple[bool, str | None]:
     role = actor["role"]
     sees_all_roles = "*" in role["effectiveVisibleRoleIds"]

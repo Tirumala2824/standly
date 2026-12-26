@@ -100,9 +100,10 @@ def record_promises(
     roster = names(conn)
     asks = open_asks(conn, employee_id, update_date)
     aliases = people.load_aliases(conn)
+    matcher = people.PersonMatcher(roster, aliases)
     created: list[int] = []
     for sentence in candidates:
-        mentioned = {m.employee_id for m in people.resolve(sentence, roster, employee_id, aliases) if not m.ambiguous}
+        mentioned = {m.employee_id for m in matcher.resolve(sentence, employee_id) if not m.ambiguous}
         s_toks = tokens(sentence)
         best = None
         for ask in asks:
@@ -114,7 +115,7 @@ def record_promises(
         elif len(mentioned) == 1:
             beneficiary = next(iter(mentioned))
             subject = re.sub(r"^.*?\b(share|send|give|deliver|provide|hand over|publish)\s+(the\s+)?", "", sentence, flags=re.IGNORECASE)
-            subject = DUE.split(people.strip_mentions(subject, people.resolve(subject, roster, employee_id, aliases)))[0]
+            subject = DUE.split(people.strip_mentions(subject, matcher.resolve(subject, employee_id)))[0]
             subject = subject.strip(" .,")
         else:
             continue

@@ -52,7 +52,7 @@ def create_employee(
 
 @router.get("")
 def list_employees(
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_any_permission("team:read_all", "team:read_own")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -107,7 +107,7 @@ def list_employees(
 @router.get("/{emp_id}/calls")
 def employee_calls(
     emp_id: int,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_any_permission("calls:read_all", "calls:read_own")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
