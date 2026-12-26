@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
 import DataTableContainer from "./DataTableContainer";
+import FilterPillGroup from "./FilterPillGroup";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { RoleTag } from "./Tags";
 
@@ -185,48 +186,43 @@ export default function RoleManager({
             </label>
           </div>
 
-          <div>
-            <div className="field-group-label">
-              Permissions <span className="mono">{selectedPerms.length}</span>
-            </div>
-            <div className="filter-pills">
-              {permissionsCatalog.map((p) => (
-                <button
-                  key={p.key}
-                  type="button"
-                  className={`filter-pill${selectedPerms.includes(p.key) ? " active" : ""}`}
-                  onClick={() => toggleItem(selectedPerms, p.key, setSelectedPerms)}
-                >
-                  <span className="mono">{p.key}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <FilterPillGroup
+            as="fieldset"
+            legend={
+              <>
+                Permissions <span className="mono">{selectedPerms.length}</span>
+              </>
+            }
+            items={permissionsCatalog.map((p) => ({
+              id: p.key,
+              label: <span className="mono">{p.key}</span>,
+              pressed: selectedPerms.includes(p.key),
+              onToggle: () => toggleItem(selectedPerms, p.key, setSelectedPerms),
+            }))}
+          />
 
-          <div>
-            <div className="field-group-label">
-              Can see <span className="mono">{visibleRoles.join(", ") || "none"}</span>
-            </div>
-            <div className="filter-pills">
-              <button
-                type="button"
-                className={`filter-pill${visibleRoles.includes("*") ? " active" : ""}`}
-                onClick={() => setVisibleRoles(visibleRoles.includes("*") ? [] : ["*"])}
-              >
-                All roles
-              </button>
-              {roles.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className={`filter-pill${visibleRoles.includes(r.id) ? " active" : ""}`}
-                  onClick={() => toggleItem(visibleRoles.filter((v) => v !== "*"), r.id, setVisibleRoles)}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <FilterPillGroup
+            as="fieldset"
+            legend={
+              <>
+                Can see <span className="mono">{visibleRoles.join(", ") || "none"}</span>
+              </>
+            }
+            items={[
+              {
+                id: "*",
+                label: "All roles",
+                pressed: visibleRoles.includes("*"),
+                onToggle: () => setVisibleRoles(visibleRoles.includes("*") ? [] : ["*"]),
+              },
+              ...roles.map((r) => ({
+                id: r.id,
+                label: r.label,
+                pressed: visibleRoles.includes(r.id),
+                onToggle: () => toggleItem(visibleRoles.filter((v) => v !== "*"), r.id, setVisibleRoles),
+              })),
+            ]}
+          />
 
           <div className="form-actions">
             <button type="submit" className="btn-ink" disabled={busy}>

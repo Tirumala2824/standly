@@ -14,10 +14,22 @@ import {
 import { postJSON } from "./api";
 import type { AgentState } from "./types";
 
+/** Explicit locale wins, then the browser language, then en-US. */
+export function resolveSpeechLocale(explicitLocale?: string): string {
+  const trimmed = explicitLocale?.trim();
+  if (trimmed) return trimmed;
+  if (typeof navigator !== "undefined" && navigator.language?.trim()) {
+    return navigator.language.trim();
+  }
+  return "en-US";
+}
+
 export type UseVoiceOptions = {
   initialState?: AgentState;
   initialProviderMode?: VoiceProviderMode;
   onFinalTranscript: (text: string) => void;
+  /** BCP-47 speech locale for recognition and synthesis; defaults to the browser language. */
+  locale?: string;
 };
 
 export type UseVoiceReturn = {
@@ -100,6 +112,7 @@ export function useVoice({
   initialState = "idle",
   initialProviderMode = "auto",
   onFinalTranscript,
+  locale,
 }: UseVoiceOptions): UseVoiceReturn {
   const [autoSpeak, setAutoSpeak] = useState(true);
 
@@ -143,7 +156,7 @@ export function useVoice({
     ctrl = new VoiceController({
       initialState,
       initialProviderMode,
-      lang: "en-IN",
+      lang: resolveSpeechLocale(locale),
       browserStt,
       serverStt,
       browserTts,

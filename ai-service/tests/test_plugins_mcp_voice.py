@@ -14,8 +14,9 @@ HEADERS = {"X-Standly-Internal-Token": "standly-dev-internal-token"}
 @pytest.fixture(autouse=True)
 def _restore_registries():
     yield
-    skill_registry.discover_builtins()
-    skill_registry.initialize_all()
+    # Skills/plugins keep enable/disable state in-process; restore it so tests stay order-independent.
+    for meta in skill_registry.list_metadata():
+        skill_registry.enable(meta.id)
     plugin_registry.discover_builtins()
     plugin_registry.initialize_all()
 

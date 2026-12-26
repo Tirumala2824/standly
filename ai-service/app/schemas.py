@@ -15,8 +15,6 @@ from standly_extensions import (
     LifecycleState,
     PluginExecuteResponse,
     PluginManifest,
-    SkillExecuteResponse,
-    SkillMetadata,
 )
 
 CommitmentStatus = Literal["completed", "in_progress", "not_completed", "unknown"]
@@ -44,10 +42,43 @@ class ExtractedUpdate(BaseModel):
         return v
 
 
+class SkillMetadata(BaseModel):
+    """Skill declaration plus live lifecycle state.
+
+    `timeout_seconds` is nullable (None falls back to the service-wide default); `state` and
+    `enabled` reflect enable/disable lifecycle; `requires_human_approval` marks consequential skills.
+    """
+
+    id: str
+    name: str
+    version: str
+    description: str
+    category: str = "standup"
+    input_schema: dict[str, Any]
+    output_schema: dict[str, Any]
+    config_schema: dict[str, Any] = Field(default_factory=dict)
+    required_permissions: list[str] = Field(default_factory=lambda: ["skills:run"])
+    requires_human_approval: bool = False
+    timeout_seconds: float | None = Field(default=None, gt=0)
+    enabled: bool = True
+    state: LifecycleState = LifecycleState.ENABLED
+
+
 class SkillExecuteRequest(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     config: dict[str, Any] | None = None
     context: ExecutionContext | None = None
+
+
+class SkillExecuteResponse(BaseModel):
+    skill_id: str
+    version: str
+    ok: bool
+    output: dict[str, Any] = Field(default_factory=dict)
+    duration_ms: float
+    warnings: list[str] = Field(default_factory=list)
+    approval_required: bool = False
+    approval_proposal: ApprovalProposal | None = None
 
 
 class PluginConfigureRequest(BaseModel):

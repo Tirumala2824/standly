@@ -166,12 +166,16 @@ export class VoiceController {
   }
 
   stopListening(): void {
+    if (this.snapshot.state === "connecting") {
+      this.interrupt();
+      return;
+    }
     this.activeStt.stop();
     this.stopMeter();
   }
 
   async startListening(): Promise<void> {
-    this.speechSeq += 1;
+    const seq = ++this.speechSeq;
     this.activeTts.cancel();
     this.update({
       state: "connecting",
@@ -199,9 +203,14 @@ export class VoiceController {
     if (this.requestMicMeter) {
       try {
         const meter = await this.requestMicMeter();
+        if (seq !== this.speechSeq) {
+          meter.stop();
+          return;
+        }
         this.stopMeterFn = meter.stop;
         this.update({ micDenied: false });
       } catch (err) {
+        if (seq !== this.speechSeq) return;
         const name = err instanceof Error ? err.name : "";
         const denied =
           name === "NotAllowedError" ||
@@ -229,21 +238,22 @@ export class VoiceController {
       }
     }
 
-    this.update({ state: "listening", activeSttId: this.activeStt.id });
-
     let receivedFinal = false;
     await this.activeStt.start(
       {
         onInterim: (transcript) => {
+          if (seq !== this.speechSeq) return;
           this.update({ interimTranscript: transcript });
         },
         onFinal: (transcript) => {
+          if (seq !== this.speechSeq) return;
           receivedFinal = true;
           this.stopMeter();
           this.update({ interimTranscript: "" });
           this.onFinalTranscript(transcript);
         },
         onError: (err) => {
+          if (seq !== this.speechSeq) return;
           this.stopMeter();
           this.update({
             state: err.code === "no_speech" ? "idle" : "error",
@@ -254,14 +264,18 @@ export class VoiceController {
           });
         },
         onEnd: () => {
+          if (seq !== this.speechSeq) return;
           this.stopMeter();
-          if (!receivedFinal && this.snapshot.state === "listening") {
+          if (!receivedFinal && (this.snapshot.state === "listening" || this.snapshot.state === "connecting")) {
             this.update({ state: "idle", interimTranscript: "" });
           }
         },
       },
       { lang: this.lang },
     );
+    if (seq === this.speechSeq && this.snapshot.state === "connecting" && !receivedFinal) {
+      this.update({ state: "listening", activeSttId: this.activeStt.id });
+    }
   }
 
   async toggleListening(): Promise<void> {
@@ -283,6 +297,8 @@ export class VoiceController {
     this.speechSeq += 1;
     const seq = this.speechSeq;
     this.activeTts.cancel();
+    this.activeStt.abort();
+    this.stopMeter();
     this.activeTts = this.resolveTts(this.snapshot.providerMode);
     this.update({
       activeTtsId: this.activeTts.id,

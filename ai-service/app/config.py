@@ -33,6 +33,7 @@ def _llm_api_key(provider: str | None = None) -> str | None:
     if explicit:
         return explicit
     prov = (provider or _llm_provider()).strip().lower()
+    candidates: tuple[str, ...]
     if prov == "gemini":
         candidates = ("GEMINI_API_KEY",)
     elif prov == "anthropic":
@@ -66,6 +67,17 @@ def _llm_timeout_seconds() -> float:
         return _DEFAULT_LLM_TIMEOUT_SECONDS
 
 
+def _skill_timeout_seconds() -> float:
+    raw = os.getenv("STANDLY_SKILL_TIMEOUT_SECONDS")
+    if not raw:
+        return 10.0
+    try:
+        val = float(raw)
+        return val if val > 0 else 10.0
+    except ValueError:
+        return 10.0
+
+
 class InsecureConfiguration(RuntimeError):
     """Raised at startup when production mode lacks required internal credentials."""
 
@@ -85,6 +97,7 @@ class Settings:
     llm_api_key: str | None = field(default_factory=_llm_api_key, repr=False)
     llm_base_url: str | None = field(default_factory=_llm_base_url)
     llm_timeout_seconds: float = field(default_factory=_llm_timeout_seconds)
+    skill_timeout_seconds: float = field(default_factory=_skill_timeout_seconds)
 
     @property
     def is_production(self) -> bool:

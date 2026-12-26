@@ -48,7 +48,7 @@ pub async fn compute_scoped_insights(
         Value::Object(names_map.clone().into_iter().collect()),
     );
     dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
-    if let Ok(dep_res) = state
+    match state
         .ai
         .execute_skill(
             "dependency-detection",
@@ -60,12 +60,23 @@ pub async fn compute_scoped_insights(
         )
         .await
     {
-        if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
-            for item in arr {
-                if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
-                    candidates.push(ins);
+        Ok(dep_res) => {
+            if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
+                        candidates.push(ins);
+                    }
                 }
             }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "compute_scoped_insights",
+                skill = "dependency-detection",
+                as_of = %as_of,
+                error = %err,
+                "ai-service skill execution failed; skipping dependency insights"
+            );
         }
     }
 
@@ -75,7 +86,7 @@ pub async fn compute_scoped_insights(
         "names".into(),
         Value::Object(names_map.into_iter().collect()),
     );
-    if let Ok(blk_res) = state
+    match state
         .ai
         .execute_skill(
             "blocker-clustering",
@@ -87,14 +98,25 @@ pub async fn compute_scoped_insights(
         )
         .await
     {
-        if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
-            for rb in arr {
-                if let Some(ins) =
-                    standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
-                {
-                    candidates.push(ins);
+        Ok(blk_res) => {
+            if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
+                for rb in arr {
+                    if let Some(ins) =
+                        standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
+                    {
+                        candidates.push(ins);
+                    }
                 }
             }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "compute_scoped_insights",
+                skill = "blocker-clustering",
+                as_of = %as_of,
+                error = %err,
+                "ai-service skill execution failed; skipping recurring blocker insights"
+            );
         }
     }
 
@@ -110,13 +132,36 @@ pub async fn compute_scoped_insights(
         commits,
     ));
 
-    Ok(standly_storage::insights::finalize_scoped_insights(
+    let insights = standly_storage::insights::finalize_scoped_insights(
         &state.pool,
         as_of,
         allowed_names,
         candidates,
     )
-    .await?)
+    .await?;
+
+    for ins in &insights {
+        if ins.kind == standly_domain::InsightKind::CircularDependency && ins.employees.len() >= 2 {
+            let a = &ins.employees[0];
+            let b = &ins.employees[1];
+            let desc = format!(
+                "Hold a 15-minute sync between {a} and {b} to agree the interface they are both waiting on."
+            );
+            let _ = crate::db::propose_action(
+                &state.pool,
+                "coordinate_sync",
+                &desc,
+                Some(&ins.id),
+                None,
+                None,
+                &serde_json::json!({ "employees": ins.employees }),
+                Some(as_of),
+            )
+            .await;
+        }
+    }
+
+    Ok(insights)
 }
 
 async fn list_insights(
@@ -194,7 +239,7 @@ async fn dependency_graph(
     );
     dep_input.insert("as_of".into(), Value::String(day.clone()));
 
-    if let Ok(res) = state
+    match state
         .ai
         .execute_skill(
             "dependency-detection",
@@ -206,16 +251,60 @@ async fn dependency_graph(
         )
         .await
     {
-        if let Some(graph_val) = res.output.get("graph") {
-            if let Ok(mut graph) = serde_json::from_value::<DependencyGraphData>(graph_val.clone())
-            {
-                graph.edges.retain(|e| {
-                    dir.allowed_backend_ids.contains(&e.from_id)
-                        || dir.allowed_backend_ids.contains(&e.to_id)
-                });
-                graph.promises = vec![];
-                return Ok(Json(graph));
+        Ok(res) => {
+            if let Some(graph_val) = res.output.get("graph") {
+                match serde_json::from_value::<DependencyGraphData>(graph_val.clone()) {
+                    Ok(mut graph) => {
+                        let role_rows: Vec<(i64, Option<String>)> =
+                            sqlx::query_as("SELECT id, role FROM employees")
+                                .fetch_all(&state.pool)
+                                .await
+                                .unwrap_or_default();
+                        let team_by_id: HashMap<i64, String> = role_rows
+                            .into_iter()
+                            .map(|(id, role)| {
+                                (id, standly_storage::rbac::parse_team(role.as_deref()))
+                            })
+                            .collect();
+                        graph.edges.retain(|e| {
+                            dir.allowed_backend_ids.contains(&e.from_id)
+                                || dir.allowed_backend_ids.contains(&e.to_id)
+                        });
+                        let active_ids: HashSet<i64> = graph
+                            .edges
+                            .iter()
+                            .flat_map(|e| [e.from_id, e.to_id])
+                            .collect();
+                        graph.nodes.retain(|n| active_ids.contains(&n.id));
+                        for node in &mut graph.nodes {
+                            if node.team.is_empty() {
+                                if let Some(t) = team_by_id.get(&node.id) {
+                                    node.team = t.clone();
+                                }
+                            }
+                        }
+                        graph.promises = vec![];
+                        return Ok(Json(graph));
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            route = "/api/dependencies/graph",
+                            as_of = %day,
+                            error = %err,
+                            "failed to deserialize dependency graph from ai-service"
+                        );
+                    }
+                }
             }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/dependencies/graph",
+                skill = "dependency-detection",
+                as_of = %day,
+                error = %err,
+                "ai-service skill execution failed; returning empty dependency graph"
+            );
         }
     }
 

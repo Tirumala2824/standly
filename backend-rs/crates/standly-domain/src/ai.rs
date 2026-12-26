@@ -61,8 +61,8 @@ pub struct SkillMetadata {
     pub required_permissions: Vec<String>,
     #[serde(default)]
     pub requires_human_approval: bool,
-    #[serde(default = "default_timeout_seconds")]
-    pub timeout_seconds: f64,
+    #[serde(default)]
+    pub timeout_seconds: Option<f64>,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default = "default_lifecycle_state")]
@@ -75,10 +75,6 @@ fn default_skill_category() -> String {
 
 fn default_required_permissions() -> Vec<String> {
     vec!["skills:run".to_string()]
-}
-
-fn default_timeout_seconds() -> f64 {
-    15.0
 }
 
 fn default_true() -> bool {

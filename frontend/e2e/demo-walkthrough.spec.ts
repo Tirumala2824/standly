@@ -40,15 +40,27 @@ async function signIn(page: Page, name: string) {
   await page.waitForURL((u) => !u.pathname.startsWith("/login"));
 }
 
+async function extractCsrf(res: { headersArray(): { name: string; value: string }[] }): Promise<string> {
+  for (const h of res.headersArray()) {
+    if (h.name.toLowerCase() === "set-cookie" && h.value.startsWith("standly_csrf=")) {
+      return decodeURIComponent(h.value.split(";")[0].slice("standly_csrf=".length));
+    }
+  }
+  return "";
+}
+
 test.describe.serial("Standly demo walkthrough", () => {
   test.beforeAll(async ({ request, baseURL }) => {
     const login = await request.post(`${baseURL}/api/auth/login`, {
       data: { email: "em.platform@technova.example", passcode: "mgr-eng" },
     });
     expect(login.ok()).toBeTruthy();
+    const csrf = await extractCsrf(login);
     const status = await (await request.get(`${baseURL}/api/demo/status`)).json();
     expect(status.is_demo, "run the backend with STANDLY_MODE=demo").toBe(true);
-    expect((await request.post(`${baseURL}/api/demo/reset`)).ok()).toBeTruthy();
+    expect(
+      (await request.post(`${baseURL}/api/demo/reset`, { headers: csrf ? { "X-CSRF-Token": csrf } : {} })).ok(),
+    ).toBeTruthy();
   });
 
   test("scene 2: morning dashboard shows what needs attention", async ({ page }) => {
@@ -174,10 +186,14 @@ test.describe.serial("Standly demo walkthrough", () => {
   });
 
   test("consent is enforced", async ({ request, baseURL }) => {
-    await request.post(`${baseURL}/api/auth/login`, { data: { email: "em.platform@technova.example", passcode: "mgr-eng" } });
+    const login = await request.post(`${baseURL}/api/auth/login`, { data: { email: "em.platform@technova.example", passcode: "mgr-eng" } });
+    const csrf = await extractCsrf(login);
     const people = await (await request.get(`${baseURL}/api/employees`)).json();
     const farah = people.find((p: { name: string }) => p.name === "Farah Khan");
-    const res = await request.post(`${baseURL}/api/calls/initiate`, { data: { employee_id: farah.id } });
+    const res = await request.post(`${baseURL}/api/calls/initiate`, {
+      data: { employee_id: farah.id },
+      headers: csrf ? { "X-CSRF-Token": csrf } : {},
+    });
     expect(res.status()).toBe(409);
     expect((await res.json()).detail).toContain("consent");
   });

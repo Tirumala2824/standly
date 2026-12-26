@@ -30,7 +30,7 @@ export class ServerApiSttProvider implements SttProvider {
   private recorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
   private chunks: Blob[] = [];
-  private aborted = false;
+  private sequence = 0;
   private readonly transcribeFn: TranscribeEndpointFn;
 
   constructor(transcribeFn: TranscribeEndpointFn) {
@@ -56,26 +56,31 @@ export class ServerApiSttProvider implements SttProvider {
       return;
     }
 
-    this.aborted = false;
+    const seq = ++this.sequence;
     this.chunks = [];
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (seq !== this.sequence) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       this.stream = stream;
       const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       this.recorder = recorder;
 
       recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
+        if (seq === this.sequence && ev.data && ev.data.size > 0) {
           this.chunks.push(ev.data);
         }
       };
 
       recorder.onstop = () => {
+        if (seq !== this.sequence) return;
         const recorded = this.chunks;
         const mime = recorder.mimeType || "audio/webm";
         this.cleanupStream();
-        if (this.aborted || recorded.length === 0) {
+        if (recorded.length === 0) {
           callbacks.onEnd();
           return;
         }
@@ -84,11 +89,13 @@ export class ServerApiSttProvider implements SttProvider {
             callbacks.onInterim("Transcribing audio (PII-redacted)…");
             const blob = new Blob(recorded, { type: mime });
             const audio_base64 = await blobToBase64(blob);
+            if (seq !== this.sequence) return;
             const res = await this.transcribeFn({
               audio_base64,
               mime_type: mime,
               language: (options?.lang ?? "en").split("-")[0],
             });
+            if (seq !== this.sequence) return;
             if (res.transcript && res.transcript.trim()) {
               callbacks.onFinal(res.transcript.trim());
             } else {
@@ -101,19 +108,21 @@ export class ServerApiSttProvider implements SttProvider {
               });
             }
           } catch {
+            if (seq !== this.sequence) return;
             callbacks.onError({
               code: "network",
               message: "Could not transcribe audio via server. Switch to Browser voice or type below.",
               recoverable: true,
             });
           } finally {
-            callbacks.onEnd();
+            if (seq === this.sequence) callbacks.onEnd();
           }
         })();
       };
 
       recorder.start();
     } catch (err) {
+      if (seq !== this.sequence) return;
       this.cleanupStream();
       const name = err instanceof Error ? err.name : "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
@@ -143,7 +152,7 @@ export class ServerApiSttProvider implements SttProvider {
   }
 
   abort(): void {
-    this.aborted = true;
+    this.sequence += 1;
     this.stop();
     this.cleanupStream();
   }

@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Extension, Path, State},
     routing::{get, post},
     Json, Router,
 };
@@ -8,9 +8,11 @@ use serde_json::{json, Value};
 use standly_domain::{SkillExecuteRequest, SkillListResponse, SkillMetadata, SkillRunResult};
 use std::collections::HashMap;
 
+use crate::ai_client::{validate_skill_id, ActorContext};
 use crate::auth::rbac::ApiAuthUser;
 use crate::db::audit_log;
 use crate::error::AppResult;
+use crate::middleware::RequestId;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -24,26 +26,39 @@ pub fn router() -> Router<AppState> {
 
 async fn list_skills(
     State(state): State<AppState>,
-    _user: ApiAuthUser,
+    ApiAuthUser(user): ApiAuthUser,
+    request_id: Option<Extension<RequestId>>,
 ) -> AppResult<Json<SkillListResponse>> {
-    match state.ai.list_skills().await {
+    let actor = ActorContext::from_user(&user);
+    let rid = request_id.as_ref().map(|Extension(r)| r.0.as_str());
+    match state.ai.list_skills_with_context(Some(&actor), rid).await {
         Ok(skills) => Ok(Json(SkillListResponse {
             skills,
             reachable: true,
         })),
-        Err(_) => Ok(Json(SkillListResponse {
-            skills: vec![],
-            reachable: false,
-        })),
+        Err(err) => {
+            super::log_ai_fallback("list_skills", &err);
+            Ok(Json(SkillListResponse {
+                skills: vec![],
+                reachable: false,
+            }))
+        }
     }
 }
 
 async fn describe_skill(
     State(state): State<AppState>,
-    _user: ApiAuthUser,
+    ApiAuthUser(user): ApiAuthUser,
+    request_id: Option<Extension<RequestId>>,
     Path(skill_id): Path<String>,
 ) -> AppResult<Json<SkillMetadata>> {
-    let skill = state.ai.describe_skill(&skill_id).await?;
+    validate_skill_id(&skill_id)?;
+    let actor = ActorContext::from_user(&user);
+    let rid = request_id.as_ref().map(|Extension(r)| r.0.as_str());
+    let skill = state
+        .ai
+        .describe_skill_with_context(&skill_id, Some(&actor), rid)
+        .await?;
     Ok(Json(skill))
 }
 
@@ -97,18 +112,21 @@ struct RunSkillIn {
 async fn run_skill(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
+    request_id: Option<Extension<RequestId>>,
     Path(skill_id): Path<String>,
     Json(body): Json<RunSkillIn>,
 ) -> AppResult<Json<SkillRunResult>> {
     user.require_permission("skills:run")?;
-    let perms: Vec<String> = user.role.permissions.to_vec();
+    validate_skill_id(&skill_id)?;
+    let actor = ActorContext::from_user(&user);
+    let rid = request_id.as_ref().map(|Extension(r)| r.0.as_str());
     let approved_by = body
         .approved_by
         .filter(|s| !s.trim().is_empty())
         .map(|_| user.name.clone());
     let ctx = json!({
         "actor": user.name,
-        "permissions": perms,
+        "permissions": actor.permissions,
         "approved_by": approved_by,
         "approval_note": body.approval_note,
     });
@@ -117,7 +135,10 @@ async fn run_skill(
         config: body.config,
         context: Some(ctx),
     };
-    let result = state.ai.execute_skill(&skill_id, &req).await?;
+    let result = state
+        .ai
+        .execute_skill_with_context(&skill_id, &req, Some(&actor), rid)
+        .await?;
     audit_log(
         &state.pool,
         &user.name,

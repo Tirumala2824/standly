@@ -261,4 +261,83 @@ CREATE TABLE IF NOT EXISTS connectors (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- MCP Gateway registry & cached capability discovery
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    transport TEXT NOT NULL CHECK (transport IN ('streamable_http', 'stdio')),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    url TEXT,
+    command TEXT,
+    args_json TEXT NOT NULL DEFAULT '[]',
+    env_keys_json TEXT NOT NULL DEFAULT '[]',
+    headers_json TEXT NOT NULL DEFAULT '{}',
+    secrets_encrypted TEXT NOT NULL DEFAULT '',
+    timeout_ms INTEGER NOT NULL DEFAULT 15000,
+    default_permission TEXT NOT NULL DEFAULT 'skills:run',
+    require_approval_for_writes INTEGER NOT NULL DEFAULT 1,
+    protocol_version TEXT,
+    server_info_json TEXT NOT NULL DEFAULT '{}',
+    capabilities_json TEXT NOT NULL DEFAULT '{}',
+    last_tested_at TEXT,
+    last_test_ok INTEGER,
+    last_test_message TEXT,
+    last_refreshed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS mcp_server_tools (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    input_schema_json TEXT NOT NULL DEFAULT '{}',
+    output_schema_json TEXT NOT NULL DEFAULT '{}',
+    annotations_json TEXT NOT NULL DEFAULT '{}',
+    required_permission TEXT NOT NULL DEFAULT 'skills:run',
+    require_approval INTEGER NOT NULL DEFAULT 0,
+    is_mutating INTEGER NOT NULL DEFAULT 0,
+    discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (server_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tools_server ON mcp_server_tools(server_id);
+
+CREATE TABLE IF NOT EXISTS mcp_server_resources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    uri TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    mime_type TEXT,
+    discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (server_id, uri)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_resources_server ON mcp_server_resources(server_id);
+
+CREATE TABLE IF NOT EXISTS mcp_server_prompts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    arguments_json TEXT NOT NULL DEFAULT '[]',
+    discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (server_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_prompts_server ON mcp_server_prompts(server_id);
+
+CREATE TABLE IF NOT EXISTS mcp_invocations (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    approval_action_id INTEGER,
+    duration_ms INTEGER,
+    error_summary TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_invocations_server ON mcp_invocations(server_id, created_at);
+
 INSERT OR IGNORE INTO teams (id, name) VALUES (1, 'Default Team');

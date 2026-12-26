@@ -27,12 +27,30 @@ class StandupExtractionSkill(Skill):
                     "transcript": {"type": "string"},
                     "employee_name": {"type": "string"},
                     "known_names": {"type": "array", "items": {"type": "string"}},
+                    "roster": {
+                        "type": ["object", "null"],
+                        "additionalProperties": {"type": "string"},
+                    },
+                    "aliases": {
+                        "type": ["array", "null"],
+                        "items": {
+                            "type": "array",
+                            "prefixItems": [
+                                {"type": "string"},
+                                {"type": "integer"},
+                                {"type": ["integer", "null"]},
+                            ],
+                            "minItems": 3,
+                            "maxItems": 3,
+                        },
+                    },
                     "extracted_data": {"type": ["object", "null"]},
                     "today": {"type": ["string", "null"]},
                 },
             },
             output_schema={
                 "type": "object",
+                "required": ["update", "method", "redacted_transcript"],
                 "properties": {
                     "update": {"type": "object"},
                     "method": {"type": "string"},
@@ -55,6 +73,14 @@ class StandupExtractionSkill(Skill):
         settings = load_settings()
         redacted = privacy.redact(transcript) or ""
         known_names = [str(n) for n in payload.get("known_names") or []]
+        roster_raw = payload.get("roster")
+        roster = {int(k): str(v) for k, v in roster_raw.items()} if isinstance(roster_raw, dict) else None
+        aliases_raw = payload.get("aliases")
+        aliases = (
+            [(str(a[0]), int(a[1]), int(a[2]) if a[2] is not None else None) for a in aliases_raw]
+            if isinstance(aliases_raw, list)
+            else None
+        )
         category = (config or {}).get("bolna_extraction_category", settings.bolna_extraction_category)
         structured = extraction.from_bolna(payload.get("extracted_data"), category=category)
         today = payload.get("today")
@@ -65,6 +91,8 @@ class StandupExtractionSkill(Skill):
             known_names,
             llm=llm,
             structured=structured,
+            roster=roster,
+            aliases=aliases,
             today=today,
         )
         return {

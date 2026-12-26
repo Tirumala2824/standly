@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import FilterPillGroup from "./FilterPillGroup";
 import VoiceDeck from "./VoiceDeck";
 import { Tag, severityTone } from "./Tags";
 import {
@@ -183,9 +185,12 @@ export default function AgentStage({
   const [lastHeard, setLastHeard] = useState<string>("");
   const [reply, setReply] = useState<AgentReply | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
+  const [speakTypedReplies, setSpeakTypedReplies] = useState(false);
   const filterMountedRef = useRef(false);
   const filterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const abortRef = useRef<AbortController | null>(null);
+  const querySeqRef = useRef(0);
   const runQueryRef = useRef<(q: string, shouldSpeak: boolean) => void>(() => {});
 
   const voice = useVoice({
@@ -221,14 +226,32 @@ export default function AgentStage({
     voiceStateRef.current = voiceState;
   }, [voiceState]);
 
-  const queryAbortRef = useRef<AbortController | null>(null);
-  const querySeqRef = useRef(0);
-
   const abortActiveQuery = useCallback(() => {
     querySeqRef.current += 1;
-    queryAbortRef.current?.abort();
-    queryAbortRef.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
   }, []);
+
+  const cancelActiveQuery = useCallback(
+    (caption = "Query cancelled.") => {
+      const current = voiceStateRef.current;
+      const wasActive =
+        abortRef.current !== null ||
+        current === "thinking" ||
+        current === "speaking" ||
+        current === "listening";
+      abortActiveQuery();
+      interrupt();
+      setActiveItemId(null);
+      if (wasActive && current === "thinking") {
+        setVoiceState("idle");
+        setAgentCaption(caption);
+      } else if (wasActive) {
+        setVoiceState("idle");
+      }
+    },
+    [abortActiveQuery, interrupt, setVoiceState]
+  );
 
   useEffect(() => {
     return () => {
@@ -243,7 +266,7 @@ export default function AgentStage({
       abortActiveQuery();
       const seq = querySeqRef.current;
       const controller = new AbortController();
-      queryAbortRef.current = controller;
+      abortRef.current = controller;
 
       interrupt();
       clearNotice();
@@ -254,6 +277,7 @@ export default function AgentStage({
 
       void (async () => {
         let startedSpeaking = false;
+        let endedWithStatus = false;
         try {
           const res = await postJSON<AgentReply>(
             "/api/voice/query",
@@ -267,6 +291,8 @@ export default function AgentStage({
             return;
           }
           if (!res.ok) {
+            endedWithStatus = true;
+            setVoiceState("error");
             setAgentCaption(errorText(res.data, `Voice query failed (${res.status})`));
             return;
           }
@@ -291,12 +317,13 @@ export default function AgentStage({
             querySeqRef.current !== seq ||
             (err instanceof Error && err.name === "AbortError");
           if (isAbort) return;
+          setVoiceState("error");
           setAgentCaption("Could not reach the voice service. Please try again.");
         } finally {
-          if (queryAbortRef.current === controller) {
-            queryAbortRef.current = null;
+          if (abortRef.current === controller) {
+            abortRef.current = null;
           }
-          if (!startedSpeaking && !controller.signal.aborted && querySeqRef.current === seq) {
+          if (!startedSpeaking && !endedWithStatus && !controller.signal.aborted && querySeqRef.current === seq) {
             setVoiceState("idle");
           }
         }
@@ -341,9 +368,7 @@ export default function AgentStage({
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         if (ev.isComposing) return;
-        abortActiveQuery();
-        interrupt();
-        setActiveItemId(null);
+        cancelActiveQuery();
         return;
       }
       if (!shortcutsEnabled) return;
@@ -359,7 +384,7 @@ export default function AgentStage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [abortActiveQuery, interrupt, readBriefAloud, shortcutsEnabled]);
+  }, [cancelActiveQuery, readBriefAloud, shortcutsEnabled]);
 
   // Dynamically derive filter options strictly from today's live insights & employees
   const availableTeams = useMemo(() => {
@@ -468,6 +493,8 @@ export default function AgentStage({
       ? "Checking"
       : voiceState === "speaking"
       ? "Standly"
+      : voiceState === "cancelled"
+      ? "Cancelled"
       : voiceState === "error"
       ? "Notice"
       : reply
@@ -486,6 +513,8 @@ export default function AgentStage({
       ? "Connecting…"
       : voiceState === "listening"
       ? "Stop listening"
+      : voiceState === "thinking"
+      ? "Cancel"
       : voiceState === "speaking"
       ? "Interrupt"
       : "Push to talk";
@@ -514,7 +543,7 @@ export default function AgentStage({
                   key={p}
                   type="button"
                   className="prompt-chip"
-                  onClick={() => runQuery(p, true)}
+                  onClick={() => runQuery(p, speakTypedReplies)}
                 >
                   {capitalize(p)}
                 </button>
@@ -526,7 +555,7 @@ export default function AgentStage({
             className="command-dock"
             onSubmit={(ev) => {
               ev.preventDefault();
-              runQuery(question, true);
+              runQuery(question, speakTypedReplies);
             }}
           >
             <button
@@ -534,6 +563,10 @@ export default function AgentStage({
               className="ptt-btn"
               data-mode={voiceState}
               onClick={() => {
+                if (voiceState === "thinking") {
+                  cancelActiveQuery();
+                  return;
+                }
                 void toggleListening();
               }}
               aria-pressed={voiceState === "listening"}
@@ -563,6 +596,14 @@ export default function AgentStage({
               </>
             )}
             <span><kbd>Esc</kbd>stop</span>
+            <button
+              type="button"
+              className="kbd-toggle"
+              aria-pressed={speakTypedReplies}
+              onClick={() => setSpeakTypedReplies((prev) => !prev)}
+            >
+              Spoken replies: {speakTypedReplies ? "On" : "Off"}
+            </button>
             <button
               type="button"
               className="kbd-toggle"
@@ -636,7 +677,14 @@ export default function AgentStage({
                       #{s.update_id} · {s.employee} · {formatShortDate(s.date)}
                     </span>
                     {s.call_id ? (
-                      <Link href={`/calls/${s.call_id}`}>Call #{s.call_id} →</Link>
+                      <ActionLink
+                        variant="meta"
+                        arrow="right"
+                        href={`/calls/${s.call_id}`}
+                        srContext={`with ${s.employee} on ${formatShortDate(s.date)}`}
+                      >
+                        Call #{s.call_id}
+                      </ActionLink>
                     ) : null}
                   </div>
                   <p className="citation-quote">“{s.quote}”</p>
@@ -713,37 +761,43 @@ export default function AgentStage({
 
       <div className="filter-bar">
         <div className="filter-pills">
-          <button
-            type="button"
-            className={`filter-pill${selectedTeam === "all" && selectedKind === "all" ? " active" : ""}`}
-            onClick={() => {
-              setSelectedTeam("all");
-              setSelectedKind("all");
-            }}
-          >
-            All <span className="filter-count">{dedupedInsights.length}</span>
-          </button>
-          {availableKinds.map(({ kind, count }) => (
-            <button
-              key={kind}
-              type="button"
-              className={`filter-pill${selectedKind === kind ? " active" : ""}`}
-              onClick={() => setSelectedKind(selectedKind === kind ? "all" : kind)}
-            >
-              {formatLabel(kind)} <span className="filter-count">{count}</span>
-            </button>
-          ))}
-          {availableTeams.length > 0 && <span className="filter-sep" aria-hidden="true" />}
-          {availableTeams.map(({ name, count }) => (
-            <button
-              key={name}
-              type="button"
-              className={`filter-pill${selectedTeam === name ? " active" : ""}`}
-              onClick={() => setSelectedTeam(selectedTeam === name ? "all" : name)}
-            >
-              {name} <span className="filter-count">{count}</span>
-            </button>
-          ))}
+          <FilterPillGroup
+            label="Filter by kind"
+            items={[
+              {
+                id: "all",
+                label: "All",
+                count: dedupedInsights.length,
+                pressed: selectedTeam === "all" && selectedKind === "all",
+                onToggle: () => {
+                  setSelectedTeam("all");
+                  setSelectedKind("all");
+                },
+              },
+              ...availableKinds.map(({ kind, count }) => ({
+                id: kind,
+                label: formatLabel(kind),
+                count,
+                pressed: selectedKind === kind,
+                onToggle: () => setSelectedKind(selectedKind === kind ? "all" : kind),
+              })),
+            ]}
+          />
+          {availableTeams.length > 0 && (
+            <>
+              <span className="filter-sep" aria-hidden="true" />
+              <FilterPillGroup
+                label="Filter by team"
+                items={availableTeams.map(({ name, count }) => ({
+                  id: name,
+                  label: name,
+                  count,
+                  pressed: selectedTeam === name,
+                  onToggle: () => setSelectedTeam(selectedTeam === name ? "all" : name),
+                }))}
+              />
+            </>
+          )}
         </div>
 
         <input
@@ -809,9 +863,14 @@ export default function AgentStage({
                     )}
                     {isReading ? "Playing" : "Listen"}
                   </button>
-                  <Link href={href} className="card-link">
-                    {item.evidence.length} quote{item.evidence.length === 1 ? "" : "s"} →
-                  </Link>
+                  <ActionLink
+                    href={href}
+                    variant="card"
+                    arrow="right"
+                    srContext={`for ${cleanTitle(item.title)}`}
+                  >
+                    {item.evidence.length} quote{item.evidence.length === 1 ? "" : "s"}
+                  </ActionLink>
                 </div>
               </article>
             );

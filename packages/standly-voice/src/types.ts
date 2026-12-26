@@ -4,6 +4,7 @@ export type VoiceState =
   | "listening"
   | "thinking"
   | "speaking"
+  | "cancelled"
   | "error";
 
 export type VoiceProviderMode = "auto" | "browser" | "server";

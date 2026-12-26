@@ -527,6 +527,8 @@ pub struct CallInitiateResponse {
     pub execution_id: String,
     pub status: String,
     pub source: CallSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     pub context: CallContext,
 }
 
@@ -543,6 +545,8 @@ pub struct CallsSyncResponse {
     pub updated: usize,
     pub results: Vec<Value>,
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -677,6 +681,7 @@ pub struct PromiseStateResponse {
 pub struct GraphNode {
     pub id: i64,
     pub name: String,
+    #[serde(default)]
     pub team: String,
 }
 
@@ -696,6 +701,7 @@ pub struct DependencyGraphData {
     pub as_of: String,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
+    #[serde(default)]
     pub promises: Vec<PromiseRow>,
 }
 
@@ -809,6 +815,8 @@ pub struct VoiceStatusResponse {
     #[serde(rename = "app_mode")]
     pub app_mode: String,
     pub configured: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_source: Option<String>,
     pub base_url: String,
     pub calling_window_default: String,
     pub can_initiate_calls: bool,
