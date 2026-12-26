@@ -39,7 +39,7 @@ export default function SyncCallsButton() {
           }
         }}
       >
-        {busy ? "Syncing…" : "Sync calls from Bolna"}
+        {busy ? "Syncing…" : "Sync calls"}
       </button>
       {msg && <span className="cell-muted">{msg}</span>}
     </div>

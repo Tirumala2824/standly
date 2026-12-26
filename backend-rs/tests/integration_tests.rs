@@ -802,3 +802,545 @@ async fn test_promise_state_enforces_rbac_scope() {
         json!({ "id": fe_promise_id, "state": "cancelled" })
     );
 }
+
+#[tokio::test]
+async fn test_voice_provider_live_call_sync_and_context_population() {
+    use axum::routing::{get as axum_get, post as axum_post};
+    use standly_api::connectors::builtins::sign_hmac;
+    use std::sync::{Arc, Mutex};
+
+    let captured_call_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+    let cap_clone = captured_call_payload.clone();
+
+    let mock_bolna = axum::Router::new()
+        .route(
+            "/call",
+            axum_post(move |axum::Json(payload): axum::Json<Value>| {
+                let cap = cap_clone.clone();
+                async move {
+                    *cap.lock().unwrap() = Some(payload);
+                    (
+                        StatusCode::OK,
+                        axum::Json(json!({ "execution_id": "exec-live-9001" })),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/executions/:id",
+            axum_get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "execution_id": id,
+                        "status": "completed",
+                        "conversation_duration": 94.5,
+                        "transcript": "Finished auth migration. Reach me at dev@example.com if needed."
+                    })),
+                )
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, mock_bolna).await.unwrap();
+    });
+    let mock_base_url = format!("http://{mock_addr}");
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.bolna_webhook_secret = None;
+    let (app, state) = build_app(cfg).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Configure Bolna via database connector (no env vars set)
+    let db_wh_sec = "db-wh-sec-1";
+    let create_conn = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "bolna",
+                        "name": "Primary Bolna",
+                        "enabled": true,
+                        "config": {
+                            "base_url": mock_base_url,
+                            "agent_id": "agent-standup-1",
+                            "from_number": "+911234567890"
+                        },
+                        "secrets": {
+                            "api_key": "bolna-key-1",
+                            "webhook_secret": db_wh_sec
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_conn.status(), StatusCode::CREATED);
+
+    // GET /api/voice/status reflects DB-configured Bolna connector
+    let status_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/voice/status")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status_res.status(), StatusCode::OK);
+    let status_body = body_json(status_res).await;
+    assert_eq!(status_body["provider"], "bolna");
+    assert_eq!(status_body["mode"], "live");
+    assert_eq!(status_body["configured"], true);
+    assert_eq!(status_body["config_source"], "connector");
+
+    // Seed two employees + coordination records (promise, actions, teammate blocker update)
+    let rahul_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'Rahul Mehta', '+919800000001', 1, '00:00', '23:59', 'Backend Engineer')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let priya_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'Priya Nair', '+919800000002', 1, '00:00', '23:59', 'Frontend Engineer')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let today = state.config.today_ist();
+    sqlx::query(
+        "INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, state, created_date)
+         VALUES (?, ?, 'API schema docs', ?, '15:00', 'open', ?)",
+    )
+    .bind(rahul_id)
+    .bind(priya_id)
+    .bind(&today)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, state, created_date)
+         VALUES ('follow_up_question', 'Ask about schema ETA', ?, ?, 'approved', ?)",
+    )
+    .bind(rahul_id)
+    .bind(json!({ "question": "Can you confirm the API schema ETA?" }).to_string())
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, state, created_date)
+         VALUES ('relay_eta', 'Relay QA signoff', ?, ?, 'approved', ?)",
+    )
+    .bind(rahul_id)
+    .bind(json!({ "message": "QA will verify the staging build by 4 PM." }).to_string())
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, blockers, dependencies)
+         VALUES (?, ?, ?, '[]')",
+    )
+    .bind(priya_id)
+    .bind(&today)
+    .bind(json!(["Waiting on Rahul Mehta for payment webhook docs"]).to_string())
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // Verify GET /api/calls/context/:id returns real coordination records
+    let ctx_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/calls/context/{rahul_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ctx_res.status(), StatusCode::OK);
+    let ctx_body = body_json(ctx_res).await;
+    assert_eq!(ctx_body["live"], true);
+    let ud = &ctx_body["user_data"];
+    assert_eq!(ud["your_open_promises"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ud["approved_follow_up_questions"],
+        json!(["Can you confirm the API schema ETA?"])
+    );
+    assert_eq!(
+        ud["updates_for_you"],
+        json!(["QA will verify the staging build by 4 PM."])
+    );
+    assert_eq!(ud["teammates_waiting_on_you"].as_array().unwrap().len(), 1);
+    assert_eq!(ud["teammates_waiting_on_you"][0]["name"], "Priya Nair");
+
+    // Initiate live call -> calls mock Bolna and stores live execution_id
+    let init_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/calls/initiate")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "employee_id": rahul_id }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(init_res.status(), StatusCode::CREATED);
+    let init_body = body_json(init_res).await;
+    assert_eq!(init_body["execution_id"], "exec-live-9001");
+    assert_eq!(init_body["status"], "queued");
+    assert_eq!(init_body["source"], "live");
+    assert_eq!(init_body["provider"], "bolna");
+    let call_id = init_body["call_id"].as_i64().unwrap();
+
+    let sent_payload = captured_call_payload
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("mock Bolna should receive POST /call");
+    assert_eq!(sent_payload["agent_id"], "agent-standup-1");
+    assert_eq!(sent_payload["recipient_phone_number"], "+919800000001");
+    assert_eq!(
+        sent_payload["user_data"]["your_open_promises"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Sync pending live calls -> polls mock Bolna, updates row, redacts PII, extracts update
+    let sync_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/calls/sync")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sync_res.status(), StatusCode::OK);
+    let sync_body = body_json(sync_res).await;
+    assert_eq!(sync_body["synced"], 1);
+    assert_eq!(sync_body["updated"], 1);
+    assert_eq!(sync_body["mode"], "live");
+
+    let call_row: (String, Option<String>, Option<String>, String) = sqlx::query_as(
+        "SELECT status, transcript, last_synced_at, processing_status FROM calls WHERE id = ?",
+    )
+    .bind(call_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(call_row.0, "completed");
+    let transcript = call_row.1.expect("transcript should be stored");
+    assert!(
+        !transcript.contains("dev@example.com"),
+        "PII email must be redacted from synced transcript"
+    );
+    assert!(transcript.contains("[email]"));
+    assert!(call_row.2.is_some(), "last_synced_at must be populated");
+    assert_eq!(call_row.3, "processed");
+
+    let update_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
+        .bind(call_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(update_count, 1);
+
+    // Subsequent webhook for the same completed execution deduplicates cleanly
+    let wh_body = json!({
+        "execution_id": "exec-live-9001",
+        "status": "completed",
+        "transcript": "Finished auth migration."
+    })
+    .to_string();
+    let sig = sign_hmac(db_wh_sec, wh_body.as_bytes());
+    let wh_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/voice/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-signature", format!("sha256={sig}"))
+                .body(Body::from(wh_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wh_res.status(), StatusCode::OK);
+    let wh_json = body_json(wh_res).await;
+    assert_eq!(wh_json["result"], "duplicate");
+
+    let update_count_after: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
+            .bind(call_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(update_count_after, 1, "must not create duplicate updates");
+}
+
+#[tokio::test]
+async fn test_voice_provider_demo_and_mock_guardrails() {
+    // 1. Demo mode must always use SimulatedVoiceProvider even if env credentials are present
+    let dir = TempDir::new().unwrap();
+    let mut demo_cfg = test_config(&dir, RunMode::Demo);
+    demo_cfg.bolna_api_key = Some("env-key-1".into());
+    demo_cfg.bolna_agent_id = Some("agent-1".into());
+    demo_cfg.bolna_base_url = "http://127.0.0.1:1".into(); // unreachable if ever dialed
+    let (demo_app, demo_state) = build_app(demo_cfg).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&demo_app, "cto@technova.example", "exec-cto").await;
+
+    let emp_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'Demo Dev', '+919800000010', 1, '00:00', '23:59', 'Engineer')",
+    )
+    .execute(&demo_state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let init_res = demo_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/calls/initiate")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "employee_id": emp_id }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(init_res.status(), StatusCode::CREATED);
+    let init_body = body_json(init_res).await;
+    assert_eq!(init_body["status"], "dry_run");
+    assert_eq!(init_body["source"], "simulated");
+    assert!(init_body["execution_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("dry-"));
+
+    // 2. Local mode with mock:// connector base_url must also never place live calls
+    let dir2 = TempDir::new().unwrap();
+    let (local_app, local_state) = build_app(test_config(&dir2, RunMode::Local)).await.unwrap();
+    let (local_cto, _, _, _) = login_as(&local_app, "cto@technova.example", "exec-cto").await;
+
+    let create_mock = local_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {local_cto}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "bolna",
+                        "name": "Mock Bolna",
+                        "enabled": true,
+                        "config": { "base_url": "mock://bolna", "agent_id": "agent-mock" },
+                        "secrets": { "api_key": "mock-key-1" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_mock.status(), StatusCode::CREATED);
+
+    let consented_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'Mock Dev', '+919800000011', 1, '00:00', '23:59', 'Engineer')",
+    )
+    .execute(&local_state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let no_consent_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'No Consent Dev', '+919800000012', 0, '00:00', '23:59', 'Engineer')",
+    )
+    .execute(&local_state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let mock_init = local_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/calls/initiate")
+                .header(header::AUTHORIZATION, format!("Bearer {local_cto}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "employee_id": consented_id }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mock_init.status(), StatusCode::CREATED);
+    let mock_body = body_json(mock_init).await;
+    assert_eq!(mock_body["status"], "dry_run");
+    assert_eq!(mock_body["source"], "simulated");
+
+    // Consent guardrail still rejects unconsented employee with 409
+    let blocked = local_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/calls/initiate")
+                .header(header::AUTHORIZATION, format!("Bearer {local_cto}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "employee_id": no_consent_id }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn test_scoped_voice_webhooks_hmac_db_and_env_secrets() {
+    use standly_api::connectors::builtins::sign_hmac;
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.bolna_webhook_secret = Some("env-wh-sec-1".into());
+    let (app, _state) = build_app(cfg).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    let db_sec = "db-wh-sec-2";
+    let create_conn = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "bolna",
+                        "name": "Webhook Bolna",
+                        "enabled": true,
+                        "config": { "agent_id": "agent-wh-1" },
+                        "secrets": { "api_key": "bolna-key-2", "webhook_secret": db_sec }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_conn.status(), StatusCode::CREATED);
+
+    // 1. Scoped route /api/webhooks/voice/bolna with DB connector HMAC signature -> 200
+    let body1 = json!({ "execution_id": "exec-wh-db-1", "status": "completed" }).to_string();
+    let sig1 = sign_hmac(db_sec, body1.as_bytes());
+    let res1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/voice/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-signature", format!("sha256={sig1}"))
+                .body(Body::from(body1))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res1.status(), StatusCode::OK);
+
+    // 2. Legacy route /api/webhooks/bolna with DB connector HMAC signature -> 200
+    let body2 = json!({ "execution_id": "exec-wh-db-2", "status": "completed" }).to_string();
+    let sig2 = sign_hmac(db_sec, body2.as_bytes());
+    let res2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-bolna-signature", sig2)
+                .body(Body::from(body2))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res2.status(), StatusCode::OK);
+
+    // 3. Scoped route /api/webhooks/voice/bolna with env BOLNA_WEBHOOK_SECRET HMAC -> 200
+    let body3 = json!({ "execution_id": "exec-wh-env-1", "status": "completed" }).to_string();
+    let sig3 = sign_hmac("env-wh-sec-1", body3.as_bytes());
+    let res3 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/voice/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-signature", format!("sha256={sig3}"))
+                .body(Body::from(body3))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res3.status(), StatusCode::OK);
+
+    // 4. Unknown provider returns 404
+    let unknown_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/voice/unknown")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unknown_res.status(), StatusCode::NOT_FOUND);
+}

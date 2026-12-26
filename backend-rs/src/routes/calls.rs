@@ -8,11 +8,14 @@ use chrono::NaiveTime;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
-use uuid::Uuid;
+use std::collections::HashSet;
 
 use crate::auth::rbac::{self, AuthUser};
+use crate::connectors::builtins::resolve_active_voice_provider;
+use crate::connectors::VoiceCallRequest;
 use crate::db::audit_log;
 use crate::error::{AppError, AppResult};
+use crate::routes::webhooks::{ingest_call_execution, CallExecutionInput};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -100,23 +103,41 @@ async fn initiate(
         )));
     }
 
-    let context = build_call_context(&state, body.employee_id).await?;
-    let exec_id = format!("dry-{}", &Uuid::new_v4().simple().to_string()[..12]);
-    let (status, source) = ("dry_run", "simulated");
+    let (context, action_ids) = build_call_context(&state, body.employee_id).await?;
+    let phone: String = emp.get("phone");
+    let resolved = resolve_active_voice_provider(&state).await;
+    let init_res = resolved
+        .provider
+        .initiate_call(&VoiceCallRequest {
+            recipient_phone: phone,
+            user_data: context.clone(),
+        })
+        .await
+        .map_err(AppError::BadGateway)?;
 
     let res = sqlx::query(
         "INSERT INTO calls (employee_id, execution_id, status, source, call_date, updated_at)
          VALUES (?, ?, ?, ?, ?, datetime('now'))",
     )
     .bind(body.employee_id)
-    .bind(&exec_id)
-    .bind(status)
-    .bind(source)
+    .bind(&init_res.execution_id)
+    .bind(&init_res.status)
+    .bind(&init_res.source)
     .bind(&today)
     .execute(&state.pool)
     .await?;
 
     let call_id = res.last_insert_rowid();
+    for action_id in action_ids {
+        let _ = sqlx::query(
+            "UPDATE actions SET state = 'delivered', delivered_call_id = ? WHERE id = ? AND state = 'approved'",
+        )
+        .bind(call_id)
+        .bind(action_id)
+        .execute(&state.pool)
+        .await;
+    }
+
     let cid_str = call_id.to_string();
     audit_log(
         &state.pool,
@@ -124,7 +145,7 @@ async fn initiate(
         "call_initiated",
         "call",
         Some(&cid_str),
-        Some(source),
+        Some(&init_res.source),
     )
     .await;
 
@@ -132,9 +153,10 @@ async fn initiate(
         StatusCode::CREATED,
         Json(json!({
             "call_id": call_id,
-            "execution_id": exec_id,
-            "status": status,
-            "source": source,
+            "execution_id": init_res.execution_id,
+            "status": init_res.status,
+            "source": init_res.source,
+            "provider": resolved.provider.provider_id(),
             "context": context,
         })),
     ))
@@ -231,21 +253,196 @@ async fn history(
 }
 
 async fn sync_calls(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
-    let _ = require_call_read(&user)?;
+    let can_all = require_call_read(&user)?;
+    let resolved = resolve_active_voice_provider(&state).await;
+    if !resolved.provider.is_live() {
+        return Ok(Json(json!({
+            "synced": 0,
+            "updated": 0,
+            "results": [],
+            "mode": resolved.mode,
+            "provider": resolved.provider.provider_id(),
+        })));
+    }
+
+    let allowed = if can_all {
+        None
+    } else {
+        Some(
+            rbac::build_directory(&state.pool, &user)
+                .await?
+                .allowed_backend_ids,
+        )
+    };
+
+    let rows = sqlx::query(
+        "SELECT id, employee_id, execution_id, status, transcript, call_date, processing_status
+         FROM calls
+         WHERE execution_id IS NOT NULL
+           AND source = 'live'
+           AND (status IN ('queued', 'scheduled', 'rescheduled', 'initiated', 'ringing', 'in_progress', 'disconnected')
+                OR (status = 'completed' AND processing_status IN ('pending', 'failed')))
+         ORDER BY id DESC
+         LIMIT 50",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut results = Vec::new();
+    let mut updated_count: usize = 0;
+
+    for r in rows {
+        let call_id: i64 = r.get("id");
+        let employee_id: i64 = r.get("employee_id");
+        if let Some(ref set) = allowed {
+            if !set.contains(&employee_id) {
+                continue;
+            }
+        }
+        let exec_id: String = r.get("execution_id");
+        let old_status: String = r.get("status");
+        let old_transcript: Option<String> = r.get("transcript");
+        let call_date: String = r
+            .get::<Option<String>, _>("call_date")
+            .unwrap_or_else(|| state.config.today_ist());
+
+        match resolved.provider.fetch_execution(&exec_id).await {
+            Ok(Some(exec_status)) => {
+                let _ =
+                    sqlx::query("UPDATE calls SET last_synced_at = datetime('now') WHERE id = ?")
+                        .bind(call_id)
+                        .execute(&state.pool)
+                        .await;
+
+                let event_key = format!("{exec_id}:{}", exec_status.provider_status);
+                let _ = sqlx::query(
+                    "INSERT OR IGNORE INTO webhook_events (event_id, execution_id, provider_status) VALUES (?, ?, ?)",
+                )
+                .bind(&event_key)
+                .bind(&exec_id)
+                .bind(&exec_status.provider_status)
+                .execute(&state.pool)
+                .await;
+
+                let ingest_res = ingest_call_execution(
+                    &state,
+                    CallExecutionInput {
+                        call_id,
+                        employee_id,
+                        call_date: &call_date,
+                        status: &exec_status.status,
+                        provider_status: &exec_status.provider_status,
+                        raw_transcript: exec_status.transcript.as_deref(),
+                        duration_seconds: exec_status.duration_seconds,
+                        error: exec_status.error.as_deref(),
+                        extracted_data: exec_status.extracted_data.as_ref(),
+                    },
+                )
+                .await?;
+
+                let _ = sqlx::query(
+                    "UPDATE webhook_events SET result = ? WHERE event_id = ? AND result IS NULL",
+                )
+                .bind(ingest_res)
+                .bind(&event_key)
+                .execute(&state.pool)
+                .await;
+
+                let processed_update = ingest_res == "processed";
+                let has_transcript = exec_status
+                    .transcript
+                    .as_deref()
+                    .map(|t| !t.trim().is_empty())
+                    .unwrap_or(false);
+                let was_updated = exec_status.status != old_status
+                    || processed_update
+                    || (has_transcript && old_transcript.is_none());
+                if was_updated {
+                    updated_count += 1;
+                }
+                results.push(json!({
+                    "call_id": call_id,
+                    "execution_id": exec_id,
+                    "status": exec_status.status,
+                    "has_transcript": has_transcript,
+                    "processed_update": processed_update,
+                    "updated": was_updated,
+                }));
+            }
+            Ok(None) => {
+                let _ =
+                    sqlx::query("UPDATE calls SET last_synced_at = datetime('now') WHERE id = ?")
+                        .bind(call_id)
+                        .execute(&state.pool)
+                        .await;
+                results.push(json!({
+                    "call_id": call_id,
+                    "execution_id": exec_id,
+                    "status": old_status,
+                    "updated": false,
+                }));
+            }
+            Err(err) => {
+                tracing::warn!(
+                    call_id = call_id,
+                    execution_id = %exec_id,
+                    error = %err,
+                    "voice provider sync failed"
+                );
+                let _ = sqlx::query("UPDATE calls SET processing_error = ? WHERE id = ?")
+                    .bind("voice provider sync failed")
+                    .bind(call_id)
+                    .execute(&state.pool)
+                    .await;
+                results.push(json!({
+                    "call_id": call_id,
+                    "execution_id": exec_id,
+                    "error": "voice provider sync failed",
+                    "updated": false,
+                }));
+            }
+        }
+    }
+
     Ok(Json(json!({
-        "synced": 0,
-        "updated": 0,
-        "results": [],
-        "mode": if state.config.bolna_live() { "live" } else { "simulated" },
+        "synced": results.len(),
+        "updated": updated_count,
+        "results": results,
+        "mode": "live",
+        "provider": resolved.provider.provider_id(),
     })))
 }
 
-async fn build_call_context(state: &AppState, employee_id: i64) -> AppResult<Value> {
+fn contains_mention(haystack: &str, needle: &str) -> bool {
+    let h = haystack.to_lowercase();
+    let n = needle.trim().to_lowercase();
+    if n.is_empty() {
+        return false;
+    }
+    let bytes = h.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = h[start..].find(&n) {
+        let abs = start + pos;
+        let end = abs + n.len();
+        let before_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+async fn build_call_context(state: &AppState, employee_id: i64) -> AppResult<(Value, Vec<i64>)> {
     let emp = sqlx::query("SELECT name, role, language FROM employees WHERE id = ?")
         .bind(employee_id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("employee not found".into()))?;
+    let emp_name: String = emp.get("name");
+    let today = state.config.today_ist();
+
     let commitments = sqlx::query(
         "SELECT description, expected_date, status, blocker FROM commitments
          WHERE employee_id = ? AND status IN ('open', 'in_progress') ORDER BY id",
@@ -273,22 +470,171 @@ async fn build_call_context(state: &AppState, employee_id: i64) -> AppResult<Val
     .and_then(|s| serde_json::from_str(&s).ok())
     .unwrap_or_default();
 
-    Ok(json!({
-        "employee_name": emp.get::<String, _>("name"),
-        "role": emp.get::<Option<String>, _>("role"),
-        "language": emp.get::<String, _>("language"),
-        "previous_commitments": prev_commitments,
-        "last_reported_blockers": last_blockers,
-        "scrum_questions": [
-            "What did you complete yesterday?",
-            "What are you planning to work on today?",
-            "Are you facing any blockers?"
-        ],
-        "teammates_waiting_on_you": [],
-        "approved_follow_up_questions": [],
-        "updates_for_you": [],
-        "your_open_promises": [],
-    }))
+    // 1. Open promises owned by this employee
+    let promise_rows = sqlx::query(
+        "SELECT p.subject, p.due_date, p.due_time, b.name AS beneficiary
+         FROM promises p
+         JOIN employees b ON b.id = p.beneficiary_id
+         WHERE p.owner_id = ? AND p.state = 'open'
+         ORDER BY p.id",
+    )
+    .bind(employee_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let your_open_promises: Vec<Value> = promise_rows
+        .into_iter()
+        .map(|p| {
+            let due_date: Option<String> = p.get("due_date");
+            let due_time: Option<String> = p.get("due_time");
+            let due = format!(
+                "{} {}",
+                due_date.unwrap_or_default(),
+                due_time.unwrap_or_default()
+            )
+            .trim()
+            .to_string();
+            json!({
+                "to": p.get::<String, _>("beneficiary"),
+                "subject": p.get::<String, _>("subject"),
+                "due": due,
+            })
+        })
+        .collect();
+
+    // 2. Approved follow-up questions & relay updates for this employee
+    let action_rows = sqlx::query(
+        "SELECT id, kind, description, payload
+         FROM actions
+         WHERE target_employee_id = ? AND state = 'approved'
+         ORDER BY id",
+    )
+    .bind(employee_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut approved_follow_up_questions: Vec<String> = Vec::new();
+    let mut updates_for_you: Vec<String> = Vec::new();
+    let mut action_ids: Vec<i64> = Vec::new();
+    for a in action_rows {
+        let aid: i64 = a.get("id");
+        let kind: String = a.get("kind");
+        let description: String = a.get("description");
+        let payload_s: String = a.get("payload");
+        let payload: Value = serde_json::from_str(&payload_s).unwrap_or_else(|_| json!({}));
+        match kind.as_str() {
+            "follow_up_question" => {
+                let q = payload
+                    .get("question")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or(description);
+                approved_follow_up_questions.push(q);
+                action_ids.push(aid);
+            }
+            "relay_eta" => {
+                let msg = payload
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or(description);
+                updates_for_you.push(msg);
+                action_ids.push(aid);
+            }
+            _ => {}
+        }
+    }
+
+    // 3. Teammates waiting on this employee (from teammates' latest updates' blockers/dependencies)
+    let all_names: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM employees")
+        .fetch_all(&state.pool)
+        .await?;
+    let aliases: Vec<String> =
+        sqlx::query_scalar("SELECT alias FROM person_aliases WHERE employee_id = ?")
+            .bind(employee_id)
+            .fetch_all(&state.pool)
+            .await
+            .unwrap_or_default();
+
+    let mut match_terms: Vec<String> = vec![emp_name.clone()];
+    if let Some(first) = emp_name.split_whitespace().next() {
+        let first_lower = first.to_lowercase();
+        let same_first_count = all_names
+            .iter()
+            .filter(|(_, n)| {
+                n.split_whitespace()
+                    .next()
+                    .map(|f| f.eq_ignore_ascii_case(&first_lower))
+                    .unwrap_or(false)
+            })
+            .count();
+        if same_first_count == 1 && first.len() >= 2 {
+            match_terms.push(first.to_string());
+        }
+    }
+    for alias in aliases {
+        if !alias.trim().is_empty() {
+            match_terms.push(alias);
+        }
+    }
+
+    let teammate_updates = sqlx::query(
+        "SELECT u.employee_id, e.name AS employee_name, u.update_date, u.blockers, u.dependencies
+         FROM updates u
+         JOIN employees e ON e.id = u.employee_id
+         WHERE u.employee_id != ? AND u.update_date <= ?
+         ORDER BY u.update_date DESC, u.id DESC",
+    )
+    .bind(employee_id)
+    .bind(&today)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut seen_teammates: HashSet<i64> = HashSet::new();
+    let mut teammates_waiting_on_you: Vec<Value> = Vec::new();
+    for u in teammate_updates {
+        let tid: i64 = u.get("employee_id");
+        if !seen_teammates.insert(tid) {
+            continue;
+        }
+        let tname: String = u.get("employee_name");
+        let udate: String = u.get("update_date");
+        let blockers_s: String = u.get("blockers");
+        let deps_s: String = u.get("dependencies");
+        let blockers: Vec<String> = serde_json::from_str(&blockers_s).unwrap_or_default();
+        let deps: Vec<String> = serde_json::from_str(&deps_s).unwrap_or_default();
+
+        let matched_item = blockers
+            .iter()
+            .chain(deps.iter())
+            .find(|item| match_terms.iter().any(|term| contains_mention(item, term)));
+
+        if let Some(subject) = matched_item {
+            teammates_waiting_on_you.push(json!({
+                "name": tname,
+                "waiting_for": subject,
+                "since": udate,
+            }));
+        }
+    }
+
+    Ok((
+        json!({
+            "employee_name": emp_name,
+            "role": emp.get::<Option<String>, _>("role"),
+            "language": emp.get::<String, _>("language"),
+            "previous_commitments": prev_commitments,
+            "last_reported_blockers": last_blockers,
+            "scrum_questions": [
+                "What did you complete yesterday?",
+                "What are you planning to work on today?",
+                "Are you facing any blockers?"
+            ],
+            "teammates_waiting_on_you": teammates_waiting_on_you,
+            "approved_follow_up_questions": approved_follow_up_questions,
+            "updates_for_you": updates_for_you,
+            "your_open_promises": your_open_promises,
+        }),
+        action_ids,
+    ))
 }
 
 async fn context_preview(
@@ -301,10 +647,12 @@ async fn context_preview(
     if !dir.allowed_backend_ids.contains(&employee_id) {
         return Err(AppError::NotFound("employee not found".into()));
     }
-    let ctx = build_call_context(&state, employee_id).await?;
+    let (ctx, _) = build_call_context(&state, employee_id).await?;
+    let resolved = resolve_active_voice_provider(&state).await;
     Ok(Json(json!({
         "as_of": state.config.today_ist(),
-        "live": state.config.bolna_live(),
+        "live": resolved.provider.is_live(),
+        "provider": resolved.provider_name,
         "user_data": ctx,
     })))
 }
