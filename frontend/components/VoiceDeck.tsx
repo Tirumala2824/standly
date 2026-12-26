@@ -146,40 +146,30 @@ export default function VoiceDeck({
       </div>
 
       {onProviderModeChange && onAutoSpeakChange ? (
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 8,
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingTop: 8,
-            borderTop: "1px solid var(--line, rgba(24,24,27,0.1))",
-            fontSize: 12,
-          }}
-        >
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <div className="deck-controls">
+          <label className="deck-control-label">
             <span>Voice engine</span>
             <select
+              className="deck-select"
               aria-label="Voice provider mode"
               value={providerMode}
               onChange={(ev) => onProviderModeChange(ev.target.value as VoiceProviderMode)}
-              style={{ fontSize: 12, padding: "2px 6px" }}
             >
               <option value="auto">Auto (Server + Browser fallback)</option>
               <option value="browser">Browser local</option>
               <option value="server">Server API (PII-redacted)</option>
             </select>
           </label>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+          <label className="deck-control-toggle">
             <input
+              className="deck-checkbox"
               type="checkbox"
               checked={autoSpeak}
               onChange={(ev) => onAutoSpeakChange(ev.target.checked)}
             />
             <span>Spoken replies</span>
           </label>
-          <span style={{ opacity: 0.72 }}>PII redacted · mic active only while listening</span>
+          <span className="deck-privacy-note">PII redacted · mic active only while listening</span>
         </div>
       ) : null}
     </aside>
