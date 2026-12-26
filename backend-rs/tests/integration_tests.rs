@@ -2852,3 +2852,523 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_batch_insight_review_reopen_and_audit_trail() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let (eng_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    // Seed team + two employees + delayed commitments so compute_scoped_insights produces 2 deterministic insights
+    let today = state.config.today_ist();
+    let team_id: i64 = sqlx::query("INSERT INTO teams (name) VALUES ('Core') RETURNING id")
+        .fetch_one(&state.pool)
+        .await
+        .map(|r| sqlx::Row::get(&r, 0))
+        .unwrap();
+    let emp1_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent) VALUES (?, 'Rahul Mehta', '+919900000001', 'Backend Engineer', 1)",
+    )
+    .bind(team_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let emp2_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent) VALUES (?, 'Priya Nair', '+919900000002', 'Frontend Engineer', 1)",
+    )
+    .bind(team_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let upd1_id: i64 = sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, yesterday_update, today_plan, blockers, dependencies)
+         VALUES (?, ?, 'Working on auth migration', 'Finish auth migration', '[]', '[]')",
+    )
+    .bind(emp1_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let upd2_id: i64 = sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, yesterday_update, today_plan, blockers, dependencies)
+         VALUES (?, ?, 'Working on billing webhook', 'Ship billing webhook', '[]', '[]')",
+    )
+    .bind(emp2_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    sqlx::query(
+        "INSERT INTO commitments (employee_id, source_update_id, description, expected_date, status, reported_done, verified)
+         VALUES (?, ?, 'Finish auth migration', '2020-01-01', 'open', 0, 0)",
+    )
+    .bind(emp1_id)
+    .bind(upd1_id)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO commitments (employee_id, source_update_id, description, expected_date, status, reported_done, verified)
+         VALUES (?, ?, 'Ship billing webhook', '2020-01-02', 'open', 0, 0)",
+    )
+    .bind(emp2_id)
+    .bind(upd2_id)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // Fetch open insights as CTO
+    let list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/insights?as_of={today}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let insights = body_json(list_res).await;
+    let ins_arr = insights.as_array().unwrap();
+    assert!(ins_arr.len() >= 2, "expected at least 2 delayed insights");
+    let id1 = ins_arr[0]["id"].as_str().unwrap().to_string();
+    let id2 = ins_arr[1]["id"].as_str().unwrap().to_string();
+
+    // Non-lead (engineer without commitments:verify) receives 403 on batch-review and review
+    let forbid_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/insights/batch-review")
+                .header(header::AUTHORIZATION, format!("Bearer {eng_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "insight_ids": [id1, id2],
+                        "decision": "accepted",
+                        "as_of": today
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbid_res.status(), StatusCode::FORBIDDEN);
+
+    // Reject out-of-scope batch decision types (edited / clarification_requested) and missing dismiss reason
+    for bad_body in [
+        json!({ "insight_ids": [id1], "decision": "edited", "as_of": today }),
+        json!({ "insight_ids": [id1], "decision": "clarification_requested", "as_of": today }),
+        json!({ "insight_ids": [id1], "decision": "dismissed", "as_of": today }),
+    ] {
+        let bad_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/insights/batch-review")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(bad_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // Atomicity check: one valid ID + one missing ID fails with 404 and inserts 0 rows
+    let atomic_fail = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/insights/batch-review")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "insight_ids": [id1, "ins-nonexistent"],
+                        "decision": "accepted",
+                        "as_of": today
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(atomic_fail.status(), StatusCode::NOT_FOUND);
+    let rev_count_after_fail: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM insight_reviews")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(rev_count_after_fail, 0);
+
+    // Batch dismiss both insights with a shared reason and note
+    let batch_dismiss = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/insights/batch-review")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "insight_ids": [id1, id2],
+                        "decision": "dismissed",
+                        "reason": "already_resolved",
+                        "note": "Handled in standup",
+                        "as_of": today
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(batch_dismiss.status(), StatusCode::CREATED);
+    let batch_body = body_json(batch_dismiss).await;
+    assert_eq!(batch_body["decision"], "dismissed");
+    assert_eq!(batch_body["reviews"].as_array().unwrap().len(), 2);
+
+    // Verify both insights now have state == dismissed and needs_review == false
+    let after_dismiss = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/insights?as_of={today}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    for target_id in [&id1, &id2] {
+        let item = after_dismiss
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == *target_id)
+            .unwrap();
+        assert_eq!(item["state"], "dismissed");
+        assert_eq!(item["needs_review"], false);
+    }
+
+    // Reopen id1 via single review endpoint (append-only)
+    let reopen_one = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/insights/{id1}/review"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "decision": "reopened", "as_of": today }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reopen_one.status(), StatusCode::CREATED);
+
+    // Reopen both via batch-review (Undo flow)
+    let reopen_batch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/insights/batch-review")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "insight_ids": [id1, id2],
+                        "decision": "reopened",
+                        "as_of": today
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reopen_batch.status(), StatusCode::CREATED);
+
+    // Verify both are Open with needs_review == true and append-only history preserved
+    let after_reopen = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/insights?as_of={today}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let ins1 = after_reopen
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == id1)
+        .unwrap();
+    assert_eq!(ins1["state"], "open");
+    assert_eq!(ins1["needs_review"], true);
+    assert_eq!(ins1["review_history"].as_array().unwrap().len(), 3);
+
+    // Verify audit_log captured batch review, single reopen, and batch reopen
+    let audit_actions: Vec<(String,)> =
+        sqlx::query_as("SELECT action FROM audit_log WHERE target_type = 'insight' ORDER BY id")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    let names: Vec<&str> = audit_actions.iter().map(|(a,)| a.as_str()).collect();
+    assert!(names.contains(&"insight_batch_reviewed"));
+    assert!(names.contains(&"insight_reopened"));
+    assert!(names.contains(&"insight_batch_reopened"));
+}
+
+#[tokio::test]
+async fn test_batch_action_decisions_revert_delivered_conflict_and_rbac() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let (eng_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    let team_id: i64 = sqlx::query("INSERT INTO teams (name) VALUES ('Core') RETURNING id")
+        .fetch_one(&state.pool)
+        .await
+        .map(|r| sqlx::Row::get(&r, 0))
+        .unwrap();
+    let emp_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent) VALUES (?, 'Rahul Mehta', '+919900000001', 'Backend Engineer', 1)",
+    )
+    .bind(team_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let today = state.config.today_ist();
+
+    let a1: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, state, created_date)
+         VALUES ('follow_up_question', 'Ask about schema', ?, '{}', 'proposed', ?)",
+    )
+    .bind(emp_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let a2: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, state, created_date)
+         VALUES ('relay_eta', 'Relay ETA to Priya', ?, '{}', 'proposed', ?)",
+    )
+    .bind(emp_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let delivered_id: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, state, decided_by, decided_at, delivered_call_id, created_date)
+         VALUES ('follow_up_question', 'Already spoken on call', ?, '{}', 'delivered', 'CTO', datetime('now'), 42, ?)",
+    )
+    .bind(emp_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Non-lead receives 403 on all new action endpoints
+    for (uri, payload) in [
+        (
+            "/api/actions/batch-decision".to_string(),
+            json!({ "action_ids": [a1, a2], "decision": "approved" }),
+        ),
+        (format!("/api/actions/{a1}/revert"), json!({})),
+        (
+            "/api/actions/batch-revert".to_string(),
+            json!({ "action_ids": [a1] }),
+        ),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(&uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {eng_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::FORBIDDEN,
+            "expected 403 for {uri}"
+        );
+    }
+
+    // Atomic rollback: batch-decision including a delivered action must fail with 409 and leave a1 proposed
+    let conflict_batch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/actions/batch-decision")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "action_ids": [a1, delivered_id], "decision": "approved" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_batch.status(), StatusCode::CONFLICT);
+    let a1_state: String = sqlx::query_scalar("SELECT state FROM actions WHERE id = ?")
+        .bind(a1)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(a1_state, "proposed");
+
+    // Batch approve a1 and a2
+    let approve_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/actions/batch-decision")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "action_ids": [a1, a2], "decision": "approved" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approve_res.status(), StatusCode::OK);
+    let approve_body = body_json(approve_res).await;
+    assert_eq!(approve_body["state"], "approved");
+    assert_eq!(approve_body["actions"].as_array().unwrap().len(), 2);
+
+    // Reverting delivered action must return HTTP 409 Conflict
+    let delivered_revert = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/actions/{delivered_id}/revert"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delivered_revert.status(), StatusCode::CONFLICT);
+
+    // Single revert on a1 returns it to proposed and clears decision fields
+    let revert_one = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/actions/{a1}/revert"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revert_one.status(), StatusCode::OK);
+    let (st, by, at, note): (String, Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT state, decided_by, decided_at, decision_note FROM actions WHERE id = ?",
+        )
+        .bind(a1)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(st, "proposed");
+    assert!(by.is_none());
+    assert!(at.is_none());
+    assert!(note.is_none());
+
+    // Batch revert on a2 (and test batch revert with a delivered action fails atomically)
+    let bad_batch_revert = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/actions/batch-revert")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "action_ids": [a2, delivered_id] }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_batch_revert.status(), StatusCode::CONFLICT);
+
+    let ok_batch_revert = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/actions/batch-revert")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "action_ids": [a2] }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_batch_revert.status(), StatusCode::OK);
+    let a2_state: String = sqlx::query_scalar("SELECT state FROM actions WHERE id = ?")
+        .bind(a2)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(a2_state, "proposed");
+
+    // Verify audit_log entries recorded
+    let audit_actions: Vec<(String,)> =
+        sqlx::query_as("SELECT action FROM audit_log WHERE target_type = 'action' ORDER BY id")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    let names: Vec<&str> = audit_actions.iter().map(|(a,)| a.as_str()).collect();
+    assert!(names.contains(&"action_batch_decided"));
+    assert!(names.contains(&"action_reverted"));
+    assert!(names.contains(&"action_batch_reverted"));
+}

@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
-import ActionQueue from "@/components/ActionQueue";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
-import InsightCard from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import ReviewWorkspace from "@/components/ReviewWorkspace";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth } from "@/lib/brief";
@@ -48,7 +47,40 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const counts = new Map<string, number>();
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
+  const proposed = actions.filter((a) => a.state === "proposed");
   const decided = actions.filter((a) => a.state !== "proposed");
+  const filterLabel = filter === "all" ? "All" : STATE_LABEL[filter];
+
+  const outcomesSlot = canReview ? (
+    <section className="panel">
+      <div className="panel-head">
+        <h2 id="review-outcomes-h">Review outcomes</h2>
+      </div>
+      <p className="panel-sub">From your team&apos;s labelled decisions only. Small samples are shown as small samples.</p>
+      {byKindRows.length === 0 ? (
+        <div className="empty-box">No reviewed insights yet.</div>
+      ) : (
+        <DataTableContainer
+          labelledBy="review-outcomes-h"
+          columns={[
+            { label: "Insight type" },
+            { label: "Reviewed" },
+            { label: "Accepted" },
+            { label: "Dismissed" },
+          ]}
+        >
+          {byKindRows.map((k) => (
+            <tr key={k.kind}>
+              <td>{k.kind.replace(/_/g, " ")}</td>
+              <td className="mono">{k.reviewed}</td>
+              <td className="mono">{k.accepted}</td>
+              <td className="mono">{k.dismissed}</td>
+            </tr>
+          ))}
+        </DataTableContainer>
+      )}
+    </section>
+  ) : null;
 
   return (
     <>
@@ -75,68 +107,15 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         }))}
       />
 
-      <div className="dash-grid">
-        <section className="dash-col" aria-labelledby="review-insights-h">
-          <h2 id="review-insights-h" className="sr-only">
-            Insights ({filter === "all" ? "All" : STATE_LABEL[filter]})
-          </h2>
-          {shown.length === 0 ? (
-            <div className="empty-box">Nothing in “{filter === "all" ? "All" : STATE_LABEL[filter]}” for this day.</div>
-          ) : (
-            <div className="insight-list">
-              {shown.map((i) => (
-                <InsightCard key={i.id} insight={i} date={date} canReview={canReview} quoteLimit={3} />
-              ))}
-            </div>
-          )}
-        </section>
-        <div className="dash-col">
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Approval queue</h2>
-              <span className="count">{actions.filter((a) => a.state === "proposed").length} proposed</span>
-            </div>
-            <ActionQueue actions={actions.filter((a) => a.state === "proposed")} canDecide={canReview} date={date} />
-          </section>
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Decided</h2>
-              <span className="count">{decided.length}</span>
-            </div>
-            <ActionQueue actions={decided.slice(0, 8)} canDecide={false} date={date} />
-          </section>
-          {canReview ? (
-            <section className="panel">
-              <div className="panel-head">
-                <h2 id="review-outcomes-h">Review outcomes</h2>
-              </div>
-              <p className="panel-sub">From your team&apos;s labelled decisions only. Small samples are shown as small samples.</p>
-              {byKindRows.length === 0 ? (
-                <div className="empty-box">No reviewed insights yet.</div>
-              ) : (
-                <DataTableContainer
-                  labelledBy="review-outcomes-h"
-                  columns={[
-                    { label: "Insight type" },
-                    { label: "Reviewed" },
-                    { label: "Accepted" },
-                    { label: "Dismissed" },
-                  ]}
-                >
-                  {byKindRows.map((k) => (
-                    <tr key={k.kind}>
-                      <td>{k.kind.replace(/_/g, " ")}</td>
-                      <td className="mono">{k.reviewed}</td>
-                      <td className="mono">{k.accepted}</td>
-                      <td className="mono">{k.dismissed}</td>
-                    </tr>
-                  ))}
-                </DataTableContainer>
-              )}
-            </section>
-          ) : null}
-        </div>
-      </div>
+      <ReviewWorkspace
+        insights={shown}
+        proposedActions={proposed}
+        decidedActions={decided}
+        filterLabel={filterLabel}
+        date={date}
+        canReview={canReview}
+        outcomesSlot={outcomesSlot}
+      />
     </>
   );
 }

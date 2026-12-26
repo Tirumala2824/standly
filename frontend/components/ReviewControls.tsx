@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useCallback, useState, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { DismissReason, InsightState, ReviewDecision } from "@/lib/types";
+import UndoToast, { type UndoToastState } from "./UndoToast";
 
-const REASONS: { value: DismissReason; label: string }[] = [
+export const DISMISS_REASONS: { value: DismissReason; label: string }[] = [
   { value: "not_a_dependency", label: "Not a real dependency" },
   { value: "not_a_blocker", label: "Not actually a blocker" },
   { value: "wrong_person", label: "Wrong person matched" },
@@ -15,6 +16,16 @@ const REASONS: { value: DismissReason; label: string }[] = [
   { value: "wrong_recommendation", label: "Recommendation is wrong" },
   { value: "other", label: "Other" },
 ];
+
+const DECISION_PAST_TENSE: Record<ReviewDecision, string> = {
+  accepted: "Insight accepted.",
+  resolved: "Insight marked resolved.",
+  deferred: "Insight deferred.",
+  dismissed: "Insight dismissed.",
+  clarification_requested: "Follow-up question queued.",
+  edited: "Interpretation saved.",
+  reopened: "Insight reopened.",
+};
 
 type Mode = null | "dismiss" | "ask" | "edit";
 
@@ -26,6 +37,7 @@ export default function ReviewControls({
   canReview,
   kind,
   defaultQuestion,
+  onDecisionSaved,
 }: {
   insightId: string;
   date: string;
@@ -33,6 +45,7 @@ export default function ReviewControls({
   canReview: boolean;
   kind: string;
   defaultQuestion?: string;
+  onDecisionSaved?: (decision: ReviewDecision) => void;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -40,6 +53,9 @@ export default function ReviewControls({
   const [reason, setReason] = useState<DismissReason>(kind.includes("dependency") ? "not_a_dependency" : "not_a_blocker");
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [localToast, setLocalToast] = useState<UndoToastState | null>(null);
+
+  const dismissLocalToast = useCallback(() => setLocalToast(null), []);
 
   if (!canReview) {
     return <p className="explain">Reviewing needs a Tech Lead or manager role.</p>;
@@ -55,6 +71,28 @@ export default function ReviewControls({
       }
       setMode(null);
       setText("");
+      if (onDecisionSaved) {
+        onDecisionSaved(decision);
+      } else {
+        setLocalToast({
+          id: Date.now(),
+          message: DECISION_PAST_TENSE[decision] ?? "Decision saved.",
+          onUndo:
+            decision === "reopened"
+              ? undefined
+              : async () => {
+                  const undoRes = await postJSON(`/api/insights/${encodeURIComponent(insightId)}/review`, {
+                    decision: "reopened",
+                    as_of: date,
+                  });
+                  if (!undoRes.ok) {
+                    return errorText(undoRes.data, "Could not undo the decision");
+                  }
+                  router.refresh();
+                  return null;
+                },
+        });
+      }
       router.refresh();
     });
 
@@ -66,7 +104,12 @@ export default function ReviewControls({
   return (
     <div>
       <div className="review-bar" role="group" aria-label="Review this insight">
-        <button type="button" className="btn-ink" disabled={pending} aria-pressed={state === "accepted"} onClick={() => submit("accepted")}>
+        {state !== "open" ? (
+          <button type="button" className="btn-ink" disabled={pending} onClick={() => submit("reopened")}>
+            Reopen
+          </button>
+        ) : null}
+        <button type="button" className={state === "open" ? "btn-ink" : "btn-ghost"} disabled={pending} aria-pressed={state === "accepted"} onClick={() => submit("accepted")}>
           Accept
         </button>
         <button type="button" className="btn-ghost" disabled={pending} aria-pressed={state === "resolved"} onClick={() => submit("resolved")}>
@@ -91,7 +134,7 @@ export default function ReviewControls({
           <label className="field-label">
             Why is this wrong? This label tunes future alerts.
             <select value={reason} onChange={(e) => setReason(e.target.value as DismissReason)} disabled={pending}>
-              {REASONS.map((r) => (
+              {DISMISS_REASONS.map((r) => (
                 <option key={r.value} value={r.value}>
                   {r.label}
                 </option>
@@ -136,6 +179,7 @@ export default function ReviewControls({
         </div>
       )}
       {error && <div className="msg err" role="alert">{error}</div>}
+      {!onDecisionSaved ? <UndoToast toast={localToast} onDismiss={dismissLocalToast} /> : null}
     </div>
   );
 }

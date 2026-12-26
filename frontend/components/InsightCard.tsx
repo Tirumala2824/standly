@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { formatLabel, formatShortDate } from "@/lib/brief";
-import type { Insight } from "@/lib/types";
+import type { Insight, ReviewDecision } from "@/lib/types";
 import EvidenceQuotes from "./Evidence";
 import { STATE_LABEL } from "@/lib/labels";
 import ReviewControls from "./ReviewControls";
@@ -29,17 +29,40 @@ export default function InsightCard({
   canReview,
   callByUpdate,
   quoteLimit = 2,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
+  onDecisionSaved,
 }: {
   insight: Insight;
   date: string;
   canReview: boolean;
   callByUpdate?: Map<number, number | null | undefined>;
   quoteLimit?: number;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: string) => void;
+  onDecisionSaved?: (insightId: string, decision: ReviewDecision) => void;
 }) {
   const href = `/items/${insight.id}?date=${encodeURIComponent(date)}`;
   return (
-    <article className="insight-card" data-severity={insight.severity} aria-labelledby={`ins-${insight.id}`}>
+    <article
+      className="insight-card"
+      data-severity={insight.severity}
+      data-selected={selected ? "true" : undefined}
+      aria-labelledby={`ins-${insight.id}`}
+    >
       <div className="insight-top">
+        {selectable ? (
+          <label className="select-check">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={() => onToggleSelect?.(insight.id)}
+              aria-label={`Select insight: ${insight.title}`}
+            />
+          </label>
+        ) : null}
         <Tag tone={severityTone(insight.severity)}>{formatLabel(insight.severity)}</Tag>
         <span>{formatLabel(insight.kind)}</span>
         <StateChip state={insight.state} />
@@ -63,6 +86,7 @@ export default function InsightCard({
         canReview={canReview}
         kind={insight.kind}
         defaultQuestion={defaultQuestion(insight)}
+        onDecisionSaved={onDecisionSaved ? (decision) => onDecisionSaved(insight.id, decision) : undefined}
       />
     </article>
   );

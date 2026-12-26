@@ -1,9 +1,11 @@
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AddAliasRequest, AliasResponse, AppError, AppResult, AuthUser, CorrectionCount, DismissReason,
-    Insight, InsightKind, InsightReview, InsightReviewCreatedResponse, InsightReviewRequest,
-    InsightSeverity, InsightState, QualityResponse, ReviewDecision,
+    AddAliasRequest, AliasResponse, AppError, AppResult, AuthUser, BatchInsightReviewRequest,
+    BatchInsightReviewResponse, CorrectionCount, DismissReason, Insight, InsightKind,
+    InsightReview, InsightReviewCreatedResponse, InsightReviewRequest, InsightSeverity,
+    InsightState, QualityResponse, ReviewDecision,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -28,6 +30,7 @@ pub fn parse_review_decision(s: &str) -> Option<ReviewDecision> {
         "resolved" => Some(ReviewDecision::Resolved),
         "clarification_requested" => Some(ReviewDecision::ClarificationRequested),
         "edited" => Some(ReviewDecision::Edited),
+        "reopened" => Some(ReviewDecision::Reopened),
         _ => None,
     }
 }
@@ -71,31 +74,23 @@ pub async fn finalize_scoped_insights(
             .unwrap_or_else(|| "unknown".to_string());
         let id = stable_insight_id(&subject_key);
 
-        let latest_review = sqlx::query(
+        let review_rows = sqlx::query(
             "SELECT decision, reason, note, edited_summary, reviewer_name, created_at
-             FROM insight_reviews WHERE insight_id = ? ORDER BY id DESC LIMIT 1",
+             FROM insight_reviews WHERE insight_id = ? ORDER BY id DESC",
         )
         .bind(&id)
-        .fetch_optional(pool)
+        .fetch_all(pool)
         .await
         .map_err(map_sqlx_err)?;
 
-        let (state, needs_review, review) = if let Some(rev) = latest_review {
-            let dec_s: String = rev.get("decision");
-            let dec = parse_review_decision(&dec_s).unwrap_or(ReviewDecision::Accepted);
-            let st = match dec {
-                ReviewDecision::Resolved => InsightState::Resolved,
-                ReviewDecision::Dismissed => InsightState::Dismissed,
-                ReviewDecision::Deferred => InsightState::Deferred,
-                ReviewDecision::ClarificationRequested => InsightState::ClarificationRequested,
-                ReviewDecision::Accepted | ReviewDecision::Edited => InsightState::Accepted,
-            };
-            let reason_s: Option<String> = rev.get("reason");
-            let created_at: String = rev.get("created_at");
-            (
-                st,
-                false,
-                Some(InsightReview {
+        let history: Vec<InsightReview> = review_rows
+            .into_iter()
+            .map(|rev| {
+                let dec_s: String = rev.get("decision");
+                let dec = parse_review_decision(&dec_s).unwrap_or(ReviewDecision::Accepted);
+                let reason_s: Option<String> = rev.get("reason");
+                let created_at: String = rev.get("created_at");
+                InsightReview {
                     decision: dec,
                     reason: reason_s.as_deref().and_then(parse_dismiss_reason),
                     note: rev.get("note"),
@@ -103,10 +98,31 @@ pub async fn finalize_scoped_insights(
                     reviewer_name: rev.get("reviewer_name"),
                     reviewed_at: created_at.clone(),
                     created_at: Some(created_at),
-                }),
+                }
+            })
+            .collect();
+
+        let (state, needs_review, review, edited_summary) = if let Some(latest) = history.first() {
+            let (st, needs_rev) = match latest.decision {
+                ReviewDecision::Resolved => (InsightState::Resolved, false),
+                ReviewDecision::Dismissed => (InsightState::Dismissed, false),
+                ReviewDecision::Deferred => (InsightState::Deferred, false),
+                ReviewDecision::ClarificationRequested => {
+                    (InsightState::ClarificationRequested, false)
+                }
+                ReviewDecision::Accepted | ReviewDecision::Edited => {
+                    (InsightState::Accepted, false)
+                }
+                ReviewDecision::Reopened => (InsightState::Open, true),
+            };
+            (
+                st,
+                needs_rev,
+                Some(latest.clone()),
+                latest.edited_summary.clone(),
             )
         } else {
-            (InsightState::Open, true, None)
+            (InsightState::Open, true, None, None)
         };
 
         ins.id = id;
@@ -116,6 +132,12 @@ pub async fn finalize_scoped_insights(
         ins.first_seen_date = Some(as_of.to_string());
         ins.last_seen_date = Some(as_of.to_string());
         ins.review = review;
+        ins.edited_summary = edited_summary;
+        ins.review_history = if history.is_empty() {
+            None
+        } else {
+            Some(history)
+        };
         scoped.push(ins);
     }
     scoped.sort_by_key(|i| {
@@ -144,8 +166,12 @@ pub async fn record_insight_review(
     body: InsightReviewRequest,
 ) -> AppResult<InsightReviewCreatedResponse> {
     user.require_permission(LEAD_PERM)?;
-    if parse_review_decision(&body.decision).is_none() {
-        return Err(AppError::Unprocessable("invalid review decision".into()));
+    let parsed_decision = parse_review_decision(&body.decision)
+        .ok_or_else(|| AppError::Unprocessable("invalid review decision".into()))?;
+    if let Some(ref reason) = body.reason {
+        if parse_dismiss_reason(reason).is_none() {
+            return Err(AppError::Unprocessable("invalid dismiss reason".into()));
+        }
     }
     let kind = serde_json::to_value(insight.kind)
         .ok()
@@ -153,6 +179,7 @@ pub async fn record_insight_review(
         .unwrap_or_else(|| "unknown".to_string());
     let snapshot = serde_json::to_string(insight).unwrap_or_else(|_| "{}".into());
 
+    let mut tx = pool.begin().await.map_err(map_sqlx_err)?;
     let res = sqlx::query(
         "INSERT INTO insight_reviews (insight_id, kind, decision, reason, note, edited_summary, reviewer_id, reviewer_name, insight_snapshot)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -166,9 +193,30 @@ pub async fn record_insight_review(
     .bind(&user.account_id)
     .bind(&user.name)
     .bind(snapshot)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(map_sqlx_err)?;
+
+    if parsed_decision == ReviewDecision::Reopened {
+        let detail = json!({
+            "decision": "reopened",
+            "as_of": body.as_of,
+            "note": body.note,
+        })
+        .to_string();
+        sqlx::query(
+            "INSERT INTO audit_log (actor, action, target_type, target_id, detail)
+             VALUES (?, 'insight_reopened', 'insight', ?, ?)",
+        )
+        .bind(&user.name)
+        .bind(insight_id)
+        .bind(detail)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+    }
+
+    tx.commit().await.map_err(map_sqlx_err)?;
 
     Ok(InsightReviewCreatedResponse {
         id: res.last_insert_rowid(),
@@ -178,6 +226,143 @@ pub async fn record_insight_review(
         note: body.note,
         edited_summary: body.edited_summary,
         reviewer_name: user.name.clone(),
+    })
+}
+
+pub async fn batch_record_insight_reviews(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    scoped_insights: &[Insight],
+    body: BatchInsightReviewRequest,
+) -> AppResult<BatchInsightReviewResponse> {
+    user.require_permission(LEAD_PERM)?;
+
+    let parsed_decision = parse_review_decision(&body.decision)
+        .ok_or_else(|| AppError::Unprocessable("invalid review decision".into()))?;
+    if matches!(
+        parsed_decision,
+        ReviewDecision::Edited | ReviewDecision::ClarificationRequested
+    ) {
+        return Err(AppError::Unprocessable(
+            "edited and clarification_requested require item-specific text and cannot be applied in batch".into(),
+        ));
+    }
+    if parsed_decision == ReviewDecision::Dismissed {
+        match body.reason.as_deref() {
+            Some(r) if parse_dismiss_reason(r).is_some() => {}
+            _ => {
+                return Err(AppError::Unprocessable(
+                    "a valid dismiss reason is required for batch dismiss".into(),
+                ));
+            }
+        }
+    } else if let Some(ref reason) = body.reason {
+        if parse_dismiss_reason(reason).is_none() {
+            return Err(AppError::Unprocessable("invalid dismiss reason".into()));
+        }
+    }
+
+    // Deduplicate while preserving order
+    let mut unique_ids: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for id in &body.insight_ids {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed) {
+            unique_ids.push(trimmed.to_string());
+        }
+    }
+    if unique_ids.is_empty() {
+        return Err(AppError::Unprocessable(
+            "insight_ids must contain at least one insight".into(),
+        ));
+    }
+
+    let scoped_by_id: HashMap<&str, &Insight> = scoped_insights
+        .iter()
+        .map(|ins| (ins.id.as_str(), ins))
+        .collect();
+
+    // Verify every requested insight exists in the caller's scoped list before mutating anything.
+    let mut resolved_targets: Vec<(&str, &Insight)> = Vec::with_capacity(unique_ids.len());
+    for id in &unique_ids {
+        let ins = scoped_by_id.get(id.as_str()).copied().ok_or_else(|| {
+            AppError::NotFound(format!(
+                "insight '{id}' not found or outside your visible scope for {}",
+                body.as_of
+            ))
+        })?;
+        resolved_targets.push((id.as_str(), ins));
+    }
+
+    let mut tx = pool.begin().await.map_err(map_sqlx_err)?;
+    let mut created = Vec::with_capacity(resolved_targets.len());
+
+    for (insight_id, insight) in resolved_targets {
+        let kind = serde_json::to_value(insight.kind)
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let snapshot = serde_json::to_string(insight).unwrap_or_else(|_| "{}".into());
+
+        let res = sqlx::query(
+            "INSERT INTO insight_reviews (insight_id, kind, decision, reason, note, edited_summary, reviewer_id, reviewer_name, insight_snapshot)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)",
+        )
+        .bind(insight_id)
+        .bind(&kind)
+        .bind(&body.decision)
+        .bind(&body.reason)
+        .bind(&body.note)
+        .bind(&user.account_id)
+        .bind(&user.name)
+        .bind(snapshot)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_err)?;
+
+        created.push(InsightReviewCreatedResponse {
+            id: res.last_insert_rowid(),
+            insight_id: insight_id.to_string(),
+            decision: body.decision.clone(),
+            reason: body.reason.clone(),
+            note: body.note.clone(),
+            edited_summary: None,
+            reviewer_name: user.name.clone(),
+        });
+    }
+
+    let audit_action = if parsed_decision == ReviewDecision::Reopened {
+        "insight_batch_reopened"
+    } else {
+        "insight_batch_reviewed"
+    };
+    let detail = json!({
+        "decision": body.decision,
+        "reason": body.reason,
+        "note": body.note,
+        "as_of": body.as_of,
+        "count": unique_ids.len(),
+        "insight_ids": unique_ids,
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO audit_log (actor, action, target_type, target_id, detail)
+         VALUES (?, ?, 'insight', NULL, ?)",
+    )
+    .bind(&user.name)
+    .bind(audit_action)
+    .bind(detail)
+    .execute(&mut *tx)
+    .await
+    .map_err(map_sqlx_err)?;
+
+    tx.commit().await.map_err(map_sqlx_err)?;
+
+    Ok(BatchInsightReviewResponse {
+        decision: body.decision,
+        reviewer_name: user.name.clone(),
+        reviews: created,
     })
 }
 

@@ -53,6 +53,7 @@ pub enum ReviewDecision {
     Resolved,
     ClarificationRequested,
     Edited,
+    Reopened,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -181,6 +182,22 @@ pub struct InsightReviewCreatedResponse {
     pub note: Option<String>,
     pub edited_summary: Option<String>,
     pub reviewer_name: String,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BatchInsightReviewRequest {
+    pub insight_ids: Vec<String>,
+    pub decision: String,
+    pub reason: Option<String>,
+    pub note: Option<String>,
+    pub as_of: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchInsightReviewResponse {
+    pub decision: String,
+    pub reviewer_name: String,
+    pub reviews: Vec<InsightReviewCreatedResponse>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -618,6 +635,25 @@ pub struct ActionDecisionResponse {
     pub id: i64,
     pub state: String,
     pub decided_by: String,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BatchActionDecisionRequest {
+    pub action_ids: Vec<i64>,
+    pub decision: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchActionDecisionResponse {
+    pub state: String,
+    pub decided_by: String,
+    pub actions: Vec<ActionDecisionResponse>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BatchActionRevertRequest {
+    pub action_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

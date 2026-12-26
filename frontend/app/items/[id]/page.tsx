@@ -43,6 +43,7 @@ const DECISION_TEXT: Record<string, string> = {
   accepted: "Accepted",
   deferred: "Not now",
   dismissed: "Dismissed",
+  reopened: "Reopened",
   resolved: "Resolved",
   clarification_requested: "Asked on next call",
   edited: "Edited interpretation",
@@ -126,7 +127,7 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
         <div className="dash-col">
           <section className="panel">
             <div className="panel-head"><h2>Follow-ups</h2><span className="count">{item.actions?.length ?? 0}</span></div>
-            <ActionQueue actions={item.actions ?? []} canDecide={canReview} date={date} />
+            <ActionQueue actions={item.actions ?? []} canDecide={canReview} canRevert={canReview} date={date} />
           </section>
           {related.length ? (
             <section className="panel">
