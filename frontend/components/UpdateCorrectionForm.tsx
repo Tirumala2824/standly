@@ -14,6 +14,7 @@ export default function UpdateCorrectionForm({ update }: { update: UpdateRow }) 
   const statusId = useId();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
+  const [yesterday, setYesterday] = useState(update.yesterday_update ?? "");
   const [blockers, setBlockers] = useState(update.blockers.join("\n"));
   const [deps, setDeps] = useState(update.dependencies.join("\n"));
   const [plan, setPlan] = useState(update.today_plan ?? "");
@@ -28,6 +29,7 @@ export default function UpdateCorrectionForm({ update }: { update: UpdateRow }) 
   const save = () =>
     start(async () => {
       const body: Record<string, unknown> = { note: note || null };
+      if (yesterday.trim() !== (update.yesterday_update ?? "")) body.yesterday_update = yesterday.trim();
       if (lines(blockers).join("\n") !== update.blockers.join("\n")) body.blockers = lines(blockers);
       if (lines(deps).join("\n") !== update.dependencies.join("\n")) body.dependencies = lines(deps);
       if (plan.trim() !== (update.today_plan ?? "")) body.today_plan = plan.trim();
@@ -53,6 +55,18 @@ export default function UpdateCorrectionForm({ update }: { update: UpdateRow }) 
         </button>
       ) : (
         <div className="review-form">
+          <label className="field-label">
+            Yesterday&apos;s progress
+            <textarea
+              rows={2}
+              value={yesterday}
+              onChange={(e) => {
+                setYesterday(e.target.value);
+                clearError();
+              }}
+              {...errorFieldProps}
+            />
+          </label>
           <label className="field-label">
             Blockers (one per line)
             <textarea

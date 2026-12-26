@@ -2570,7 +2570,7 @@ async fn test_text_checkin_fallback_and_overwrite_guard() {
         .unwrap();
     assert_eq!(bad_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Valid text check-in -> 201 with extraction_method = 'text_checkin'
+    // Valid text check-in with dependencies and previous_commitment_status -> 201
     let ok_res = app
         .clone()
         .oneshot(
@@ -2582,8 +2582,14 @@ async fn test_text_checkin_fallback_and_overwrite_guard() {
                 .body(Body::from(
                     json!({
                         "yesterday_update": "Completed checkout UI refactor",
+                        "previous_commitment_status": "partially_completed",
                         "today_plan": "Add integration tests for voice cancellation",
                         "blockers": ["Waiting on staging API credentials"],
+                        "dependencies": [
+                            "  Rahul Sharma - staging API credentials  ",
+                            "   ",
+                            "Priya Patel - design sign-off"
+                        ],
                         "call_id": failed_call_id,
                     })
                     .to_string(),
@@ -2600,12 +2606,21 @@ async fn test_text_checkin_fallback_and_overwrite_guard() {
         created["yesterday_update"],
         "Completed checkout UI refactor"
     );
+    assert_eq!(created["previous_commitment_status"], "partially_completed");
     assert_eq!(
         created["today_plan"],
         "Add integration tests for voice cancellation"
     );
+    assert_eq!(
+        created["dependencies"],
+        json!([
+            "Rahul Sharma - staging API credentials",
+            "Priya Patel - design sign-off"
+        ])
+    );
+    assert_eq!(created["uncertain_dependencies"], json!([]));
 
-    // Visible in /api/me
+    // Visible in /api/me with persisted dependencies and previous_commitment_status
     let me_res = app
         .clone()
         .oneshot(
@@ -2622,6 +2637,44 @@ async fn test_text_checkin_fallback_and_overwrite_guard() {
     let me_updates = me_body["updates"].as_array().unwrap();
     assert_eq!(me_updates.len(), 1);
     assert_eq!(me_updates[0]["extraction_method"], "text_checkin");
+    assert_eq!(
+        me_updates[0]["previous_commitment_status"],
+        "partially_completed"
+    );
+    assert_eq!(
+        me_updates[0]["dependencies"],
+        json!([
+            "Rahul Sharma - staging API credentials",
+            "Priya Patel - design sign-off"
+        ])
+    );
+    assert_eq!(me_updates[0]["uncertain_dependencies"], json!([]));
+
+    // Duplicate text check-in -> 409 Conflict with user-friendly message (no raw PATCH path)
+    let dup_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/check-in")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "yesterday_update": "Duplicate submission",
+                        "today_plan": "Should be rejected",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dup_res.status(), StatusCode::CONFLICT);
+    let dup_body = body_json(dup_res).await;
+    let dup_detail = dup_body["detail"].as_str().unwrap_or("");
+    assert!(!dup_detail.contains("PATCH /api/updates/"));
+    assert!(dup_detail.contains("My Standly"));
 
     // Visible in /api/reports/daily
     let rep_res = app
@@ -2680,6 +2733,52 @@ async fn test_text_checkin_fallback_and_overwrite_guard() {
         .await
         .unwrap();
     assert_eq!(overwrite_res.status(), StatusCode::CONFLICT);
+    let overwrite_body = body_json(overwrite_res).await;
+    let overwrite_detail = overwrite_body["detail"].as_str().unwrap_or("");
+    assert!(!overwrite_detail.contains("PATCH /api/updates/"));
+    assert!(overwrite_detail.contains("My Standly"));
+}
+
+#[tokio::test]
+async fn test_text_checkin_defaults_empty_dependencies_and_unknown_status() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Divya Rao', '+91-91000-0201', 1, 'Frontend Developer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let (divya_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    // Older clients omitting dependencies and previous_commitment_status still succeed
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/check-in")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "yesterday_update": "Fixed header spacing",
+                        "today_plan": "Review open PRs",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let created = body_json(res).await;
+    assert_eq!(created["previous_commitment_status"], "unknown");
+    assert_eq!(created["dependencies"], json!([]));
+    assert_eq!(created["uncertain_dependencies"], json!([]));
 }
 
 #[tokio::test]
