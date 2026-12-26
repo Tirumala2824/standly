@@ -83,6 +83,41 @@ def test_dependency_detection_circular_and_ambiguous() -> None:
     assert all(e["mutual"] for e in out["graph"]["edges"])
 
 
+def test_circular_dependency_ordering_independent_of_update_dates() -> None:
+    resp = client.post(
+        "/internal/skills/dependency-detection/execute",
+        headers=_headers(),
+        json={
+            "input": {
+                "as_of": "2026-12-18",
+                "names": {"1": "Rahul Mehta", "2": "Priya Nair"},
+                "updates": [
+                    {
+                        "id": 161,
+                        "employee_id": 2,
+                        "update_date": "2026-12-17",
+                        "blockers": ["Waiting on Rahul Mehta for backend API documentation"],
+                        "dependencies": [],
+                    },
+                    {
+                        "id": 193,
+                        "employee_id": 1,
+                        "update_date": "2026-12-18",
+                        "blockers": ["Waiting on Priya Nair for frontend API requirements"],
+                        "dependencies": [],
+                    },
+                ],
+            }
+        },
+    )
+    assert resp.status_code == 200
+    insights = resp.json()["output"]["insights"]
+    circular = [i for i in insights if i["kind"] == "circular_dependency"]
+    assert len(circular) == 1
+    assert circular[0]["title"] == "Potential dependency conflict: Rahul Mehta and Priya Nair"
+    assert circular[0]["employee_ids"] == [1, 2]
+
+
 def test_blocker_clustering_across_days() -> None:
     resp = client.post(
         "/internal/skills/blocker-clustering/execute",

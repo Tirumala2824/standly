@@ -78,7 +78,7 @@ def detect(
     resolved, ambiguous = edges(updates, names, as_of, window_days, aliases)
     results: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
-    for (a, b), forward in resolved.items():
+    for (a, b), forward in sorted(resolved.items()):
         pair = (min(a, b), max(a, b))
         if pair in seen:
             continue
