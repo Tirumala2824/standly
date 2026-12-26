@@ -8,6 +8,7 @@
     "start": "next start -p 3000",
     "lint": "eslint",
     "generate:types": "openapi-typescript ../contracts/openapi.json -o lib/generated/openapi.ts",
+    "test:proxy": "node --test scripts/verify-api-proxy.mjs",
     "test:rbac": "node scripts/verify-rbac.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
