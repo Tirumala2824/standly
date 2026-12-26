@@ -315,15 +315,21 @@ export default function AccountManager({
             >
               Download CSV template
             </button>
-            <label htmlFor={csvInputId} className="btn-ghost btn-sm csv-file-label">
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              disabled={csvBusy}
+              onClick={() => csvInputRef.current?.click()}
+            >
               {csvBusy ? "Validating…" : csvFileName ? "Choose another CSV" : "Upload CSV"}
-            </label>
+            </button>
             <input
               ref={csvInputRef}
               id={csvInputId}
               type="file"
               accept=".csv,text/csv"
-              className="sr-only"
+              aria-label="Upload accounts CSV"
+              hidden
               disabled={csvBusy}
               onChange={(ev) => void onCsvFileChange(ev)}
             />

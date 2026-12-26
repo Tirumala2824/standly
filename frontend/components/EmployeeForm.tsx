@@ -264,15 +264,21 @@ export default function EmployeeForm() {
             >
               Download CSV template
             </button>
-            <label htmlFor={fileInputId} className="btn-ghost btn-sm csv-file-label">
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              disabled={csvBusy}
+              onClick={() => fileInputRef.current?.click()}
+            >
               {csvBusy ? "Validating…" : csvFileName ? "Choose another CSV" : "Upload CSV"}
-            </label>
+            </button>
             <input
               ref={fileInputRef}
               id={fileInputId}
               type="file"
               accept=".csv,text/csv"
-              className="sr-only"
+              aria-label="Upload engineers CSV"
+              hidden
               disabled={csvBusy}
               onChange={(ev) => void onCsvFileChange(ev)}
             />

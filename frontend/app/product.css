@@ -526,11 +526,6 @@ tbody td > a {
   align-items: center;
   flex-wrap: wrap;
 }
-.csv-file-label {
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-}
 .csv-preview {
   display: grid;
   gap: 10px;
