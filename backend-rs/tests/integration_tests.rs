@@ -802,3 +802,182 @@ async fn test_promise_state_enforces_rbac_scope() {
         json!({ "id": fe_promise_id, "state": "cancelled" })
     );
 }
+
+#[tokio::test]
+async fn test_ai_service_unreachable_fallbacks() {
+    let dir = TempDir::new().unwrap();
+    // Demo mode enables /api/demo/simulate-call and seeds employees while ai_service_url points to unreachable port 19999.
+    let (app, state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // 1. /api/dependencies/graph falls back to an empty graph payload
+    let graph_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/dependencies/graph?as_of=2026-12-18")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(graph_res.status(), StatusCode::OK);
+    let graph_body = body_json(graph_res).await;
+    assert_eq!(graph_body["as_of"], "2026-12-18");
+    assert_eq!(graph_body["nodes"], json!([]));
+    assert_eq!(graph_body["edges"], json!([]));
+    assert_eq!(graph_body["promises"], json!([]));
+
+    // 2. /api/reports/daily.md falls back to plain advisory Markdown
+    let md_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/reports/daily.md?date=2026-12-18")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(md_res.status(), StatusCode::OK);
+    let md_bytes = md_res.into_body().collect().await.unwrap().to_bytes();
+    let md_text = String::from_utf8(md_bytes.to_vec()).unwrap();
+    assert!(md_text.contains("# Standly daily brief · 2026-12-18"));
+    assert!(md_text.contains("Advisory only."));
+
+    // 3. /api/voice/query falls back cleanly with rust-fallback
+    let voice_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/voice/query")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "question": "Who is blocked today?", "date": "2026-12-18" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(voice_res.status(), StatusCode::OK);
+    let voice_body = body_json(voice_res).await;
+    assert_eq!(voice_body["handledBy"], "rust-fallback");
+    assert_eq!(voice_body["grounded"], false);
+
+    // 4. /api/demo/simulate-call falls back to redacted transcript extraction
+    let emp_id: i64 = sqlx::query_scalar("SELECT id FROM employees LIMIT 1")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    let sim_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/demo/simulate-call")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "employee_id": emp_id,
+                        "transcript": ["Yesterday I finished the auth cleanup.", "Today I will add logging."]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sim_res.status(), StatusCode::CREATED);
+    let sim_body = body_json(sim_res).await;
+    assert_eq!(sim_body["source"], "simulated");
+    let sim_update_id = sim_body["update_id"].as_i64().unwrap();
+    let sim_method: String =
+        sqlx::query_scalar("SELECT extraction_method FROM updates WHERE id = ?")
+            .bind(sim_update_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(sim_method, "simulated");
+
+    // 5. /api/webhooks/bolna for a tracked call falls back when ai-service is unreachable
+    sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, provider_status, source, call_date, processing_status)
+         VALUES (?, 'exec-fallback-1', 'in_progress', 'in_progress', 'live', '2026-12-18', 'pending')",
+    )
+    .bind(emp_id)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let wh_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-webhook-secret", "wh-check-val-12345")
+                .body(Body::from(
+                    json!({
+                        "execution_id": "exec-fallback-1",
+                        "status": "completed",
+                        "transcript": "Finished API refactor yesterday. Writing tests today."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wh_res.status(), StatusCode::OK);
+    let wh_body = body_json(wh_res).await;
+    assert_eq!(wh_body["result"], "processed");
+    let method: String = sqlx::query_scalar(
+        "SELECT extraction_method FROM updates u JOIN calls c ON c.id = u.call_id WHERE c.execution_id = 'exec-fallback-1'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(method, "fallback");
+}
+
+#[tokio::test]
+async fn test_corrupt_connector_ciphertext_does_not_panic() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    sqlx::query(
+        "INSERT INTO connectors (id, kind, name, enabled, config_json, secrets_encrypted, created_at, updated_at)
+         VALUES ('conn-corrupt-1', 'webhook', 'Corrupt Webhook', 1, '{\"url\":\"https://example.com\"}', 'not-valid-base64-ciphertext!!!', datetime('now'), datetime('now'))",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list_body = body_json(list_res).await;
+    let connectors = list_body["connectors"].as_array().unwrap();
+    let corrupt = connectors
+        .iter()
+        .find(|c| c["id"] == "conn-corrupt-1")
+        .expect("corrupt connector should still be returned");
+    assert_eq!(corrupt["secrets"], json!({}));
+}

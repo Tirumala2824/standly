@@ -179,7 +179,7 @@ async fn bolna_webhook(
         .await?;
 
     // Delegate structured extraction to Python AI service; fallback to storing redacted text if AI service is unavailable.
-    let extracted = state
+    let extracted = match state
         .ai
         .extract_standup(json!({
             "transcript": redacted.as_deref().unwrap_or(""),
@@ -189,7 +189,19 @@ async fn bolna_webhook(
             "today": call_date,
         }))
         .await
-        .ok();
+    {
+        Ok(resp) => Some(resp),
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/webhooks/bolna",
+                skill = "standup-extraction",
+                call_id = call_id,
+                error = %err,
+                "ai-service standup extraction failed; falling back to redacted transcript"
+            );
+            None
+        }
+    };
 
     let (yesterday, status, plan, blockers, deps, uncertain, method) =
         if let Some(ext_resp) = extracted {

@@ -154,7 +154,7 @@ async fn simulate_call(
         .fetch_all(&state.pool)
         .await?;
 
-    let extracted = state
+    let extracted = match state
         .ai
         .extract_standup(json!({
             "transcript": redacted,
@@ -163,7 +163,19 @@ async fn simulate_call(
             "today": today,
         }))
         .await
-        .ok();
+    {
+        Ok(resp) => Some(resp),
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/demo/simulate-call",
+                skill = "standup-extraction",
+                call_id = call_id,
+                error = %err,
+                "ai-service standup extraction failed; falling back to redacted transcript"
+            );
+            None
+        }
+    };
 
     let (yesterday, status, plan, blockers, deps, uncertain, method) =
         if let Some(ext_resp) = extracted {
