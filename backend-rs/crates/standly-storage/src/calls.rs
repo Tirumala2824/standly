@@ -4,9 +4,9 @@ use chrono::NaiveTime;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AppError, AppResult, AuthUser, CallContext, CallContextCommitment, CallDetail,
-    CallInitiateResponse, CallRecord, CallSource, CommitmentEvent, EffectivePromiseState,
-    PromiseRow, PromiseState, UpdateCorrection, WebhookEventRow,
+    AppError, AppResult, AuthUser, CallCommitmentEvent, CallContext, CallContextCommitment,
+    CallCorrectionSummary, CallDetail, CallInitiateResponse, CallRecord, CallSource,
+    EffectivePromiseState, PromiseRow, PromiseState, WebhookEventRow,
 };
 use uuid::Uuid;
 
@@ -532,8 +532,10 @@ pub async fn get_call_detail(
 
     let (commitment_events, promises, corrections) = if let Some(ref u) = update {
         let ce_rows = sqlx::query(
-            "SELECT id, commitment_id, status, note, source_update_id, event_date, actor, created_at
-             FROM commitment_events WHERE source_update_id = ? ORDER BY id",
+            "SELECT ce.id, ce.status, ce.note, ce.source_update_id, ce.event_date, ce.actor, ce.created_at, c.description
+             FROM commitment_events ce
+             JOIN commitments c ON c.id = ce.commitment_id
+             WHERE ce.source_update_id = ? ORDER BY ce.id",
         )
         .bind(u.id)
         .fetch_all(pool)
@@ -541,15 +543,15 @@ pub async fn get_call_detail(
         .map_err(map_sqlx_err)?;
         let ce = ce_rows
             .into_iter()
-            .map(|r| CommitmentEvent {
+            .map(|r| CallCommitmentEvent {
                 id: r.get("id"),
-                commitment_id: r.get("commitment_id"),
                 status: r.get("status"),
                 note: r.get("note"),
                 source_update_id: r.get("source_update_id"),
                 day: r.get("event_date"),
                 actor: r.get("actor"),
                 created_at: r.get("created_at"),
+                description: r.get("description"),
             })
             .collect();
 
@@ -594,7 +596,7 @@ pub async fn get_call_detail(
             .collect();
 
         let corr_rows = sqlx::query(
-            "SELECT id, update_id, field, old_value, new_value, corrected_by, created_at
+            "SELECT field, old_value, new_value, corrected_by, created_at
              FROM corrections WHERE update_id = ? ORDER BY id",
         )
         .bind(u.id)
@@ -603,9 +605,7 @@ pub async fn get_call_detail(
         .map_err(map_sqlx_err)?;
         let cs = corr_rows
             .into_iter()
-            .map(|r| UpdateCorrection {
-                id: r.get("id"),
-                update_id: r.get("update_id"),
+            .map(|r| CallCorrectionSummary {
                 field: r.get("field"),
                 old_value: r.get("old_value"),
                 new_value: r.get("new_value"),
