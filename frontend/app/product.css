@@ -414,13 +414,19 @@
   color: var(--muted);
 }
 
-/* Ensure standalone title, timeline, table, and disclosure targets satisfy WCAG 2.2 SC 2.5.8 (>= 24px). */
+/* Ensure standalone title, timeline, table, KPI, and disclosure targets satisfy WCAG 2.2 SC 2.5.8 (>= 24px). */
 .insight-title a,
 .brief-card-title a,
 .timeline a,
+.kpi-note a,
 tbody td > a {
   display: inline-block;
   min-height: 24px;
+}
+.kpi-note a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
 }
 .graph-side summary {
   min-height: 24px;
