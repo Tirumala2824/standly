@@ -401,15 +401,36 @@ def parse_team(role_text: str | None) -> str:
     return parts[-1] if len(parts) > 1 else ""
 
 
-def classify_employee_role(conn: sqlite3.Connection, role_text: str | None) -> dict[str, Any]:
-    roles = _raw_roles(conn)
+def _load_role_rules(conn: sqlite3.Connection) -> list[tuple[str, tuple[str, ...]]]:
+    rows = conn.execute("SELECT role_id, match_terms FROM role_rules ORDER BY priority ASC, id ASC").fetchall()
+    return [
+        (str(rule["role_id"]), tuple(str(t).lower() for t in json.loads(rule["match_terms"])))
+        for rule in rows
+    ]
+
+
+def _classify_role_with_data(
+    role_text: str | None,
+    roles: dict[str, dict[str, Any]],
+    rules: list[tuple[str, tuple[str, ...]]],
+) -> dict[str, Any]:
     hay = (role_text or "").lower()
-    rules = conn.execute("SELECT role_id, match_terms FROM role_rules ORDER BY priority ASC, id ASC").fetchall()
-    for rule in rules:
-        terms = json.loads(rule["match_terms"])
-        if any(str(t).lower() in hay for t in terms) and rule["role_id"] in roles:
-            return roles[rule["role_id"]]
+    for role_id, terms in rules:
+        if any(t in hay for t in terms) and role_id in roles:
+            return roles[role_id]
     return roles.get("team") or next(iter(roles.values()))
+
+
+def classify_employee_role(
+    conn: sqlite3.Connection,
+    role_text: str | None,
+    *,
+    roles: dict[str, dict[str, Any]] | None = None,
+    rules: list[tuple[str, tuple[str, ...]]] | None = None,
+) -> dict[str, Any]:
+    loaded_roles = roles if roles is not None else _raw_roles(conn)
+    loaded_rules = rules if rules is not None else _load_role_rules(conn)
+    return _classify_role_with_data(role_text, loaded_roles, loaded_rules)
 
 
 def has_permission(user: dict[str, Any], permission: str) -> bool:
@@ -489,10 +510,11 @@ def evaluate_visibility(actor: dict[str, Any], target: dict[str, Any]) -> tuple[
 
 def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str, Any]:
     roles_map = _raw_roles(conn)
+    role_rules = _load_role_rules(conn)
     merged: dict[str, dict[str, Any]] = {}
 
     for row in conn.execute("SELECT * FROM employees ORDER BY id").fetchall():
-        matched = classify_employee_role(conn, row["role"])
+        matched = classify_employee_role(conn, row["role"], roles=roles_map, rules=role_rules)
         key = row["name"].strip().lower()
         merged[key] = {
             "id": f"emp-{row['id']}",
@@ -512,7 +534,7 @@ def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str
         }
 
     for acc in conn.execute("SELECT id, name, email, title, team, role_id FROM auth_accounts ORDER BY id").fetchall():
-        r = roles_map.get(acc["role_id"]) or classify_employee_role(conn, acc["title"])
+        r = roles_map.get(acc["role_id"]) or classify_employee_role(conn, acc["title"], roles=roles_map, rules=role_rules)
         key = acc["name"].strip().lower()
         existing = merged.get(key)
         if existing:
