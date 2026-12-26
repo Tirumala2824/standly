@@ -27,6 +27,6 @@
     "eslint": "^9.39.0",
     "eslint-config-next": "16.5.3",
     "openapi-typescript": "^7.13.0",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   }
 }
