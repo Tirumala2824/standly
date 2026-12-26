@@ -23,9 +23,10 @@ def _latest_in_window(updates: list[dict[str, Any]], as_of: str, window_days: in
                 latest[eid] = u
     if len(latest) <= 1:
         return latest
-    # Sort only the small per-employee map (<= number of employees) to preserve
-    # exact deterministic insertion order matching (update_date, id).
-    return dict(sorted(latest.items(), key=lambda kv: (kv[1]["update_date"], kv[1]["id"])))
+    # Sort only the small per-employee map (<= number of employees) by employee_id
+    # so circular dependency ordering stays deterministic and invariant to which
+    # employee submitted the more recent update in the window.
+    return dict(sorted(latest.items(), key=lambda kv: kv[0]))
 
 
 def _subject_for(item: str, mention: people.Mention, names: dict[int, str]) -> str:

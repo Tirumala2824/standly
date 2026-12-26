@@ -236,3 +236,13 @@ def test_blockers_and_dependencies_skip_sort_parity() -> None:
     g_precomputed = dependencies.graph([], names, as_of="2026-12-18", latest_by_emp=latest)
     assert g_unsorted == g_precomputed
 
+    # Circular dependency title/employee order must stay deterministic (min employee_id first)
+    # even when employee 1 has a newer update_date than employee 2.
+    staggered = [
+        {"id": 258, "employee_id": 2, "call_id": 258, "update_date": "2026-12-17", "blockers": ["Blocked on Rahul Mehta for auth spec"], "dependencies": []},
+        {"id": 290, "employee_id": 1, "call_id": 290, "update_date": "2026-12-18", "blockers": ["Waiting on Priya Nair for API spec"], "dependencies": []},
+    ]
+    d_staggered = dependencies.detect(staggered, names, as_of="2026-12-18")
+    assert d_staggered[0]["title"] == "Potential dependency conflict: Rahul Mehta and Priya Nair"
+    assert d_staggered[0]["employees"] == ["Rahul Mehta", "Priya Nair"]
+
