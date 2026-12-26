@@ -17,7 +17,7 @@ from datetime import date, timedelta
 from typing import Literal
 
 from ..schemas import ExtractedUpdate
-from . import people
+from . import people, privacy
 from .text import dedupe
 
 COMPLETE = re.compile(r"\b(completed|finished|done|wrapped up|shipped|merged)\b", re.IGNORECASE)
@@ -126,6 +126,7 @@ def extract_rules(
     text = user_text(transcript)
     parts = sentences(text)
     names, speaker = _people(known_names, employee_name, roster)
+    matcher = people.PersonMatcher(names, aliases)
 
     status: Literal["completed", "in_progress", "not_completed", "unknown"] = "unknown"
     if any(NOT_DONE.search(s) for s in parts):
@@ -142,7 +143,7 @@ def extract_rules(
     uncertain: list[str] = []
 
     for s in parts:
-        mentions = people.resolve(s, names, speaker, aliases)
+        mentions = matcher.resolve(s, speaker)
         blocking = is_blocker(s)
         past = bool(COMPLETE.search(s) or NOT_DONE.search(s) or PARTIAL.search(s))
         future = bool(PLAN.search(s))
@@ -241,15 +242,29 @@ def from_bolna(extracted_data: object, category: str = "standup") -> dict | None
             continue
         raw = _value(source[name])
         if name in LIST_FIELDS:
-            out[name] = _as_list(raw)
+            out[name] = dedupe(privacy.redact(item) or "" for item in _as_list(raw))
         elif name == "previous_commitment_status":
             out[name] = _as_status(raw)
         elif name == "expected_date":
             out[name] = _as_iso_date(raw)
         else:
             text = str(raw).strip() if raw is not None else ""
-            out[name] = None if text.lower() in EMPTY else text
+            out[name] = None if text.lower() in EMPTY else privacy.redact(text)
     return out or None
+
+
+def redact_update(ext: ExtractedUpdate) -> ExtractedUpdate:
+    """Apply privacy.redact to free-text fields while preserving canonical names, status, and ISO dates."""
+    return ext.model_copy(
+        update={
+            "yesterday_update": privacy.redact(ext.yesterday_update),
+            "today_plan": privacy.redact(ext.today_plan),
+            "notes": privacy.redact(ext.notes),
+            "blockers": [privacy.redact(item) or "" for item in ext.blockers],
+            "dependencies": [privacy.redact(item) or "" for item in ext.dependencies],
+            "uncertain_dependencies": [privacy.redact(item) or "" for item in ext.uncertain_dependencies],
+        }
+    )
 
 
 def _enforce_dependency_rule(
@@ -264,13 +279,14 @@ def _enforce_dependency_rule(
     names are normalised to the canonical full name. Anything else is kept only as an uncertain link.
     """
     names, speaker = _people(known_names, ext.employee_name, roster)
+    matcher = people.PersonMatcher(names, aliases)
     blocked_ids = {
-        m.employee_id for b in ext.blockers for m in people.resolve(b, names, speaker, aliases) if not m.ambiguous
+        m.employee_id for b in ext.blockers for m in matcher.resolve(b, speaker) if not m.ambiguous
     }
     kept: list[str] = []
     uncertain = list(ext.uncertain_dependencies)
     for dep in ext.dependencies:
-        mentions = people.resolve(dep, names, speaker, aliases)
+        mentions = matcher.resolve(dep, speaker)
         resolved = [m for m in mentions if not m.ambiguous]
         if any(m.ambiguous for m in mentions):
             uncertain.append(f"{dep} (person is ambiguous)")
@@ -305,6 +321,7 @@ def extract_update(
     if structured:
         try:
             ext = ExtractedUpdate.model_validate({**structured, "employee_name": employee_name})
+            ext = redact_update(ext)
             return _enforce_dependency_rule(ext, known_names, roster, aliases), "bolna"
         except ValueError:  # pydantic ValidationError subclasses ValueError
             pass
@@ -312,7 +329,9 @@ def extract_update(
         try:
             raw = llm(transcript, employee_name)
             ext = ExtractedUpdate.model_validate(json.loads(raw))
+            ext = redact_update(ext)
             return _enforce_dependency_rule(ext, known_names, roster, aliases), "llm"
         except Exception:
             logging.getLogger(__name__).debug("LLM extraction failed; falling back to rules", exc_info=True)
-    return extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today), "rules"
+    ext = extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today)
+    return redact_update(ext), "rules"

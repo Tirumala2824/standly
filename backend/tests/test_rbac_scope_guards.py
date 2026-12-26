@@ -10,7 +10,8 @@ from app import config
 from app.db import connect, init_db
 from app.main import create_app
 from app.schemas import ExtractedUpdate
-from app.services import broker, rbac, reviews
+from app.services import actions as action_svc
+from app.services import bolna_client, broker, rbac, reports, reviews
 from app.services.updates import record_update
 
 
@@ -221,6 +222,28 @@ def test_quality_endpoint_scopes_reviews_and_corrections_to_visible_employees(rb
 
 def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
     client = rbac_env["client"]
+
+    # Manager (scope=all) can create a speaker-specific alias for a Frontend speaker
+    _login(client, "em.platform@technova.example", "mgr-eng")
+    mgr_fe_alias = client.post(
+        "/api/aliases",
+        json={"alias": "SnehaFE", "employee_id": rbac_env["fe_dev_2"], "speaker_id": rbac_env["fe_dev"]},
+    )
+    assert mgr_fe_alias.status_code == 201
+    assert mgr_fe_alias.json() == {
+        "alias": "SnehaFE",
+        "employee_id": rbac_env["fe_dev_2"],
+        "speaker_id": rbac_env["fe_dev"],
+    }
+
+    # Manager (scope=all) can also create a global alias (speaker_id=None)
+    mgr_global = client.post(
+        "/api/aliases",
+        json={"alias": "KiranGlobal", "employee_id": rbac_env["be_dev"], "speaker_id": None},
+    )
+    assert mgr_global.status_code == 201
+    assert mgr_global.json() == {"alias": "KiranGlobal", "employee_id": rbac_env["be_dev"], "speaker_id": None}
+
     _login(client, "rahul.sharma@technova.example", "lead-be")
 
     # Out-of-scope speaker_id (Frontend employee) -> 404
@@ -229,6 +252,13 @@ def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
         json={"alias": "KP", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["fe_dev"]},
     )
     assert out_of_scope_speaker.status_code == 404
+
+    # Cannot overwrite manager's existing alias for an out-of-scope speaker -> 404 and DB unchanged
+    overwrite_attempt = client.post(
+        "/api/aliases",
+        json={"alias": "SnehaFE", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["fe_dev"]},
+    )
+    assert overwrite_attempt.status_code == 404
 
     # Nonexistent speaker_id -> 404 (not unhandled 500 IntegrityError)
     missing_speaker = client.post(
@@ -244,6 +274,20 @@ def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
     )
     assert out_of_scope_emp.status_code == 404
 
+    # Global alias (speaker_id=None) is forbidden for team-scoped roles -> 403
+    global_alias = client.post(
+        "/api/aliases",
+        json={"alias": "Kiran", "employee_id": rbac_env["be_dev"], "speaker_id": None},
+    )
+    assert global_alias.status_code == 403
+
+    # Whitespace-only alias is rejected -> 422
+    blank_alias = client.post(
+        "/api/aliases",
+        json={"alias": "   ", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["be_lead"]},
+    )
+    assert blank_alias.status_code == 422
+
     # In-scope employee_id and in-scope speaker_id -> 201
     in_scope = client.post(
         "/api/aliases",
@@ -252,13 +296,17 @@ def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
     assert in_scope.status_code == 201
     assert in_scope.json() == {"alias": "KP", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["be_lead"]}
 
-    # Global alias (speaker_id=None) for in-scope employee -> 201
-    global_alias = client.post(
-        "/api/aliases",
-        json={"alias": "Kiran", "employee_id": rbac_env["be_dev"], "speaker_id": None},
-    )
-    assert global_alias.status_code == 201
-    assert global_alias.json() == {"alias": "Kiran", "employee_id": rbac_env["be_dev"], "speaker_id": None}
+    # Verify DB state: manager's out-of-scope alias intact, rejected team_lead aliases absent
+    conn = connect(rbac_env["db_path"])
+    try:
+        fe_row = conn.execute(
+            "SELECT employee_id FROM person_aliases WHERE alias = 'SnehaFE' AND speaker_id = ?",
+            (rbac_env["fe_dev"],),
+        ).fetchone()
+        assert fe_row is not None and int(fe_row["employee_id"]) == rbac_env["fe_dev_2"]
+        assert conn.execute("SELECT 1 FROM person_aliases WHERE alias = 'Kiran'").fetchone() is None
+    finally:
+        conn.close()
 
 
 def test_patch_employee_enforces_scope_for_team_scoped_managers(rbac_env):
@@ -380,6 +428,208 @@ def test_validate_role_creation_rejects_multi_hop_inheritance_cycle(conn):
     with pytest.raises(Exception) as exc_info:
         rbac.validate_role_creation(conn, "cycle_c", ["cycle_a"], ["cycle_c"], ["dashboard:view"])
     assert getattr(exc_info.value, "status_code", None) == 400
+
+
+def test_cross_team_insight_clarification_targets_only_in_scope_employee(rbac_env):
+    client = rbac_env["client"]
+    fe_dev = rbac_env["fe_dev"]
+    be_dev = rbac_env["be_dev"]
+
+    conn = connect(rbac_env["db_path"])
+    # Cross-team one-way dependency: Frontend Divya waits on Backend Kiran -> employee_ids = [fe_dev, be_dev]
+    record_update(
+        conn,
+        fe_dev,
+        "2026-12-19",
+        ExtractedUpdate(
+            employee_name="Divya Rao",
+            today_plan="Wire checkout flow.",
+            blockers=["Waiting on Kiran Patel for payments API contract"],
+        ),
+    )
+    # Single-team recurring blocker for Backend Kiran across two days -> employee_ids = [be_dev]
+    record_update(
+        conn,
+        be_dev,
+        "2026-12-19",
+        ExtractedUpdate(
+            employee_name="Kiran Patel",
+            today_plan="Finish payments API.",
+            blockers=["Waiting on DB index"],
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    _login(client, "rahul.sharma@technova.example", "lead-be")
+    insights_res = client.get("/api/insights", params={"as_of": "2026-12-19"})
+    assert insights_res.status_code == 200
+    cross_team = next(i for i in insights_res.json() if i["kind"] == "one_way_dependency")
+    assert cross_team["employee_ids"] == [fe_dev, be_dev]
+
+    marker = "MARKER_CROSS_TEAM_FOLLOWUP_863"
+    review_res = client.post(
+        f"/api/insights/{cross_team['id']}/review",
+        json={"decision": "clarification_requested", "note": marker, "as_of": "2026-12-19"},
+    )
+    assert review_res.status_code == 201
+
+    conn = connect(rbac_env["db_path"])
+    fe_ctx = bolna_client.build_context(conn, fe_dev, "2026-12-19")
+    be_ctx = bolna_client.build_context(conn, be_dev, "2026-12-19")
+    assert marker not in fe_ctx["approved_follow_up_questions"]
+    assert marker in be_ctx["approved_follow_up_questions"]
+    conn.close()
+
+    # Single-team Backend insight still auto-approves follow-up for employee_ids[0]
+    single_team = next(i for i in insights_res.json() if i["kind"] == "recurring_blocker")
+    assert single_team["employee_ids"] == [be_dev]
+    single_marker = "SINGLE_TEAM_FOLLOWUP_OK"
+    single_res = client.post(
+        f"/api/insights/{single_team['id']}/review",
+        json={"decision": "clarification_requested", "note": single_marker, "as_of": "2026-12-19"},
+    )
+    assert single_res.status_code == 201
+
+    conn = connect(rbac_env["db_path"])
+    assert single_marker in bolna_client.build_context(conn, be_dev, "2026-12-19")["approved_follow_up_questions"]
+    conn.close()
+
+
+def test_clarification_requested_returns_403_when_no_in_scope_target_exists(rbac_env, monkeypatch):
+    client = rbac_env["client"]
+    fe_dev = rbac_env["fe_dev"]
+
+    fake_insight = {
+        "id": "ins-no-target",
+        "subject_key": "fake:no-target",
+        "kind": "one_way_dependency",
+        "title": "Synthetic cross-team insight without in-scope ID",
+        "body": "Body",
+        "status": "uncertain",
+        "severity": "low",
+        "employees": ["Divya Rao", "Kiran Patel"],
+        "employee_ids": [fe_dev],
+        "evidence": [{"update_id": 1, "employee": "Divya Rao", "update_date": "2026-12-18", "quote": "Blocked"}],
+        "recommended_action": "Check",
+    }
+    monkeypatch.setattr(reports, "sync_insights", lambda conn, as_of: [fake_insight])
+
+    _login(client, "rahul.sharma@technova.example", "lead-be")
+    res = client.post(
+        "/api/insights/ins-no-target/review",
+        json={"decision": "clarification_requested", "note": "SHOULD_NOT_BE_INJECTED", "as_of": "2026-12-18"},
+    )
+    assert res.status_code == 403
+
+    conn = connect(rbac_env["db_path"])
+    fe_ctx = bolna_client.build_context(conn, fe_dev, "2026-12-18")
+    assert "SHOULD_NOT_BE_INJECTED" not in fe_ctx["approved_follow_up_questions"]
+    assert conn.execute("SELECT COUNT(*) FROM insight_reviews WHERE insight_id = 'ins-no-target'").fetchone()[0] == 0
+    conn.close()
+
+
+def test_actions_and_insight_detail_enforce_target_employee_scope(rbac_env):
+    client = rbac_env["client"]
+    fe_dev = rbac_env["fe_dev"]
+    be_dev = rbac_env["be_dev"]
+
+    conn = connect(rbac_env["db_path"])
+    # Cross-team circular dependency between Frontend Divya and Backend Kiran
+    record_update(
+        conn,
+        fe_dev,
+        "2026-12-19",
+        ExtractedUpdate(
+            employee_name="Divya Rao",
+            today_plan="Checkout UI.",
+            blockers=["Waiting on Kiran Patel for payments API"],
+        ),
+    )
+    record_update(
+        conn,
+        be_dev,
+        "2026-12-19",
+        ExtractedUpdate(
+            employee_name="Kiran Patel",
+            today_plan="Payments API.",
+            blockers=["Waiting on Divya Rao for checkout payload"],
+        ),
+    )
+    synced = reports.sync_insights(conn, "2026-12-19")
+    circular = next(i for i in synced if i["kind"] == "circular_dependency")
+    insight_id = circular["id"]
+
+    # Sync created a coordinate_sync action (target_employee_id=None) for this insight
+    sync_action = next(
+        a for a in action_svc.list_actions(conn)
+        if a["insight_id"] == insight_id and a["kind"] == "coordinate_sync"
+    )
+    assert sync_action["target_employee_id"] is None
+
+    # Propose one follow_up_question targeting out-of-scope Frontend engineer and one targeting in-scope Backend engineer
+    fe_action_id = action_svc.propose(
+        conn,
+        "follow_up_question",
+        "Ask Divya about checkout payload",
+        insight_id=insight_id,
+        target_employee_id=fe_dev,
+        payload={"question": "What is the checkout payload?"},
+        created_date="2026-12-19",
+    )
+    be_action_id = action_svc.propose(
+        conn,
+        "follow_up_question",
+        "Ask Kiran about payments API",
+        insight_id=insight_id,
+        target_employee_id=be_dev,
+        payload={"question": "When is payments API ready?"},
+        created_date="2026-12-19",
+    )
+    conn.commit()
+    conn.close()
+
+    # Backend team_lead sees coordinate_sync and Backend-targeted action, never Frontend-targeted action
+    _login(client, "rahul.sharma@technova.example", "lead-be")
+    actions_res = client.get("/api/actions")
+    assert actions_res.status_code == 200
+    lead_action_ids = {a["id"] for a in actions_res.json()}
+    assert sync_action["id"] in lead_action_ids
+    assert be_action_id in lead_action_ids
+    assert fe_action_id not in lead_action_ids
+
+    detail_res = client.get(f"/api/insights/{insight_id}", params={"as_of": "2026-12-19"})
+    assert detail_res.status_code == 200
+    detail_action_ids = {a["id"] for a in detail_res.json()["actions"]}
+    assert sync_action["id"] in detail_action_ids
+    assert be_action_id in detail_action_ids
+    assert fe_action_id not in detail_action_ids
+
+    # Deciding out-of-scope Frontend-targeted action returns 404 and leaves it proposed
+    deny_res = client.post(f"/api/actions/{fe_action_id}/decision", json={"decision": "approved"})
+    assert deny_res.status_code == 404
+    conn = connect(rbac_env["db_path"])
+    assert action_svc.get(conn, fe_action_id)["state"] == "proposed"
+    conn.close()
+
+    # Deciding untargeted coordinate_sync and in-scope Backend-targeted action succeeds for Backend team_lead
+    sync_ok = client.post(f"/api/actions/{sync_action['id']}/decision", json={"decision": "approved"})
+    assert sync_ok.status_code == 200
+    assert sync_ok.json()["state"] == "approved"
+
+    be_ok = client.post(f"/api/actions/{be_action_id}/decision", json={"decision": "approved"})
+    assert be_ok.status_code == 200
+    assert be_ok.json()["state"] == "approved"
+
+    # Manager (scope=all) can see and approve the Frontend-targeted action
+    _login(client, "em.platform@technova.example", "mgr-eng")
+    mgr_detail = client.get(f"/api/insights/{insight_id}", params={"as_of": "2026-12-19"})
+    assert mgr_detail.status_code == 200
+    assert fe_action_id in {a["id"] for a in mgr_detail.json()["actions"]}
+
+    mgr_ok = client.post(f"/api/actions/{fe_action_id}/decision", json={"decision": "approved"})
+    assert mgr_ok.status_code == 200
+    assert mgr_ok.json()["state"] == "approved"
 
 
 def test_require_any_permission_rejects_empty_permissions():
@@ -552,4 +802,3 @@ def test_granular_read_permissions_and_default_team_role(rbac_env):
     emp_res = client.get("/api/employees")
     assert emp_res.status_code == 200
     assert {e["name"] for e in emp_res.json()} == {"Rahul Sharma", "Kiran Patel"}
-
