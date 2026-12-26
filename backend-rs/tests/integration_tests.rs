@@ -2852,3 +2852,777 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_rbac_create_role_enforces_privilege_boundaries_and_graph_integrity() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // C-Level creates a delegated tier-50 team-scoped role manager.
+    let create_delegated = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "delegated_role_mgr",
+                        "label": "Delegated Role Manager",
+                        "tier": 50,
+                        "scope": "team",
+                        "inherits": ["team_lead"],
+                        "visibleRoleIds": ["delegated_role_mgr", "team_lead", "team"],
+                        "permissions": ["roles:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_delegated.status(), StatusCode::CREATED);
+
+    let delegated_hash = hash_passcode("del-mgr-pass").unwrap();
+    sqlx::query(
+        "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
+         VALUES ('acc-del-mgr', 'Delegated Manager', 'del.mgr@technova.example', 'Manager', 'Backend Development', 'delegated_role_mgr', ?, 1, 'custom')",
+    )
+    .bind(&delegated_hash)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let (del_bearer, _, _, _) = login_as(&app, "del.mgr@technova.example", "del-mgr-pass").await;
+
+    // 1. Combined escalation attempt from reproduction sequence -> 403
+    let escalated = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "test_marker_escalated",
+                        "label": "Test Marker Escalated",
+                        "tier": 100,
+                        "scope": "all",
+                        "inherits": ["c_level"],
+                        "visibleRoleIds": ["*"],
+                        "permissions": ["accounts:manage", "connectors:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(escalated.status(), StatusCode::FORBIDDEN);
+
+    // 2. Higher tier only -> 403
+    let higher_tier = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "too_high_tier",
+                        "label": "Too High Tier",
+                        "tier": 60,
+                        "scope": "team",
+                        "inherits": [],
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(higher_tier.status(), StatusCode::FORBIDDEN);
+
+    // 3. Broader scope only -> 403
+    let broader_scope = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "too_broad_scope",
+                        "label": "Too Broad Scope",
+                        "tier": 50,
+                        "scope": "all",
+                        "inherits": [],
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(broader_scope.status(), StatusCode::FORBIDDEN);
+
+    // 4. Inheriting c_level -> 403
+    let inherit_clevel = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "inherit_exec",
+                        "label": "Inherit Exec",
+                        "tier": 50,
+                        "scope": "team",
+                        "inherits": ["c_level"],
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(inherit_clevel.status(), StatusCode::FORBIDDEN);
+
+    // 5. Inheriting a lower-tier role that holds unheld permissions -> 403
+    let auditor_role = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "low_tier_auditor",
+                        "label": "Low Tier Auditor",
+                        "tier": 45,
+                        "scope": "team",
+                        "inherits": [],
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["audit:read"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(auditor_role.status(), StatusCode::CREATED);
+
+    let inherit_unheld_perm = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "sneaky_auditor",
+                        "label": "Sneaky Auditor",
+                        "tier": 45,
+                        "scope": "team",
+                        "inherits": ["low_tier_auditor"],
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(inherit_unheld_perm.status(), StatusCode::FORBIDDEN);
+
+    // 6. Wildcard visibility without holding "*" -> 403
+    let wildcard_vis = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "wildcard_vis",
+                        "label": "Wildcard Vis",
+                        "tier": 40,
+                        "scope": "team",
+                        "inherits": [],
+                        "visibleRoleIds": ["*"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wildcard_vis.status(), StatusCode::FORBIDDEN);
+
+    // 7. Visible role outside caller's effective visible roles -> 403
+    let extra_vis = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "extra_vis",
+                        "label": "Extra Vis",
+                        "tier": 40,
+                        "scope": "team",
+                        "inherits": [],
+                        "visibleRoleIds": ["manager"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(extra_vis.status(), StatusCode::FORBIDDEN);
+
+    // 8. Unheld permissions -> 403
+    let unheld_perms = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "unheld_perms",
+                        "label": "Unheld Perms",
+                        "tier": 40,
+                        "scope": "team",
+                        "inherits": [],
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["accounts:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unheld_perms.status(), StatusCode::FORBIDDEN);
+
+    // 9. Unknown permission, self-inheritance, unknown inherit, unknown visible -> 400
+    for payload in [
+        json!({
+            "id": "bad_perm",
+            "label": "Bad Perm",
+            "tier": 30,
+            "scope": "team",
+            "permissions": ["not:a_real_perm"]
+        }),
+        json!({
+            "id": "self_loop",
+            "label": "Self Loop",
+            "tier": 30,
+            "scope": "team",
+            "inherits": ["self_loop"],
+            "permissions": ["dashboard:view"]
+        }),
+        json!({
+            "id": "bad_inherit",
+            "label": "Bad Inherit",
+            "tier": 30,
+            "scope": "team",
+            "inherits": ["nonexistent_role"],
+            "permissions": ["dashboard:view"]
+        }),
+        json!({
+            "id": "bad_vis",
+            "label": "Bad Vis",
+            "tier": 30,
+            "scope": "team",
+            "visibleRoleIds": ["nonexistent_role"],
+            "permissions": ["dashboard:view"]
+        }),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/rbac/roles")
+                    .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    // 10. Empty permissions default is validated against caller's effective permissions
+    let min_role = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "minimal_role_mgr",
+                        "label": "Minimal Role Manager",
+                        "tier": 30,
+                        "scope": "team",
+                        "inherits": [],
+                        "visibleRoleIds": ["minimal_role_mgr"],
+                        "permissions": ["roles:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(min_role.status(), StatusCode::CREATED);
+
+    let min_hash = hash_passcode("min-mgr-pass").unwrap();
+    sqlx::query(
+        "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
+         VALUES ('acc-min-mgr', 'Minimal Manager', 'min.mgr@technova.example', 'Manager', 'Backend Development', 'minimal_role_mgr', ?, 1, 'custom')",
+    )
+    .bind(&min_hash)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let (min_bearer, _, _, _) = login_as(&app, "min.mgr@technova.example", "min-mgr-pass").await;
+
+    let default_perm_escalation = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {min_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "default_perm_attempt",
+                        "label": "Default Perm Attempt",
+                        "tier": 20,
+                        "scope": "team",
+                        "inherits": [],
+                        "visibleRoleIds": [],
+                        "permissions": []
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(default_perm_escalation.status(), StatusCode::FORBIDDEN);
+
+    // 11. Valid delegated role creation with default self-referencing visibleRoleIds succeeds
+    let valid_custom = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "qa_sub_role",
+                        "label": "QA Sub Role",
+                        "tier": 40,
+                        "scope": "team",
+                        "inherits": ["team"],
+                        "visibleRoleIds": [],
+                        "permissions": ["dashboard:view", "brief:read"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(valid_custom.status(), StatusCode::CREATED);
+
+    let del_valid = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/qa_sub_role")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_valid.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_rbac_delete_role_protects_builtin_higher_tier_and_referenced_roles() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (cto_bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Record baseline c_level effectivePermissions count
+    let initial_roles_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(initial_roles_res.status(), StatusCode::OK);
+    let initial_roles = body_json(initial_roles_res).await;
+    let initial_clevel_perms = initial_roles["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "c_level")
+        .unwrap()["effectivePermissions"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert!(initial_clevel_perms >= 18);
+
+    // Remove account reference to built-in `vp` role (reproduction precondition)
+    sqlx::query("DELETE FROM auth_accounts WHERE role_id = 'vp'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    // Create delegated tier-50 role manager account
+    let create_delegated = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "delegated_del_mgr",
+                        "label": "Delegated Delete Manager",
+                        "tier": 50,
+                        "scope": "team",
+                        "inherits": ["team_lead"],
+                        "visibleRoleIds": ["delegated_del_mgr", "team_lead", "team"],
+                        "permissions": ["roles:manage"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_delegated.status(), StatusCode::CREATED);
+
+    let del_hash = hash_passcode("del-mgr-2").unwrap();
+    sqlx::query(
+        "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
+         VALUES ('acc-del-mgr-2', 'Delegated Del Mgr', 'del.mgr2@technova.example', 'Manager', 'Backend Development', 'delegated_del_mgr', ?, 1, 'custom')",
+    )
+    .bind(&del_hash)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let (del_bearer, _, _, _) = login_as(&app, "del.mgr2@technova.example", "del-mgr-2").await;
+
+    // 1. Tier-50 caller attempting to delete built-in higher-tier `vp` -> 403
+    let del_vp_by_tier50 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/vp")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_vp_by_tier50.status(), StatusCode::FORBIDDEN);
+
+    // 2. C-Level attempting to delete built-in `vp` (unreferenced by accounts) -> 409
+    let del_vp_by_cto = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/vp")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_vp_by_cto.status(), StatusCode::CONFLICT);
+
+    // Verify c_level retains all effectivePermissions intact
+    let after_roles_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let after_roles = body_json(after_roles_res).await;
+    let after_clevel_perms = after_roles["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "c_level")
+        .unwrap()["effectivePermissions"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(after_clevel_perms, initial_clevel_perms);
+
+    // 3. Higher-tier custom role cannot be deleted by lower-tier caller -> 403
+    let create_high = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "custom_exec_advisor",
+                        "label": "Custom Exec Advisor",
+                        "tier": 80,
+                        "scope": "all",
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_high.status(), StatusCode::CREATED);
+
+    let del_high_by_tier50 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/custom_exec_advisor")
+                .header(header::AUTHORIZATION, format!("Bearer {del_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_high_by_tier50.status(), StatusCode::FORBIDDEN);
+
+    // C-Level can delete unused custom role -> 200
+    let del_high_by_cto = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/custom_exec_advisor")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_high_by_cto.status(), StatusCode::OK);
+
+    // 4. Custom role inherited by another role -> 409
+    for payload in [
+        json!({
+            "id": "custom_parent",
+            "label": "Custom Parent",
+            "tier": 30,
+            "scope": "team",
+            "visibleRoleIds": ["team"],
+            "permissions": ["dashboard:view"]
+        }),
+        json!({
+            "id": "custom_child",
+            "label": "Custom Child",
+            "tier": 35,
+            "scope": "team",
+            "inherits": ["custom_parent"],
+            "visibleRoleIds": ["team"],
+            "permissions": ["brief:read"]
+        }),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/rbac/roles")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    let del_inherited = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/custom_parent")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_inherited.status(), StatusCode::CONFLICT);
+
+    // 5. Custom role referenced in another role's visibleRoleIds -> 409
+    for payload in [
+        json!({
+            "id": "custom_vis_target",
+            "label": "Custom Vis Target",
+            "tier": 30,
+            "scope": "team",
+            "visibleRoleIds": ["custom_vis_target"],
+            "permissions": ["dashboard:view"]
+        }),
+        json!({
+            "id": "custom_vis_viewer",
+            "label": "Custom Vis Viewer",
+            "tier": 35,
+            "scope": "team",
+            "visibleRoleIds": ["custom_vis_target"],
+            "permissions": ["dashboard:view"]
+        }),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/rbac/roles")
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    let del_vis_target = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/custom_vis_target")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_vis_target.status(), StatusCode::CONFLICT);
+
+    // 6. Custom role referenced in role_rules -> 409
+    let create_rule_role = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "custom_rule_role",
+                        "label": "Custom Rule Role",
+                        "tier": 30,
+                        "scope": "team",
+                        "visibleRoleIds": ["custom_rule_role"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_rule_role.status(), StatusCode::CREATED);
+
+    sqlx::query("INSERT INTO role_rules (role_id, match_terms, priority) VALUES ('custom_rule_role', '[\"custom\"]', 99)")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    let del_rule_role = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/rbac/roles/custom_rule_role")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_rule_role.status(), StatusCode::CONFLICT);
+}
