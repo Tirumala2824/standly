@@ -6,30 +6,15 @@ use standly_domain::{
 
 use crate::{db::audit_log, map_sqlx_err, rbac};
 
-pub async fn shape_employee(pool: &SqlitePool, emp_id: i64, today: &str) -> AppResult<Employee> {
-    let r = sqlx::query("SELECT * FROM employees WHERE id = ?")
-        .bind(emp_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(map_sqlx_err)?
-        .ok_or_else(|| AppError::NotFound("employee not found".into()))?;
+fn row_to_employee(
+    r: &sqlx::sqlite::SqliteRow,
+    today: &str,
+    last_call: Option<EmployeeLastCall>,
+) -> Employee {
     let role: Option<String> = r.get("role");
     let skip_date: Option<String> = r.get("skip_date");
-    let last_call = sqlx::query(
-        "SELECT status, call_date, source FROM calls WHERE employee_id = ? ORDER BY id DESC LIMIT 1",
-    )
-    .bind(emp_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(map_sqlx_err)?
-    .map(|c| EmployeeLastCall {
-        status: c.get("status"),
-        call_date: c.get("call_date"),
-        source: c.get("source"),
-    });
-
-    Ok(Employee {
-        id: emp_id,
+    Employee {
+        id: r.get("id"),
         team_id: r.get("team_id"),
         name: r.get("name"),
         phone: r.get("phone"),
@@ -45,7 +30,30 @@ pub async fn shape_employee(pool: &SqlitePool, emp_id: i64, today: &str) -> AppR
         consent_updated_at: r.get("consent_updated_at"),
         created_at: r.get("created_at"),
         last_call,
-    })
+    }
+}
+
+pub async fn shape_employee(pool: &SqlitePool, emp_id: i64, today: &str) -> AppResult<Employee> {
+    let r = sqlx::query("SELECT * FROM employees WHERE id = ?")
+        .bind(emp_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(map_sqlx_err)?
+        .ok_or_else(|| AppError::NotFound("employee not found".into()))?;
+    let last_call = sqlx::query(
+        "SELECT status, call_date, source FROM calls WHERE employee_id = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(emp_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(map_sqlx_err)?
+    .map(|c| EmployeeLastCall {
+        status: c.get("status"),
+        call_date: c.get("call_date"),
+        source: c.get("source"),
+    });
+
+    Ok(row_to_employee(&r, today, last_call))
 }
 
 pub async fn create_employee(
@@ -101,16 +109,36 @@ pub async fn list_employees(
     today: &str,
 ) -> AppResult<Vec<Employee>> {
     let allowed = rbac::build_directory(pool, user).await?.allowed_backend_ids;
-    let rows = sqlx::query("SELECT id FROM employees ORDER BY id")
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?;
-    let mut out = Vec::new();
+    let rows = sqlx::query(
+        "SELECT e.*,
+                c.status AS last_call_status,
+                c.call_date AS last_call_date,
+                c.source AS last_call_source
+         FROM employees e
+         LEFT JOIN calls c ON c.id = (
+             SELECT MAX(c2.id) FROM calls c2 WHERE c2.employee_id = e.id
+         )
+         ORDER BY e.id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+
+    let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         let id: i64 = r.get("id");
-        if allowed.contains(&id) {
-            out.push(shape_employee(pool, id, today).await?);
+        if !allowed.contains(&id) {
+            continue;
         }
+        let last_call_status: Option<String> = r.get("last_call_status");
+        let last_call = last_call_status.map(|status| EmployeeLastCall {
+            status,
+            call_date: r.get("last_call_date"),
+            source: r
+                .get::<Option<String>, _>("last_call_source")
+                .unwrap_or_default(),
+        });
+        out.push(row_to_employee(&r, today, last_call));
     }
     Ok(out)
 }
