@@ -104,10 +104,10 @@ export default function DependencyGraph({
         >
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#52525b" />
+              <path className="g-arrow" d="M 0 0 L 10 5 L 0 10 z" />
             </marker>
             <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#dc2626" />
+              <path className="g-arrow-hot" d="M 0 0 L 10 5 L 0 10 z" />
             </marker>
           </defs>
           {layout.cols.map((c) => (
@@ -170,7 +170,7 @@ export default function DependencyGraph({
             <p style={{ margin: "0 0 8px" }}>
               Waiting for <strong>{active.subject || "their input"}</strong>.{" "}
               {active.mutual ? (
-                <span style={{ color: "var(--neg-text)" }}>{active.to} is also waiting on {active.from}: a potential circular dependency.</span>
+                <span className="g-mutual-note">⇄ Mutual wait: {active.to} is also waiting on {active.from} (potential circular dependency).</span>
               ) : (
                 <span className="cell-muted">One direction only; treat as unconfirmed until reviewed.</span>
               )}

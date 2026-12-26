@@ -3,6 +3,7 @@ import CommitmentActions from "@/components/CommitmentActions";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import ModeBanner from "@/components/ModeBanner";
 import { Tag, commitmentTone } from "@/components/Tags";
+import ViridisLegend, { viridisStepForCount } from "@/components/ViridisLegend";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatLabel, formatShortDate } from "@/lib/brief";
@@ -68,6 +69,17 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
         </form>
       </header>
 
+      <div className="analytics-surface">
+      <ViridisLegend
+        label="Commitment touchpoint density"
+        steps={[
+          { step: 0, label: "0 updates" },
+          { step: 1, label: "1–2" },
+          { step: 2, label: "3–4" },
+          { step: 3, label: "5–6" },
+          { step: 4, label: "7+ updates" },
+        ]}
+      />
       <FilterLinkTabs
         label="Commitment view"
         items={VIEWS.map((v) => ({
@@ -90,6 +102,9 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
                 <div>{c.description}</div>
                 <div className="side-actions">
                   <Tag tone={commitmentTone(c.effective_status)}>{formatLabel(c.effective_status)}</Tag>
+                  <span className="density-badge" data-step={viridisStepForCount(c.events?.length ?? 0)}>
+                    {c.events?.length ?? 0} {(c.events?.length ?? 0) === 1 ? "event" : "events"}
+                  </span>
                   {c.verified ? <Tag tone="pos">Lead verified{c.verified_by ? ` · ${c.verified_by}` : ""}</Tag> : null}
                   {c.expected_date ? <span className="verify-note">due {formatShortDate(c.expected_date)}</span> : null}
                 </div>
@@ -112,6 +127,7 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
         )}
         {filtered.length > 80 ? <p className="explain">Showing 80 of {filtered.length}. Search to narrow down.</p> : null}
       </section>
+      </div>
     </>
   );
 }

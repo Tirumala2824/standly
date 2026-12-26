@@ -252,6 +252,8 @@
 .g-node text { font: 500 12px var(--f-body); fill: var(--ink); }
 .g-node[data-hot="true"] rect { stroke: var(--neg); stroke-width: 1.5; }
 .g-col-label { font: 500 11px var(--f-mono); fill: var(--muted); }
+.g-arrow { fill: var(--ink-2); }
+.g-arrow-hot { fill: var(--neg); }
 .g-edge { fill: none; stroke: var(--ink-2); stroke-width: 1.25; cursor: pointer; }
 .g-edge[data-mutual="true"] { stroke: var(--neg); stroke-width: 2; stroke-dasharray: 6 3; opacity: 0.95; }
 .g-edge[data-active="true"] { opacity: 1; stroke-width: 2.5; }
@@ -430,3 +432,503 @@ tbody td > a {
 
 /* Count badge on the active (raised) nav tab: keep 4.5:1. */
 .nav-tab.active .nav-count { color: var(--ink-2); }
+
+.g-mutual-note { color: var(--neg-text); }
+
+/* =====================================================================
+   Scoped dark-slate & five-step viridis analytics token layer.
+   Applied exclusively to analytics containers on /, /calls,
+   /commitments, /dependencies, and /executive. Never alters :root
+   light-paper defaults or protected routes (/brief, /review, etc.).
+   ===================================================================== */
+.analytics-surface {
+  /* Dark-slate neutral tokens (WCAG AA >= 4.5:1 on #0f172a and #1e293b) */
+  --analytics-canvas: #0f172a;
+  --analytics-panel: #1e293b;
+  --analytics-border: #334155;
+  --analytics-control-border: #64748b; /* >= 3.07:1 non-text contrast on #1e293b */
+  --analytics-text: #f8fafc;           /* 17.06:1 on #0f172a, 13.98:1 on #1e293b */
+  --analytics-text-2: #cbd5e1;         /* 12.02:1 on #0f172a, 9.85:1 on #1e293b */
+  --analytics-muted: #94a3b8;          /* 6.96:1 on #0f172a, 5.71:1 on #1e293b */
+
+  /* Perceptually uniform five-step viridis density ramp + paired AA foregrounds */
+  --viridis-0: #440154;
+  --viridis-0-text: #f8fafc;
+  --viridis-1: #3b528b;
+  --viridis-1-text: #f8fafc;
+  --viridis-2: #21918c;
+  --viridis-2-text: #0f172a;
+  --viridis-3: #5ec962;
+  --viridis-3-text: #0f172a;
+  --viridis-4: #fde725;
+  --viridis-4-text: #0f172a;
+
+  /* Locally remap shared product tokens inside analytics containers */
+  --bg: var(--analytics-canvas);
+  --surface: var(--analytics-panel);
+  --raised: #162032;
+  --raised-2: #334155;
+  --ink: var(--analytics-text);
+  --ink-2: var(--analytics-text-2);
+  --muted: var(--analytics-muted);
+  --line: var(--analytics-border);
+  --line-strong: var(--analytics-control-border);
+  --neg: var(--viridis-4);
+  --warn: var(--viridis-2);
+  --pos: var(--viridis-3);
+  --neg-text: var(--viridis-4);
+  --warn-text: #fde725;
+  --pos-text: var(--viridis-3);
+
+  background: var(--analytics-canvas);
+  color: var(--analytics-text);
+  border: 1px solid var(--analytics-border);
+  border-radius: var(--r-panel);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.analytics-surface a {
+  color: var(--analytics-text);
+  text-decoration-color: var(--analytics-control-border);
+}
+.analytics-surface a:hover {
+  text-decoration-color: var(--analytics-text);
+}
+
+.analytics-surface :focus-visible {
+  outline: 2px solid var(--viridis-4);
+  outline-offset: 2px;
+}
+.analytics-surface .action-link:focus-visible,
+.analytics-surface .table-scroll:focus-visible,
+.analytics-surface .graph-canvas:focus-visible {
+  outline: 2px solid var(--viridis-4);
+  outline-offset: 2px;
+}
+
+/* Panels & cards inside dark-slate analytics container */
+.analytics-surface .panel {
+  background: var(--analytics-panel);
+  border-color: var(--analytics-border);
+  color: var(--analytics-text);
+}
+.analytics-surface .kpi-strip {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  gap: 12px;
+  margin-bottom: 0;
+  overflow: visible;
+}
+.analytics-surface .kpi {
+  background: var(--analytics-panel);
+  border: 1px solid var(--analytics-border);
+  border-radius: var(--r-card);
+  padding: 16px 18px;
+}
+.analytics-surface .kpi-label {
+  font-family: var(--f-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--analytics-muted);
+}
+.analytics-surface .kpi-value {
+  font-family: var(--f-mono);
+  color: var(--analytics-text);
+}
+.analytics-surface .kpi-value small {
+  color: var(--analytics-muted);
+}
+.analytics-surface .kpi[data-tone="neg"] .kpi-value {
+  color: var(--viridis-4);
+}
+.analytics-surface .kpi-note {
+  color: var(--analytics-muted);
+}
+.analytics-surface .kpi-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--analytics-canvas);
+  border: 1px solid var(--analytics-border);
+}
+.analytics-surface .kpi-bar-seg[data-step="0"] { background: var(--viridis-0); }
+.analytics-surface .kpi-bar-seg[data-step="1"] { background: var(--viridis-1); }
+.analytics-surface .kpi-bar-seg[data-step="2"] { background: var(--viridis-2); }
+.analytics-surface .kpi-bar-seg[data-step="3"] { background: var(--viridis-3); }
+.analytics-surface .kpi-bar-seg[data-step="4"] { background: var(--viridis-4); }
+
+/* Buttons, inputs, and filter controls on dark slate (>= 3:1 border contrast) */
+.analytics-surface .btn-ink {
+  background: var(--analytics-text);
+  border-color: var(--analytics-text);
+  color: var(--analytics-canvas);
+}
+.analytics-surface .btn-ink:hover {
+  background: var(--analytics-text-2);
+  border-color: var(--analytics-text-2);
+}
+.analytics-surface .btn-ghost {
+  background: var(--analytics-panel);
+  border-color: var(--analytics-control-border);
+  color: var(--analytics-text);
+}
+.analytics-surface .btn-ghost:hover {
+  background: var(--analytics-border);
+  border-color: var(--analytics-muted);
+}
+.analytics-surface .review-form,
+.analytics-surface .quote-list li {
+  background: var(--analytics-canvas);
+  border: 1px solid var(--analytics-border);
+}
+.analytics-surface .review-form textarea,
+.analytics-surface .review-form select,
+.analytics-surface .review-form input,
+.analytics-surface .field-label input,
+.analytics-surface .field-label select,
+.analytics-surface .filter-search {
+  background: var(--analytics-panel);
+  border-color: var(--analytics-control-border);
+  color: var(--analytics-text);
+}
+.analytics-surface .review-form textarea::placeholder,
+.analytics-surface .review-form input::placeholder,
+.analytics-surface .field-label input::placeholder,
+.analytics-surface .filter-search::placeholder {
+  color: var(--analytics-muted);
+}
+
+/* Filter tabs inside analytics containers */
+.analytics-surface .tabs-row {
+  margin-bottom: 0;
+}
+.analytics-surface .filter-pill {
+  color: var(--analytics-text-2);
+  border-color: transparent;
+}
+.analytics-surface .filter-pill:hover {
+  background: var(--analytics-panel);
+  color: var(--analytics-text);
+}
+.analytics-surface .filter-pill.active {
+  background: var(--analytics-panel);
+  border-color: var(--analytics-control-border);
+  color: var(--analytics-text);
+}
+.analytics-surface .filter-count {
+  color: var(--analytics-muted);
+}
+
+/* Tables, brief cards, and empty states */
+.analytics-surface tbody tr:hover,
+.analytics-surface .brief-card:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+.analytics-surface .brief-grid {
+  background: var(--analytics-canvas);
+  border-color: var(--analytics-border);
+}
+.analytics-surface .empty-box {
+  border-color: var(--analytics-control-border);
+  color: var(--analytics-muted);
+}
+.analytics-surface .trace li::before {
+  background: var(--analytics-border);
+  color: var(--analytics-text);
+}
+
+/* Insight cards, tags, badges, and viridis severity/state cues */
+.analytics-surface .insight-card {
+  background: var(--analytics-canvas);
+  border-color: var(--analytics-border);
+}
+.analytics-surface .insight-card:hover {
+  border-color: var(--analytics-control-border);
+}
+.analytics-surface .insight-card[data-severity="high"] {
+  box-shadow: inset 3px 0 0 var(--viridis-4);
+}
+.analytics-surface .insight-card[data-severity="medium"] {
+  box-shadow: inset 3px 0 0 var(--viridis-2);
+}
+.analytics-surface .insight-edited {
+  background: rgba(253, 231, 37, 0.12);
+  border: 1px solid rgba(253, 231, 37, 0.45);
+  color: var(--analytics-text);
+}
+.analytics-surface .new-chip {
+  background: var(--lime);
+  color: var(--analytics-canvas);
+}
+.analytics-surface .tag {
+  background: var(--analytics-canvas);
+  border: 1px solid var(--analytics-border);
+  color: var(--analytics-text-2);
+}
+.analytics-surface .tag[data-tone="neg"] {
+  color: var(--analytics-text);
+  border-color: var(--analytics-control-border);
+}
+.analytics-surface .tag[data-tone="neg"]::before { background: var(--viridis-4); }
+.analytics-surface .tag[data-tone="warn"]::before { background: var(--viridis-2); }
+.analytics-surface .tag[data-tone="pos"]::before { background: var(--viridis-3); }
+.analytics-surface .tag[data-tone="quiet"]::before { background: var(--analytics-muted); }
+.analytics-surface .tag[data-tone="role"]::before {
+  box-shadow: inset 0 0 0 1px rgba(248, 250, 252, 0.35);
+}
+
+.analytics-surface .state-chip {
+  background: var(--analytics-canvas);
+  border-color: var(--analytics-control-border);
+  color: var(--analytics-text-2);
+}
+.analytics-surface .state-chip[data-state="open"] {
+  border-color: var(--viridis-4);
+  color: var(--viridis-4);
+}
+.analytics-surface .state-chip[data-state="accepted"],
+.analytics-surface .state-chip[data-state="resolved"] {
+  border-color: var(--viridis-3);
+  color: var(--viridis-3);
+}
+.analytics-surface .state-chip[data-state="clarification_requested"],
+.analytics-surface .state-chip[data-state="deferred"] {
+  border-color: var(--viridis-2);
+  color: #5eead4;
+}
+
+.analytics-surface .source-badge {
+  background: var(--analytics-canvas);
+  border-color: var(--analytics-control-border);
+  color: var(--analytics-text-2);
+}
+.analytics-surface .source-badge[data-source="live"] {
+  border-color: var(--viridis-3);
+  color: var(--viridis-3);
+}
+
+/* Commitment steps: viridis encodings + text labels */
+.analytics-surface .commit-step[data-status="blocked"] .st { color: var(--viridis-4); }
+.analytics-surface .commit-step[data-status="reported_done"] .st { color: #5eead4; }
+.analytics-surface .commit-step[data-status="verified"] .st { color: var(--viridis-3); }
+
+/* Dependency graph: dark-slate canvas + viridis heat markers (>= 3:1 stroke contrast) */
+.analytics-surface .graph-canvas {
+  background: var(--analytics-canvas);
+  border-color: var(--analytics-border);
+}
+.analytics-surface .graph-side {
+  background: var(--analytics-canvas);
+  border-color: var(--analytics-border);
+}
+.analytics-surface .g-node rect {
+  fill: var(--analytics-panel);
+  stroke: var(--analytics-control-border);
+}
+.analytics-surface .g-node text {
+  fill: var(--analytics-text);
+}
+.analytics-surface .g-node[data-hot="true"] rect {
+  stroke: var(--viridis-4);
+  stroke-width: 2;
+}
+.analytics-surface .g-col-label {
+  fill: var(--analytics-muted);
+}
+.analytics-surface .g-arrow {
+  fill: var(--viridis-2);
+}
+.analytics-surface .g-arrow-hot {
+  fill: var(--viridis-4);
+}
+.analytics-surface .g-edge {
+  stroke: var(--viridis-2);
+  stroke-width: 1.5;
+}
+.analytics-surface .g-edge[data-mutual="true"] {
+  stroke: var(--viridis-4);
+  stroke-width: 2.25;
+  stroke-dasharray: 6 3;
+  opacity: 1;
+}
+.analytics-surface .g-edge-group:focus-visible .g-edge {
+  stroke: var(--analytics-text);
+  stroke-width: 3.5;
+  filter: drop-shadow(0 0 3px var(--analytics-text));
+}
+.analytics-surface .g-edge-group:focus-visible .g-edge[data-mutual="true"] {
+  stroke: var(--viridis-4);
+  filter: drop-shadow(0 0 3px var(--viridis-4));
+}
+.analytics-surface .g-mutual-note {
+  color: var(--viridis-4);
+}
+.analytics-surface .edge-list button:hover,
+.analytics-surface .edge-list button[aria-pressed="true"] {
+  background: var(--analytics-panel);
+  border-color: var(--analytics-control-border);
+}
+.analytics-surface .legend i {
+  background: var(--viridis-2);
+}
+.analytics-surface .legend i.mutual {
+  background: transparent;
+  border-top: 3px dashed var(--viridis-4);
+}
+
+/* ---- Five-step viridis legend bar --------------------------------- */
+.viridis-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--analytics-border, var(--line));
+  background: var(--analytics-panel, var(--surface));
+  font: 500 12px/18px var(--f-mono);
+  color: var(--analytics-text-2, var(--ink-2));
+}
+.viridis-legend--compact {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  justify-content: flex-end;
+}
+.viridis-legend-title {
+  color: var(--analytics-muted, var(--muted));
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.viridis-legend--compact .viridis-legend-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.viridis-legend-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.viridis-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--analytics-text-2, var(--ink-2));
+}
+.viridis-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(248, 250, 252, 0.25);
+  flex-shrink: 0;
+}
+.viridis-swatch[data-step="0"] { background: var(--viridis-0); }
+.viridis-swatch[data-step="1"] { background: var(--viridis-1); }
+.viridis-swatch[data-step="2"] { background: var(--viridis-2); }
+.viridis-swatch[data-step="3"] { background: var(--viridis-3); }
+.viridis-swatch[data-step="4"] { background: var(--viridis-4); }
+
+/* ---- Viridis density badge (color + explicit numeric/text cue) ---- */
+.density-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-tag);
+  font: 500 11px/16px var(--f-mono);
+  white-space: nowrap;
+}
+.density-badge[data-step="0"] { background: var(--viridis-0); color: var(--viridis-0-text); }
+.density-badge[data-step="1"] { background: var(--viridis-1); color: var(--viridis-1-text); }
+.density-badge[data-step="2"] { background: var(--viridis-2); color: var(--viridis-2-text); }
+.density-badge[data-step="3"] { background: var(--viridis-3); color: var(--viridis-3-text); }
+.density-badge[data-step="4"] { background: var(--viridis-4); color: var(--viridis-4-text); }
+
+/* ---- Standup activity density heatmap ----------------------------- */
+.density-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.density-head h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.density-head .panel-sub {
+  margin: 4px 0 0;
+}
+.density-scroll {
+  overflow-x: auto;
+}
+.density-matrix {
+  min-width: 480px;
+  display: grid;
+  gap: 6px;
+}
+.density-row {
+  display: grid;
+  grid-template-columns: 44px repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+.density-axis {
+  font: 500 11px/16px var(--f-mono);
+  color: var(--analytics-muted);
+  text-align: center;
+}
+.density-day {
+  font: 500 11px/16px var(--f-mono);
+  color: var(--analytics-muted);
+  text-align: left;
+}
+.density-cell {
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 500 11px/1 var(--f-mono);
+  border: 1px solid rgba(248, 250, 252, 0.08);
+}
+.density-cell[data-step="0"] { background: var(--viridis-0); color: var(--viridis-0-text); }
+.density-cell[data-step="1"] { background: var(--viridis-1); color: var(--viridis-1-text); }
+.density-cell[data-step="2"] { background: var(--viridis-2); color: var(--viridis-2-text); }
+.density-cell[data-step="3"] { background: var(--viridis-3); color: var(--viridis-3-text); }
+.density-cell[data-step="4"] { background: var(--viridis-4); color: var(--viridis-4-text); }
+
+@media (max-width: 1100px) {
+  .analytics-surface .kpi:nth-child(3n) { border-right: 1px solid var(--analytics-border); }
+  .analytics-surface .kpi:nth-child(-n + 3) { border-bottom: 1px solid var(--analytics-border); }
+}
+@media (max-width: 640px) {
+  .analytics-surface {
+    padding: 16px;
+  }
+  .analytics-surface .kpi {
+    border-right: 1px solid var(--analytics-border);
+  }
+}
+

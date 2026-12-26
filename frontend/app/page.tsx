@@ -8,12 +8,13 @@ import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
+import StandupActivityHeatmap from "@/components/StandupActivityHeatmap";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
+import type { Action, CallRecord, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -35,13 +36,14 @@ export default async function DashboardPage({ searchParams }: Props) {
   const team = sp.team?.trim() || "";
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
+  const [report, actions, graph, timeline, meta, employees, calls] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
     getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
+    getJSONOr<CallRecord[]>("/api/calls", cookieHeader, []),
   ]);
 
   const canReview = hasPermission(session.permissions, "commitments:verify");
@@ -123,6 +125,7 @@ export default async function DashboardPage({ searchParams }: Props) {
         </div>
       ) : null}
 
+      <div className="analytics-surface">
       <section className="kpi-strip" aria-label="Today in numbers">
         <div className="kpi">
           <span className="kpi-label">Updates received</span>
@@ -130,9 +133,24 @@ export default async function DashboardPage({ searchParams }: Props) {
             {s.calls_completed}<small> / {s.eligible_engineers}</small>
           </span>
           <span className="kpi-bar" aria-hidden="true">
-            <span style={{ width: pct(s.calls_completed, s.eligible_engineers), background: "var(--ink)" }} />
-            <span style={{ width: pct(s.calls_pending, s.eligible_engineers), background: "var(--warn)" }} />
-            <span style={{ width: pct(s.calls_failed, s.eligible_engineers), background: "var(--neg)" }} />
+            <span
+              className="kpi-bar-seg"
+              data-step="2"
+              style={{ width: pct(s.calls_completed, s.eligible_engineers) }}
+              title={`${s.calls_completed} completed`}
+            />
+            <span
+              className="kpi-bar-seg"
+              data-step="1"
+              style={{ width: pct(s.calls_pending, s.eligible_engineers) }}
+              title={`${s.calls_pending} pending`}
+            />
+            <span
+              className="kpi-bar-seg"
+              data-step="4"
+              style={{ width: pct(s.calls_failed, s.eligible_engineers) }}
+              title={`${s.calls_failed} missed`}
+            />
           </span>
           <span className="kpi-note">
             {s.calls_pending} pending · {s.calls_failed} missed · {s.not_called_yet} not called · {s.skipped_today} skipped
@@ -167,6 +185,8 @@ export default async function DashboardPage({ searchParams }: Props) {
 
       <div className="dash-grid">
         <div className="dash-col">
+          <StandupActivityHeatmap calls={team ? calls.filter((c) => empById.get(c.employee_id)?.team === team) : calls} asOfDate={date} />
+
           <section className="panel" aria-labelledby="attention-h">
             <div className="panel-head">
               <h2 id="attention-h">Needs attention</h2>
@@ -309,7 +329,7 @@ export default async function DashboardPage({ searchParams }: Props) {
         </div>
       </div>
 
-      <section className="panel" style={{ marginTop: 24 }} aria-labelledby="graph-h">
+      <section className="panel" aria-labelledby="graph-h">
         <div className="panel-head">
           <h2 id="graph-h">Who is waiting on whom</h2>
           <ActionLink variant="meta" arrow="right" href={`/dependencies?date=${date}`} selfDescribing>
@@ -321,7 +341,7 @@ export default async function DashboardPage({ searchParams }: Props) {
       </section>
 
       {recurring.length > 0 ? (
-        <section className="panel" style={{ marginTop: 24 }} aria-labelledby="recurring-h">
+        <section className="panel" aria-labelledby="recurring-h">
           <div className="panel-head">
             <h2 id="recurring-h">Blockers that keep coming back</h2>
             <span className="count">{recurring.length}</span>
@@ -352,6 +372,7 @@ export default async function DashboardPage({ searchParams }: Props) {
           </DataTableContainer>
         </section>
       ) : null}
+      </div>
     </>
   );
 }
