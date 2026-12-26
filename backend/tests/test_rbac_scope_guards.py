@@ -222,6 +222,28 @@ def test_quality_endpoint_scopes_reviews_and_corrections_to_visible_employees(rb
 
 def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
     client = rbac_env["client"]
+
+    # Manager (scope=all) can create a speaker-specific alias for a Frontend speaker
+    _login(client, "em.platform@technova.example", "mgr-eng")
+    mgr_fe_alias = client.post(
+        "/api/aliases",
+        json={"alias": "SnehaFE", "employee_id": rbac_env["fe_dev_2"], "speaker_id": rbac_env["fe_dev"]},
+    )
+    assert mgr_fe_alias.status_code == 201
+    assert mgr_fe_alias.json() == {
+        "alias": "SnehaFE",
+        "employee_id": rbac_env["fe_dev_2"],
+        "speaker_id": rbac_env["fe_dev"],
+    }
+
+    # Manager (scope=all) can also create a global alias (speaker_id=None)
+    mgr_global = client.post(
+        "/api/aliases",
+        json={"alias": "KiranGlobal", "employee_id": rbac_env["be_dev"], "speaker_id": None},
+    )
+    assert mgr_global.status_code == 201
+    assert mgr_global.json() == {"alias": "KiranGlobal", "employee_id": rbac_env["be_dev"], "speaker_id": None}
+
     _login(client, "rahul.sharma@technova.example", "lead-be")
 
     # Out-of-scope speaker_id (Frontend employee) -> 404
@@ -230,6 +252,13 @@ def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
         json={"alias": "KP", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["fe_dev"]},
     )
     assert out_of_scope_speaker.status_code == 404
+
+    # Cannot overwrite manager's existing alias for an out-of-scope speaker -> 404 and DB unchanged
+    overwrite_attempt = client.post(
+        "/api/aliases",
+        json={"alias": "SnehaFE", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["fe_dev"]},
+    )
+    assert overwrite_attempt.status_code == 404
 
     # Nonexistent speaker_id -> 404 (not unhandled 500 IntegrityError)
     missing_speaker = client.post(
@@ -245,6 +274,20 @@ def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
     )
     assert out_of_scope_emp.status_code == 404
 
+    # Global alias (speaker_id=None) is forbidden for team-scoped roles -> 403
+    global_alias = client.post(
+        "/api/aliases",
+        json={"alias": "Kiran", "employee_id": rbac_env["be_dev"], "speaker_id": None},
+    )
+    assert global_alias.status_code == 403
+
+    # Whitespace-only alias is rejected -> 422
+    blank_alias = client.post(
+        "/api/aliases",
+        json={"alias": "   ", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["be_lead"]},
+    )
+    assert blank_alias.status_code == 422
+
     # In-scope employee_id and in-scope speaker_id -> 201
     in_scope = client.post(
         "/api/aliases",
@@ -253,13 +296,17 @@ def test_add_alias_validates_speaker_id_scope_and_existence(rbac_env):
     assert in_scope.status_code == 201
     assert in_scope.json() == {"alias": "KP", "employee_id": rbac_env["be_dev"], "speaker_id": rbac_env["be_lead"]}
 
-    # Global alias (speaker_id=None) for in-scope employee -> 201
-    global_alias = client.post(
-        "/api/aliases",
-        json={"alias": "Kiran", "employee_id": rbac_env["be_dev"], "speaker_id": None},
-    )
-    assert global_alias.status_code == 201
-    assert global_alias.json() == {"alias": "Kiran", "employee_id": rbac_env["be_dev"], "speaker_id": None}
+    # Verify DB state: manager's out-of-scope alias intact, rejected team_lead aliases absent
+    conn = connect(rbac_env["db_path"])
+    try:
+        fe_row = conn.execute(
+            "SELECT employee_id FROM person_aliases WHERE alias = 'SnehaFE' AND speaker_id = ?",
+            (rbac_env["fe_dev"],),
+        ).fetchone()
+        assert fe_row is not None and int(fe_row["employee_id"]) == rbac_env["fe_dev_2"]
+        assert conn.execute("SELECT 1 FROM person_aliases WHERE alias = 'Kiran'").fetchone() is None
+    finally:
+        conn.close()
 
 
 def test_patch_employee_enforces_scope_for_team_scoped_managers(rbac_env):
