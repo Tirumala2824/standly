@@ -3,6 +3,7 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 import type { VoiceProviderMode } from "@standly/voice";
 import type { AgentState } from "@/lib/types";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 
 const BAR_COUNT = 56;
 
@@ -51,6 +52,7 @@ export default function VoiceDeck({
   onReadToggle: () => void;
 }) {
   const level = useSyncExternalStore(subscribeLevel, getLevel, getLevel);
+  const reducedMotion = useReducedMotion();
   const statusLabel: Record<AgentState, string> = {
     idle: "Standby",
     connecting: "Connecting mic…",
@@ -62,7 +64,12 @@ export default function VoiceDeck({
   };
 
   return (
-    <aside className="deck-card" data-state={state} aria-label="Voice line">
+    <aside
+      className="deck-card"
+      data-state={state}
+      data-reduced-motion={reducedMotion ? "true" : undefined}
+      aria-label="Voice line"
+    >
       <div className="deck-top">
         <div className="deck-status-row">
           <span className="deck-status" role="status" aria-live="polite" aria-atomic="true">
@@ -91,16 +98,22 @@ export default function VoiceDeck({
         </button>
       </div>
 
-      <div className="eq-stage" data-state={state} role="img" aria-label={`Voice line: ${statusLabel[state]}`}>
+      <div
+        className="eq-stage"
+        data-state={state}
+        data-reduced-motion={reducedMotion ? "true" : undefined}
+        role="img"
+        aria-label={`Voice line: ${statusLabel[state]}`}
+      >
         {RESTING.map((rest, i) => {
           const centre = 1 - Math.abs(i - (BAR_COUNT - 1) / 2) / (BAR_COUNT / 2);
           const h =
-            state === "listening"
+            !reducedMotion && state === "listening"
               ? Math.max(0.04, Math.min(0.96, rest * 0.6 + level * (0.35 + 0.6 * centre)))
               : rest;
           const style = {
             "--h": h.toFixed(3),
-            "--peak": PEAKS[i].toFixed(3),
+            "--peak": (reducedMotion ? rest : PEAKS[i]).toFixed(3),
             "--d": `${(i * 53) % 640}ms`,
           } as CSSProperties;
           return <span key={i} className="eq-bar" style={style} />;
@@ -146,32 +159,21 @@ export default function VoiceDeck({
       </div>
 
       {onProviderModeChange && onAutoSpeakChange ? (
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 8,
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingTop: 8,
-            borderTop: "1px solid var(--line, rgba(24,24,27,0.1))",
-            fontSize: 12,
-          }}
-        >
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <div className="deck-controls">
+          <label className="deck-control-label">
             <span>Voice engine</span>
             <select
               aria-label="Voice provider mode"
+              className="deck-select"
               value={providerMode}
               onChange={(ev) => onProviderModeChange(ev.target.value as VoiceProviderMode)}
-              style={{ fontSize: 12, padding: "2px 6px" }}
             >
               <option value="auto">Auto (Server + Browser fallback)</option>
               <option value="browser">Browser local</option>
               <option value="server">Server API (PII-redacted)</option>
             </select>
           </label>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+          <label className="deck-control-label deck-control-label--check">
             <input
               type="checkbox"
               checked={autoSpeak}
@@ -179,7 +181,7 @@ export default function VoiceDeck({
             />
             <span>Spoken replies</span>
           </label>
-          <span style={{ opacity: 0.72 }}>PII redacted · mic active only while listening</span>
+          <span className="deck-footnote">PII redacted · mic active only while listening</span>
         </div>
       ) : null}
     </aside>

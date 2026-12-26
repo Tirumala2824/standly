@@ -6,6 +6,7 @@ import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ResolvedRole } from "@/lib/rbac";
 import type { AccountView } from "@/lib/types";
 import { RoleTag, Tag } from "./Tags";
+import VizTooltip from "./VizTooltip";
 
 export default function AccountManager({
   accounts,
@@ -247,15 +248,30 @@ export default function AccountManager({
                         Reset passcode
                       </button>
                       {a.active ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          disabled={rowBusy === a.id || isSelf}
-                          title={isSelf ? "Cannot deactivate your own account" : undefined}
-                          onClick={() => void onDeactivate(a.id)}
-                        >
-                          Deactivate
-                        </button>
+                        isSelf ? (
+                          <VizTooltip content="Cannot deactivate your own account">
+                            {(triggerProps) => (
+                              <button
+                                type="button"
+                                className="btn btn-ghost"
+                                aria-disabled="true"
+                                onClick={(ev) => ev.preventDefault()}
+                                {...triggerProps}
+                              >
+                                Deactivate
+                              </button>
+                            )}
+                          </VizTooltip>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={rowBusy === a.id}
+                            onClick={() => void onDeactivate(a.id)}
+                          >
+                            Deactivate
+                          </button>
+                        )
                       ) : (
                         <button
                           type="button"
