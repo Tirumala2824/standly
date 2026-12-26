@@ -258,37 +258,44 @@ export function RollingSeriesStrip({
             ) : null}
           </div>
 
-          <table className="sr-only">
-            <caption>{title} data by {series.granularity}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{series.granularity === "hour" ? "Hour" : "Day"}</th>
-                {series.segments.map((seg) => (
-                  <th key={seg.key} scope="col">{seg.label}</th>
-                ))}
-                <th scope="col">Total</th>
-                {includeDurationColumn ? <th scope="col">Avg duration</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {series.buckets.map((bucket) => (
-                <tr key={bucket.key}>
-                  <th scope="row">{bucket.label}</th>
+          <div
+            className="table-scroll sr-only"
+            tabIndex={0}
+            role="region"
+            aria-label={`${title} data by ${series.granularity}`}
+          >
+            <table className="sr-only">
+              <caption>{title} data by {series.granularity}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{series.granularity === "hour" ? "Hour" : "Day"}</th>
                   {series.segments.map((seg) => (
-                    <td key={seg.key}>{bucket.counts[seg.key] ?? 0}</td>
+                    <th key={seg.key} scope="col">{seg.label}</th>
                   ))}
-                  <td>{bucket.total}</td>
-                  {includeDurationColumn ? (
-                    <td>
-                      {bucket.avgDurationSeconds !== null
-                        ? `${bucket.avgDurationSeconds}s`
-                        : "—"}
-                    </td>
-                  ) : null}
+                  <th scope="col">Total</th>
+                  {includeDurationColumn ? <th scope="col">Avg duration</th> : null}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {series.buckets.map((bucket) => (
+                  <tr key={bucket.key}>
+                    <th scope="row">{bucket.label}</th>
+                    {series.segments.map((seg) => (
+                      <td key={seg.key}>{bucket.counts[seg.key] ?? 0}</td>
+                    ))}
+                    <td>{bucket.total}</td>
+                    {includeDurationColumn ? (
+                      <td>
+                        {bucket.avgDurationSeconds !== null
+                          ? `${bucket.avgDurationSeconds}s`
+                          : "—"}
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </section>
