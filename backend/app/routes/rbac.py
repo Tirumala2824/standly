@@ -54,6 +54,7 @@ def create_role(
         ),
     )
     conn.commit()
+    rbac.invalidate_policy_cache(conn)
     created = rbac.resolve_role(conn, role_id)
     return {"role": created, "roles": rbac.resolve_all_roles(conn)}
 
@@ -69,6 +70,7 @@ def delete_role(
     rbac.validate_role_deletion(conn, role_id)
     conn.execute("DELETE FROM roles WHERE id = ?", (role_id,))
     conn.commit()
+    rbac.invalidate_policy_cache(conn)
     return {"deleted": role_id, "roles": rbac.resolve_all_roles(conn)}
 
 
