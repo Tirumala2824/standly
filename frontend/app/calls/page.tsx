@@ -7,6 +7,7 @@ import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
+import Sparkline from "@/components/Sparkline";
 import SyncCallsButton from "@/components/SyncCallsButton";
 import { Tag, callTone } from "@/components/Tags";
 import { getJSON, getJSONOr } from "@/lib/api";
@@ -14,6 +15,7 @@ import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { SOURCE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
+import { bucketCallsByDate } from "@/lib/series";
 import { getAppContext } from "@/lib/server";
 import type { CallRecord, Employee } from "@/lib/types";
 
@@ -46,6 +48,10 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
   const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
   const canCall = hasPermission(session.permissions, "calls:initiate");
+  const { volume: callVolumeSeries, avgDuration: callDurationSeries } = bucketCallsByDate(shown);
+  const showCallTrends = callVolumeSeries.length >= 2 || callDurationSeries.length >= 2;
+  const latestVolume = callVolumeSeries[callVolumeSeries.length - 1];
+  const latestDuration = callDurationSeries[callDurationSeries.length - 1];
 
   return (
     <>
@@ -76,6 +82,44 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               active: s === source,
             }))}
           />
+          {showCallTrends ? (
+            <section className="trend-strip" aria-label="Call volume and duration trends">
+              {callVolumeSeries.length >= 2 && latestVolume ? (
+                <div className="trend-metric">
+                  <div>
+                    <span className="trend-metric-label">Daily call volume</span>
+                    <span className="trend-metric-value">
+                      {latestVolume.value} <small>latest day</small>
+                    </span>
+                  </div>
+                  <Sparkline
+                    points={callVolumeSeries}
+                    label="Daily call volume"
+                    unit="calls"
+                    tone="ink"
+                    showSpan
+                  />
+                </div>
+              ) : null}
+              {callDurationSeries.length >= 2 && latestDuration ? (
+                <div className="trend-metric">
+                  <div>
+                    <span className="trend-metric-label">Avg call duration</span>
+                    <span className="trend-metric-value">
+                      {latestDuration.value}s <small>latest day</small>
+                    </span>
+                  </div>
+                  <Sparkline
+                    points={callDurationSeries}
+                    label="Average call duration"
+                    unit="s"
+                    tone="ink"
+                    showSpan
+                  />
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           <section className="panel">
             {shown.length === 0 ? (
               <div className="empty-box">No calls here yet.</div>

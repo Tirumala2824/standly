@@ -5,11 +5,13 @@ import DependencyGraph from "@/components/DependencyGraph";
 import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import Sparkline from "@/components/Sparkline";
 import { Tag, severityTone } from "@/components/Tags";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
+import { bucketEvidenceByDate } from "@/lib/series";
 import { getAppContext, isIsoDate } from "@/lib/server";
 import type { DependencyGraphData, Insight, UpdateRow } from "@/lib/types";
 
@@ -88,6 +90,15 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
                   <article key={i.id} className="insight-card" data-severity={i.severity}>
                     <div className="insight-top">
                       <Tag tone={severityTone(i.severity)}>{i.days_reported} days</Tag>
+                      <Sparkline
+                        points={bucketEvidenceByDate(i.evidence)}
+                        label={`Recurrence for ${i.employees[0] ?? "blocker"}`}
+                        unit="reports"
+                        tone={i.severity === "high" ? "neg" : "warn"}
+                        variant="bars"
+                        width={36}
+                        height={14}
+                      />
                       <span>since {formatShortDate(i.first_seen ?? null)}</span>
                       <StateChip state={i.state} />
                     </div>
