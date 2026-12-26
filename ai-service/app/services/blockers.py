@@ -10,25 +10,44 @@ from .text import overlap, tokens
 CLUSTER_THRESHOLD = 0.5
 
 
+def _is_sorted_by_date_id(updates: list[dict[str, Any]]) -> bool:
+    for idx in range(len(updates) - 1):
+        cur = updates[idx]
+        nxt = updates[idx + 1]
+        if (cur["update_date"], cur["id"]) > (nxt["update_date"], nxt["id"]):
+            return False
+    return True
+
+
 def recurring(
     updates: list[dict[str, Any]],
     names: dict[int, str],
     min_days: int = 2,
+    already_sorted: bool = False,
 ) -> list[dict[str, Any]]:
     if not updates:
         return []
-    latest_by_emp: dict[int, str] = {}
-    for u in updates:
-        eid = int(u["employee_id"])
-        latest_by_emp[eid] = max(latest_by_emp.get(eid, ""), u["update_date"])
+    ordered = (
+        updates
+        if already_sorted or _is_sorted_by_date_id(updates)
+        else sorted(updates, key=lambda r: (r["update_date"], r["id"]))
+    )
 
-    by_employee: dict[int, list[tuple[str, int, str, frozenset[str]]]] = defaultdict(list)
-    for u in sorted(updates, key=lambda r: (r["update_date"], r["id"])):
+    latest_by_emp: dict[int, str] = {}
+    by_employee: dict[int, list[tuple[str, int, str, frozenset[str], int | None]]] = defaultdict(list)
+    for u in ordered:
         eid = int(u["employee_id"])
-        for text in u.get("blockers", []):
+        udate = u["update_date"]
+        latest_by_emp[eid] = udate
+        raw_blockers = u.get("blockers")
+        if not raw_blockers:
+            continue
+        uid = int(u["id"])
+        call_id = u.get("call_id")
+        for text in raw_blockers:
             toks = tokens(text)
             if toks:
-                by_employee[eid].append((u["update_date"], int(u["id"]), text, toks))
+                by_employee[eid].append((udate, uid, text, toks, call_id))
 
     out: list[dict[str, Any]] = []
     for emp_id, items in by_employee.items():
@@ -46,6 +65,14 @@ def recurring(
             if len(dates) < min_days:
                 continue
             span = (date.fromisoformat(dates[-1]) - date.fromisoformat(dates[0])).days + 1
+            quotes = [
+                (
+                    {"update_id": i[1], "call_id": i[4], "quote": i[2]}
+                    if i[4] is not None
+                    else {"update_id": i[1], "quote": i[2]}
+                )
+                for i in cluster["items"]
+            ]
             out.append(
                 {
                     "employee_id": emp_id,
@@ -59,7 +86,7 @@ def recurring(
                     "unresolved": dates[-1] == latest_by_emp.get(emp_id),
                     "update_ids": [i[1] for i in cluster["items"]],
                     "first_update_id": cluster["items"][0][1],
-                    "quotes": [{"update_id": i[1], "quote": i[2]} for i in cluster["items"]],
+                    "quotes": quotes,
                     "severity": "high" if len(dates) >= 3 else "medium",
                 }
             )

@@ -44,7 +44,8 @@ class BlockerClusteringSkill(Skill):
             raise SkillError("updates (list) and names (object mapping id->name) are required")
         names = {int(k): str(v) for k, v in names_raw.items()}
         min_days = int(payload.get("min_days") or (config or {}).get("min_days", 2))
-        clusters = blockers.recurring(updates, names, min_days=min_days)
+        already_sorted = bool(payload.get("already_sorted", False))
+        clusters = blockers.recurring(updates, names, min_days=min_days, already_sorted=already_sorted)
         return {
             "clusters": clusters,
             "unresolved_count": sum(1 for c in clusters if c["unresolved"]),

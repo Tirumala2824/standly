@@ -7,7 +7,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 use standly_domain::{
-    AddAliasRequest, AliasResponse, AppError, DependencyGraphData, Insight,
+    AddAliasRequest, AliasResponse, AppError, Commitment, DependencyGraphData, Insight,
     InsightReviewCreatedResponse, InsightReviewRequest, SkillExecuteRequest,
 };
 use std::collections::{HashMap, HashSet};
@@ -30,104 +30,133 @@ struct AsOfQuery {
     as_of: Option<String>,
 }
 
+const DEPENDENCY_WINDOW_DAYS: i64 = 3;
+
 pub async fn compute_scoped_insights(
     state: &AppState,
     as_of: &str,
     allowed_names: &HashSet<String>,
     allowed_ids: &HashSet<i64>,
 ) -> AppResult<Vec<Insight>> {
-    let (updates_json, names_map) =
-        standly_storage::updates::list_updates_for_ai(&state.pool, as_of).await?;
+    compute_scoped_insights_with_commitments(state, as_of, allowed_names, allowed_ids, None).await
+}
+
+pub async fn compute_scoped_insights_with_commitments(
+    state: &AppState,
+    as_of: &str,
+    allowed_names: &HashSet<String>,
+    allowed_ids: &HashSet<i64>,
+    prefetched_commits: Option<Vec<Commitment>>,
+) -> AppResult<Vec<Insight>> {
+    let names_map = standly_storage::updates::list_employee_names(&state.pool).await?;
+    let dep_updates = standly_storage::updates::list_latest_updates_for_dependencies(
+        &state.pool,
+        as_of,
+        DEPENDENCY_WINDOW_DAYS,
+    )
+    .await?;
+    let blocker_updates =
+        standly_storage::updates::list_blocker_history_for_ai(&state.pool, as_of).await?;
 
     let mut candidates: Vec<Insight> = Vec::new();
 
-    let mut dep_input = HashMap::new();
-    dep_input.insert("updates".into(), Value::Array(updates_json.clone()));
-    dep_input.insert(
-        "names".into(),
-        Value::Object(names_map.clone().into_iter().collect()),
-    );
-    dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
-    match state
-        .ai
-        .execute_skill(
-            "dependency-detection",
-            &SkillExecuteRequest {
-                input: dep_input,
-                config: None,
-                context: None,
-            },
-        )
-        .await
-    {
-        Ok(dep_res) => {
-            if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
-                        candidates.push(ins);
+    if !dep_updates.is_empty() {
+        let mut dep_input = HashMap::new();
+        dep_input.insert("updates".into(), Value::Array(dep_updates));
+        dep_input.insert(
+            "names".into(),
+            Value::Object(names_map.clone().into_iter().collect()),
+        );
+        dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
+        match state
+            .ai
+            .execute_skill(
+                "dependency-detection",
+                &SkillExecuteRequest {
+                    input: dep_input,
+                    config: None,
+                    context: None,
+                },
+            )
+            .await
+        {
+            Ok(dep_res) => {
+                if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
+                            candidates.push(ins);
+                        }
                     }
                 }
             }
-        }
-        Err(err) => {
-            tracing::warn!(
-                route = "compute_scoped_insights",
-                skill = "dependency-detection",
-                as_of = %as_of,
-                error = %err,
-                "ai-service skill execution failed; skipping dependency insights"
-            );
+            Err(err) => {
+                tracing::warn!(
+                    route = "compute_scoped_insights",
+                    skill = "dependency-detection",
+                    as_of = %as_of,
+                    error = %err,
+                    "ai-service skill execution failed; skipping dependency insights"
+                );
+            }
         }
     }
 
-    let mut blk_input = HashMap::new();
-    blk_input.insert("updates".into(), Value::Array(updates_json));
-    blk_input.insert(
-        "names".into(),
-        Value::Object(names_map.into_iter().collect()),
-    );
-    match state
-        .ai
-        .execute_skill(
-            "blocker-clustering",
-            &SkillExecuteRequest {
-                input: blk_input,
-                config: None,
-                context: None,
-            },
-        )
-        .await
-    {
-        Ok(blk_res) => {
-            if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
-                for rb in arr {
-                    if let Some(ins) =
-                        standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
-                    {
-                        candidates.push(ins);
+    if !blocker_updates.is_empty() {
+        let mut blk_input = HashMap::new();
+        blk_input.insert("updates".into(), Value::Array(blocker_updates));
+        blk_input.insert(
+            "names".into(),
+            Value::Object(names_map.into_iter().collect()),
+        );
+        blk_input.insert("already_sorted".into(), Value::Bool(true));
+        match state
+            .ai
+            .execute_skill(
+                "blocker-clustering",
+                &SkillExecuteRequest {
+                    input: blk_input,
+                    config: None,
+                    context: None,
+                },
+            )
+            .await
+        {
+            Ok(blk_res) => {
+                if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
+                    for rb in arr {
+                        if let Some(ins) =
+                            standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
+                        {
+                            candidates.push(ins);
+                        }
                     }
                 }
             }
-        }
-        Err(err) => {
-            tracing::warn!(
-                route = "compute_scoped_insights",
-                skill = "blocker-clustering",
-                as_of = %as_of,
-                error = %err,
-                "ai-service skill execution failed; skipping recurring blocker insights"
-            );
+            Err(err) => {
+                tracing::warn!(
+                    route = "compute_scoped_insights",
+                    skill = "blocker-clustering",
+                    as_of = %as_of,
+                    error = %err,
+                    "ai-service skill execution failed; skipping recurring blocker insights"
+                );
+            }
         }
     }
 
-    let commits = standly_storage::commitments::fetch_commitments(
-        &state.pool,
-        as_of,
-        allowed_ids,
-        None,
-        false,
-    )
-    .await?;
+    let commits = match prefetched_commits {
+        Some(c) => c,
+        None => {
+            standly_storage::commitments::fetch_commitments(
+                &state.pool,
+                as_of,
+                allowed_ids,
+                None,
+                false,
+            )
+            .await?
+        }
+    };
     candidates.extend(standly_storage::insights::delayed_commitment_insights(
         commits,
     ));
@@ -228,8 +257,21 @@ async fn dependency_graph(
 ) -> AppResult<Json<DependencyGraphData>> {
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let day = q.as_of.unwrap_or_else(|| state.config.today_ist());
-    let (updates_json, names_map) =
-        standly_storage::updates::list_updates_for_ai(&state.pool, &day).await?;
+    let names_map = standly_storage::updates::list_employee_names(&state.pool).await?;
+    let updates_json = standly_storage::updates::list_latest_updates_for_dependencies(
+        &state.pool,
+        &day,
+        DEPENDENCY_WINDOW_DAYS,
+    )
+    .await?;
+    if updates_json.is_empty() {
+        return Ok(Json(DependencyGraphData {
+            as_of: day,
+            nodes: vec![],
+            edges: vec![],
+            promises: vec![],
+        }));
+    }
 
     let mut dep_input = HashMap::new();
     dep_input.insert("updates".into(), Value::Array(updates_json));

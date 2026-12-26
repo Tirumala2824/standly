@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use crate::auth::rbac::{ApiAuthUser, AuthUser};
 use crate::error::AppResult;
-use crate::routes::insights::compute_scoped_insights;
+use crate::routes::insights::compute_scoped_insights_with_commitments;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -66,8 +66,17 @@ async fn build_daily_report(
     day: &str,
     team: Option<&str>,
 ) -> AppResult<DailyReport> {
-    let ctx = standly_storage::reports::load_report_context(&state.pool, user, day, team).await?;
-    let insights = compute_scoped_insights(state, day, &ctx.allowed_names, &ctx.scoped_ids).await?;
+    let mut ctx =
+        standly_storage::reports::load_report_context(&state.pool, user, day, team).await?;
+    let commits = std::mem::take(&mut ctx.commits);
+    let insights = compute_scoped_insights_with_commitments(
+        state,
+        day,
+        &ctx.allowed_names,
+        &ctx.scoped_ids,
+        Some(commits),
+    )
+    .await?;
     Ok(standly_storage::reports::assemble_daily_report(
         day, team, ctx, insights,
     ))

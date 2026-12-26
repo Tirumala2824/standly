@@ -17,7 +17,7 @@ pub async fn fetch_commitments(
     include_events: bool,
 ) -> AppResult<Vec<Commitment>> {
     let rows = sqlx::query(
-        "SELECT c.*, e.name AS employee_name, u.update_date AS source_date
+        "SELECT c.*, e.name AS employee_name, u.update_date AS source_date, u.call_id AS source_call_id
          FROM commitments c
          JOIN employees e ON e.id = c.employee_id
          LEFT JOIN updates u ON u.id = c.source_update_id
@@ -87,6 +87,7 @@ pub async fn fetch_commitments(
             verification_label,
             blocker: r.get("blocker"),
             source_update_id: r.get("source_update_id"),
+            source_call_id: r.get("source_call_id"),
             source_date: r.get("source_date"),
             events,
         });
