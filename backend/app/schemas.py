@@ -170,6 +170,14 @@ class AliasIn(BaseModel):
     employee_id: int
     speaker_id: int | None = None
 
+    @field_validator("alias")
+    @classmethod
+    def _strip_non_empty_alias(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 2:
+            raise ValueError("alias must contain at least 2 non-whitespace characters")
+        return cleaned
+
 
 class PromiseStateIn(BaseModel):
     state: Literal["open", "delivered", "cancelled"]

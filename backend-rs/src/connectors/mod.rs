@@ -2,42 +2,14 @@ pub mod builtins;
 pub mod crypto;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConnectorFieldSpec {
-    pub key: String,
-    pub label: String,
-    pub required: bool,
-    pub placeholder: String,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ConnectorCatalogItem {
-    pub kind: String,
-    pub display_name: String,
-    pub description: String,
-    pub config_fields: Vec<ConnectorFieldSpec>,
-    pub secret_fields: Vec<ConnectorFieldSpec>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ConnectorTestResult {
-    pub ok: bool,
-    pub message: String,
-    pub latency_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ConnectorDispatchResult {
-    pub delivered: bool,
-    pub status_code: Option<u16>,
-    pub message: String,
-}
+pub use standly_domain::{
+    ConnectorCatalogEntry as ConnectorCatalogItem, ConnectorCatalogField as ConnectorFieldSpec,
+    ConnectorDispatchResult, ConnectorTestResult,
+};
 
 #[async_trait]
 pub trait Connector: Send + Sync {

@@ -1,18 +1,9 @@
-[package]
-name = "standly-api"
-version = "1.0.0"
-edition = "2021"
-description = "Standly production primary API service (Axum + Tokio + SQLx)"
+[workspace]
+members = [".", "crates/standly-domain", "crates/standly-storage"]
+default-members = [".", "crates/standly-domain", "crates/standly-storage"]
+resolver = "2"
 
-[lib]
-name = "standly_api"
-path = "src/lib.rs"
-
-[[bin]]
-name = "standly-api"
-path = "src/main.rs"
-
-[dependencies]
+[workspace.dependencies]
 argon2 = "0.5"
 async-trait = "0.1"
 axum = { version = "0.7", features = ["macros"] }
@@ -37,9 +28,57 @@ tower-http = { version = "0.5", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 url = "2"
+utoipa = { version = "5", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v4"] }
+
+[package]
+name = "standly-api"
+version = "1.0.0"
+edition = "2021"
+description = "Standly production primary API service (Axum + Tokio + SQLx)"
+
+[lib]
+name = "standly_api"
+path = "src/lib.rs"
+
+[[bin]]
+name = "standly-api"
+path = "src/main.rs"
+
+[[bin]]
+name = "export-openapi"
+path = "src/bin/export_openapi.rs"
+
+[dependencies]
+async-trait = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+chacha20poly1305 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+hex = { workspace = true }
+hmac = { workspace = true }
+rand = { workspace = true }
+regex = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+standly-domain = { path = "crates/standly-domain" }
+standly-storage = { path = "crates/standly-storage" }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
+utoipa = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 http-body-util = "0.1"
+scrypt = { workspace = true }
 tempfile = "3"
 tower = { version = "0.4", features = ["util"] }

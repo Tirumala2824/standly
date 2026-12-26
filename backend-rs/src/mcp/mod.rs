@@ -4,8 +4,9 @@ pub mod protocol;
 pub mod schema;
 pub mod security;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use standly_domain::{McpToolApprovalView, McpToolView};
 
 #[derive(Debug, thiserror::Error)]
 pub enum McpError {
@@ -36,31 +37,4 @@ pub enum McpError {
         request_id: Value,
         cancelled_notified: bool,
     },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpToolView {
-    pub tool_name: String,
-    pub description: String,
-    pub input_schema: Value,
-    pub required_permission: String,
-    pub requires_approval: bool,
-    pub enabled: bool,
-    pub discovered_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpToolApprovalView {
-    pub id: String,
-    pub connector_id: String,
-    pub tool_name: String,
-    pub arguments: Value,
-    pub requested_by: String,
-    pub requested_by_account_id: String,
-    pub status: String,
-    pub decided_by: Option<String>,
-    pub decided_at: Option<String>,
-    pub decision_note: Option<String>,
-    pub created_at: String,
 }

@@ -3,10 +3,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use serde::Deserialize;
-use serde_json::{json, Value};
+use standly_domain::{SkillExecuteRequest, SkillListResponse, SkillMetadata, SkillRunResult};
 
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::ApiAuthUser;
 use crate::db::audit_log;
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -18,43 +17,31 @@ pub fn router() -> Router<AppState> {
         .route("/api/skills/:skill_id/run", post(run_skill))
 }
 
-async fn list_skills(State(state): State<AppState>, _user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_skills(
+    State(state): State<AppState>,
+    _user: ApiAuthUser,
+) -> AppResult<Json<SkillListResponse>> {
     let skills = state.ai.list_skills().await?;
-    Ok(Json(json!({ "skills": skills })))
+    Ok(Json(SkillListResponse { skills }))
 }
 
 async fn describe_skill(
     State(state): State<AppState>,
-    _user: AuthUser,
+    _user: ApiAuthUser,
     Path(skill_id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<SkillMetadata>> {
     let skill = state.ai.describe_skill(&skill_id).await?;
     Ok(Json(skill))
 }
 
-#[derive(Debug, Deserialize)]
-struct RunSkillIn {
-    #[serde(default)]
-    input: Value,
-    config: Option<Value>,
-}
-
 async fn run_skill(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(skill_id): Path<String>,
-    Json(body): Json<RunSkillIn>,
-) -> AppResult<Json<Value>> {
+    Json(body): Json<SkillExecuteRequest>,
+) -> AppResult<Json<SkillRunResult>> {
     user.require_permission("skills:run")?;
-    let input = if body.input.is_null() {
-        json!({})
-    } else {
-        body.input
-    };
-    let result = state
-        .ai
-        .execute_skill(&skill_id, input, body.config)
-        .await?;
+    let result = state.ai.execute_skill(&skill_id, &body).await?;
     audit_log(
         &state.pool,
         &user.name,
@@ -64,5 +51,5 @@ async fn run_skill(
         None,
     )
     .await;
-    Ok(Json(result))
+    Ok(Json(SkillRunResult::from(result)))
 }
