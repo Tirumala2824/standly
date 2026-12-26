@@ -4,10 +4,12 @@ FROM python:3.12-slim AS builder
 WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
+COPY ai-service/requirements.txt ./ai-service/requirements.txt
+RUN pip install --no-cache-dir -r ./ai-service/requirements.txt
 COPY packages ./packages
 COPY ai-service/pyproject.toml ./ai-service/pyproject.toml
 COPY ai-service/app ./ai-service/app
-RUN pip install --no-cache-dir \
+RUN pip install --no-cache-dir --no-deps \
     ./packages/standly-core \
     ./packages/standly-extensions \
     ./packages/standly-mcp \
