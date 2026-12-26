@@ -987,3 +987,76 @@ pub struct DeletionRequestResponse {
     pub status: String,
     pub detail: String,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeatmapRange {
+    Today,
+    Week,
+    Month,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeatmapMetric {
+    Calls,
+    Updates,
+    Blockers,
+    CallingWindows,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeatmapGranularity {
+    Hourly,
+    DateOnlySeed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DataProvenance {
+    Live,
+    Simulated,
+    Seed,
+    Mixed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HeatmapDayRow {
+    pub day_of_week: u8,
+    pub day_label: String,
+    pub hours: Vec<i64>,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HeatmapDailyTotal {
+    pub date: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HeatmapDateBounds {
+    pub earliest: Option<String>,
+    pub latest: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HeatmapResponse {
+    pub range: HeatmapRange,
+    pub metric: HeatmapMetric,
+    pub as_of: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub timezone: String,
+    pub team_filter: Option<String>,
+    pub granularity: HeatmapGranularity,
+    pub data_provenance: DataProvenance,
+    pub total_count: i64,
+    pub max_bucket: i64,
+    pub matrix: Vec<HeatmapDayRow>,
+    pub daily_totals: Vec<HeatmapDailyTotal>,
+    pub available_date_bounds: HeatmapDateBounds,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance_notice: Option<String>,
+}

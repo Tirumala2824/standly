@@ -8,12 +8,13 @@ import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
+import TimeRangeToggle from "@/components/TimeRangeToggle";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
+import { TIME_RANGE_LABELS, getAppContext, isIsoDate, parseTimeRange, shiftDate } from "@/lib/server";
+import type { Action, DailyReport, DependencyGraphData, Employee, HeatmapResponse, MetaSummary, TimelineEvent } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export const metadata: Metadata = {
   title: "Today | Standly",
 };
 
-type Props = { searchParams: Promise<{ date?: string; team?: string }> };
+type Props = { searchParams: Promise<{ date?: string; team?: string; range?: string }> };
 
 function pct(n: number, d: number) {
   return d > 0 ? `${Math.round((n / d) * 100)}%` : "0%";
@@ -33,15 +34,18 @@ export default async function DashboardPage({ searchParams }: Props) {
   const { status, today } = await getAppContext(cookieHeader);
   const date = isIsoDate(sp.date) ? sp.date : today;
   const team = sp.team?.trim() || "";
+  const range = parseTimeRange(sp.range, "today");
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
+  const heatmapQ = `range=${encodeURIComponent(range)}&as_of=${encodeURIComponent(date)}&metric=updates${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
+  const [report, actions, graph, timeline, meta, employees, heatmap] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
     getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
+    getJSONOr<HeatmapResponse | null>(`/api/analytics/heatmap?${heatmapQ}`, cookieHeader, null),
   ]);
 
   const canReview = hasPermission(session.permissions, "commitments:verify");
@@ -90,11 +94,17 @@ export default async function DashboardPage({ searchParams }: Props) {
           </p>
         </div>
         <div className="head-controls no-print">
+          <TimeRangeToggle
+            basePath="/"
+            activeRange={range}
+            preserveParams={{ date: sp.date, team: team || undefined }}
+            inline
+          />
           <nav className="date-tabs" aria-label="Day">
             {dayDates.map((d) => (
               <Link
                 key={d}
-                href={`/?date=${d}${team ? `&team=${encodeURIComponent(team)}` : ""}`}
+                href={`/?date=${d}${sp.range ? `&range=${encodeURIComponent(range)}` : ""}${team ? `&team=${encodeURIComponent(team)}` : ""}`}
                 className={`date-tab${d === date ? " active" : ""}`}
                 aria-current={d === date ? "date" : undefined}
               >
@@ -104,6 +114,7 @@ export default async function DashboardPage({ searchParams }: Props) {
           </nav>
           <form method="get" action="/">
             <input type="hidden" name="date" value={date} />
+            <input type="hidden" name="range" value={range} />
             <label className="sr-only" htmlFor="team">Team</label>
             <select id="team" name="team" className="team-select" defaultValue={team}>
               <option value="">All teams</option>
@@ -115,6 +126,16 @@ export default async function DashboardPage({ searchParams }: Props) {
           </form>
         </div>
       </header>
+
+      {heatmap && (range !== "today" || heatmap.provenance_notice) ? (
+        <div className="callout-dashed" role="status" style={{ marginBottom: 24 }}>
+          <strong>{TIME_RANGE_LABELS[range]} activity</strong> ({formatShortDate(heatmap.start_date)} – {formatShortDate(heatmap.end_date)}):{" "}
+          <span className="mono">{heatmap.total_count}</span> updates · provenance{" "}
+          <span className="mono">{heatmap.data_provenance}</span> · granularity{" "}
+          <span className="mono">{heatmap.granularity}</span>.
+          {heatmap.provenance_notice ? ` ${heatmap.provenance_notice}` : ""}
+        </div>
+      ) : null}
 
       {!hasData && latestData && latestData !== date ? (
         <div className="callout-dashed" style={{ marginBottom: 24 }}>

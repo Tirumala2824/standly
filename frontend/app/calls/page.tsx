@@ -8,14 +8,23 @@ import CancelCallButton from "@/components/CancelCallButton";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
+import TimeRangeToggle from "@/components/TimeRangeToggle";
 import { Tag, callTone } from "@/components/Tags";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { SOURCE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext } from "@/lib/server";
-import type { CallRecord, Employee } from "@/lib/types";
+import {
+  TIME_RANGE_LABELS,
+  buildRangeQuery,
+  getAppContext,
+  getDateRangeBounds,
+  isDateInRange,
+  isIsoDate,
+  parseTimeRange,
+} from "@/lib/server";
+import type { CallRecord, Employee, HeatmapResponse } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +36,11 @@ const SOURCES = ["all", "live", "simulated", "seed"] as const;
 const TERMINAL_STATUSES = new Set(["completed", "failed", "no_answer", "busy", "no_response", "cancelled"]);
 const FALLBACK_STATUSES = new Set(["failed", "no_answer", "busy", "no_response", "cancelled", "dry_run"]);
 
-export default async function CallsPage({ searchParams }: { searchParams: Promise<{ source?: string; status?: string }> }) {
+export default async function CallsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ source?: string; status?: string; range?: string; date?: string }>;
+}) {
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/calls");
   const canAll = hasPermission(session.permissions, "calls:read_all");
@@ -35,16 +48,25 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   if (!canAll && !canOwn) {
     return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all | calls:read_own" resource="Calls" />;
   }
-  const { status } = await getAppContext(cookieHeader);
-  const [calls, employees] = await Promise.all([
+  const { status, today } = await getAppContext(cookieHeader);
+  const asOf = isIsoDate(sp.date) ? sp.date : today;
+  const range = parseTimeRange(sp.range, "week");
+  const { startDate, endDate } = getDateRangeBounds(asOf, range);
+  const [calls, employees, heatmap] = await Promise.all([
     getJSON<CallRecord[]>("/api/calls", cookieHeader),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
+    getJSONOr<HeatmapResponse | null>(
+      `/api/analytics/heatmap?range=${encodeURIComponent(range)}&as_of=${encodeURIComponent(asOf)}&metric=calls`,
+      cookieHeader,
+      null
+    ),
   ]);
+  const rangedCalls = calls.filter((c) => isDateInRange(c.call_date ?? c.created_at.slice(0, 10), startDate, endDate));
   const source = (SOURCES as readonly string[]).includes(sp.source ?? "") ? sp.source! : "all";
-  const shown = calls.filter((c) => (source === "all" || c.source === source) && (!sp.status || c.status === sp.status));
+  const shown = rangedCalls.filter((c) => (source === "all" || c.source === source) && (!sp.status || c.status === sp.status));
   const bySource = new Map<string, number>();
-  for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
-  const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
+  for (const c of rangedCalls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
+  const attention = rangedCalls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
   const canCall = hasPermission(session.permissions, "calls:initiate");
 
   return (
@@ -60,9 +82,25 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           </p>
         </div>
         <div className="head-controls no-print">
+          <TimeRangeToggle
+            basePath="/calls"
+            activeRange={range}
+            preserveParams={{ date: sp.date, source: sp.source, status: sp.status }}
+            inline
+          />
           <SyncCallsButton />
         </div>
       </header>
+
+      {heatmap && (range !== "today" || heatmap.provenance_notice) ? (
+        <div className="callout-dashed" role="status" style={{ marginBottom: 24 }}>
+          <strong>{TIME_RANGE_LABELS[range]} calls</strong> ({formatShortDate(heatmap.start_date)} – {formatShortDate(heatmap.end_date)}):{" "}
+          <span className="mono">{heatmap.total_count}</span> calls · provenance{" "}
+          <span className="mono">{heatmap.data_provenance}</span> · granularity{" "}
+          <span className="mono">{heatmap.granularity}</span>.
+          {heatmap.provenance_notice ? ` ${heatmap.provenance_notice}` : ""}
+        </div>
+      ) : null}
 
       <div className="dash-grid">
         <div className="dash-col">
@@ -70,9 +108,13 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             label="Filter by source"
             items={SOURCES.map((s) => ({
               id: s,
-              href: `/calls?source=${s}`,
+              href: buildRangeQuery("/calls", range, {
+                date: sp.date,
+                source: s,
+                status: sp.status,
+              }),
               label: s === "all" ? "All" : SOURCE_LABEL[s],
-              count: s === "all" ? calls.length : bySource.get(s) ?? 0,
+              count: s === "all" ? rangedCalls.length : bySource.get(s) ?? 0,
               active: s === source,
             }))}
           />

@@ -2852,3 +2852,413 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_analytics_heatmap_ranges_validation_and_seed_guard() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+
+    // Unauthenticated request -> 401
+    let unauth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let (bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Invalid query parameters -> 400 with structured ErrorEnvelope
+    for bad_uri in [
+        "/api/analytics/heatmap?range=quarter",
+        "/api/analytics/heatmap?as_of=2026-02-30",
+        "/api/analytics/heatmap?as_of=not-a-date",
+        "/api/analytics/heatmap?metric=sentiment",
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(bad_uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::BAD_REQUEST,
+            "expected 400 for {bad_uri}"
+        );
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "bad_request");
+        assert!(body["detail"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+
+    // Seeded workspace: range=today, week, month all return 7x24 matrix + date_only_seed guard
+    for (range, expected_days) in [("today", 1usize), ("week", 7usize), ("month", 30usize)] {
+        let uri = format!("/api/analytics/heatmap?range={range}&as_of=2026-12-18&metric=updates");
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "expected 200 for {uri}");
+        let body = body_json(res).await;
+        assert_eq!(body["range"], range);
+        assert_eq!(body["metric"], "updates");
+        assert_eq!(body["granularity"], "date_only_seed");
+        assert_eq!(body["data_provenance"], "seed");
+        assert_eq!(body["max_bucket"], 0);
+        assert!(body["provenance_notice"].as_str().is_some());
+
+        let matrix = body["matrix"].as_array().unwrap();
+        assert_eq!(matrix.len(), 7);
+        for row in matrix {
+            let hours = row["hours"].as_array().unwrap();
+            assert_eq!(hours.len(), 24);
+            assert!(hours.iter().all(|h| h.as_i64() == Some(0)));
+            assert_eq!(row["total"], 0);
+        }
+
+        let daily_totals = body["daily_totals"].as_array().unwrap();
+        assert_eq!(daily_totals.len(), expected_days);
+        assert_eq!(body["available_date_bounds"]["earliest"], "2026-12-16");
+        assert_eq!(body["available_date_bounds"]["latest"], "2026-12-18");
+    }
+
+    // Verify exact seeded totals across week ending 2026-12-18 (33 + 33 + 30 = 96)
+    let week_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=week&as_of=2026-12-18&metric=updates")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let week_body = body_json(week_res).await;
+    assert_eq!(week_body["total_count"], 96);
+    let daily_map: std::collections::HashMap<String, i64> = week_body["daily_totals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            (
+                d["date"].as_str().unwrap().to_string(),
+                d["count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(daily_map.get("2026-12-16"), Some(&33));
+    assert_eq!(daily_map.get("2026-12-17"), Some(&33));
+    assert_eq!(daily_map.get("2026-12-18"), Some(&30));
+}
+
+#[tokio::test]
+async fn test_analytics_heatmap_hourly_live_simulated_blockers_and_calling_windows() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // Create two employees in different timezones
+    let emp1_id: i64 = sqlx::query_scalar(
+        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone)
+         VALUES (1, 'Asha Nair', '+919800000001', 'Engineer · Platform', 1, '10:00', '12:00', 'Asia/Kolkata')
+         RETURNING id",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+
+    let emp2_id: i64 = sqlx::query_scalar(
+        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone)
+         VALUES (1, 'Kiran Das', '+919800000002', 'Engineer · Frontend', 1, '09:00', '11:00', 'UTC')
+         RETURNING id",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+
+    // 2026-12-21 is a Monday (day_of_week = 0).
+    // 04:30:00 UTC == 10:00:00 Asia/Kolkata (hour 10).
+    // 06:00:00 UTC == 11:30:00 Asia/Kolkata (hour 11).
+    let live_call_id: i64 = sqlx::query_scalar(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, created_at)
+         VALUES (?, 'live-1', 'completed', 'live', '2026-12-21', '2026-12-21 04:30:00')
+         RETURNING id",
+    )
+    .bind(emp1_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+
+    let sim_call_id: i64 = sqlx::query_scalar(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, created_at)
+         VALUES (?, 'sim-1', 'completed', 'simulated', '2026-12-21', '2026-12-21 06:00:00')
+         RETURNING id",
+    )
+    .bind(emp2_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO updates (employee_id, call_id, update_date, blockers, extraction_method, created_at)
+         VALUES (?, ?, '2026-12-21', '[\"DB lock\",\"CI flaky\"]', 'rules', '2026-12-21 04:30:00')",
+    )
+    .bind(emp1_id)
+    .bind(live_call_id)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO updates (employee_id, call_id, update_date, blockers, extraction_method, created_at)
+         VALUES (?, ?, '2026-12-21', '[]', 'rules', '2026-12-21 06:00:00')",
+    )
+    .bind(emp2_id)
+    .bind(sim_call_id)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // Mixed live + simulated calls -> hourly granularity, mixed provenance, exact Mon hours 10 & 11
+    let calls_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=week&as_of=2026-12-21&metric=calls")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(calls_res.status(), StatusCode::OK);
+    let calls_body = body_json(calls_res).await;
+    assert_eq!(calls_body["granularity"], "hourly");
+    assert_eq!(calls_body["data_provenance"], "mixed");
+    assert_eq!(calls_body["total_count"], 2);
+    assert_eq!(calls_body["matrix"][0]["day_label"], "Mon");
+    assert_eq!(calls_body["matrix"][0]["hours"][10], 1);
+    assert_eq!(calls_body["matrix"][0]["hours"][11], 1);
+
+    // Team filter = Platform -> only emp1 (live) -> provenance = live
+    let team_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=today&as_of=2026-12-21&metric=calls&team=Platform")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(team_res.status(), StatusCode::OK);
+    let team_body = body_json(team_res).await;
+    assert_eq!(team_body["data_provenance"], "live");
+    assert_eq!(team_body["total_count"], 1);
+    assert_eq!(team_body["matrix"][0]["hours"][10], 1);
+    assert_eq!(team_body["matrix"][0]["hours"][11], 0);
+
+    // Blockers metric -> 2 blockers at Mon hour 10 IST
+    let blockers_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=today&as_of=2026-12-21&metric=blockers")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blockers_res.status(), StatusCode::OK);
+    let blockers_body = body_json(blockers_res).await;
+    assert_eq!(blockers_body["granularity"], "hourly");
+    assert_eq!(blockers_body["data_provenance"], "live");
+    assert_eq!(blockers_body["total_count"], 2);
+    assert_eq!(blockers_body["matrix"][0]["hours"][10], 2);
+
+    // Calling windows metric:
+    // emp1 (Asia/Kolkata, 10:00-12:00) -> IST hours 10, 11
+    // emp2 (UTC, 09:00-11:00) -> 09:00 UTC = 14:30 IST, 10:00 UTC = 15:30 IST, so IST hours 15 (09:30 UTC) and 16 (10:30 UTC)
+    let win_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=today&as_of=2026-12-21&metric=calling_windows")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(win_res.status(), StatusCode::OK);
+    let win_body = body_json(win_res).await;
+    assert_eq!(win_body["granularity"], "hourly");
+    assert_eq!(win_body["data_provenance"], "live");
+    assert_eq!(win_body["matrix"][0]["hours"][10], 1);
+    assert_eq!(win_body["matrix"][0]["hours"][11], 1);
+    assert_eq!(win_body["matrix"][0]["hours"][15], 1);
+    assert_eq!(win_body["matrix"][0]["hours"][16], 1);
+    assert_eq!(win_body["total_count"], 4);
+}
+
+#[tokio::test]
+async fn test_analytics_heatmap_rbac_scoping_and_calls_permission_guard() {
+    let dir = TempDir::new().unwrap();
+    let (app, _state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+
+    let (cto_bearer, _, cto_csrf, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let (lead_bearer, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let (ic_bearer, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    let cto_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=week&as_of=2026-12-18&metric=updates")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let lead_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=week&as_of=2026-12-18&metric=updates")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let ic_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=week&as_of=2026-12-18&metric=updates")
+                .header(header::AUTHORIZATION, format!("Bearer {ic_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(cto_res.status(), StatusCode::OK);
+    assert_eq!(lead_res.status(), StatusCode::OK);
+    assert_eq!(ic_res.status(), StatusCode::OK);
+
+    let cto_total = body_json(cto_res).await["total_count"].as_i64().unwrap();
+    let lead_total = body_json(lead_res).await["total_count"].as_i64().unwrap();
+    let ic_total = body_json(ic_res).await["total_count"].as_i64().unwrap();
+    assert!(
+        cto_total > lead_total && lead_total > ic_total,
+        "expected monotonic RBAC heatmap totals: cto={cto_total} > lead={lead_total} > ic={ic_total}"
+    );
+
+    // Create a custom role with dashboard:view but NO calls:read_all / calls:read_own
+    let role_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/rbac/roles")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header("x-csrf-token", &cto_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "no_calls_observer",
+                        "label": "No Calls Observer",
+                        "roleGroup": "custom",
+                        "tier": 10,
+                        "inherits": [],
+                        "scope": "self",
+                        "visibleRoleIds": ["team"],
+                        "permissions": ["dashboard:view"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(role_res.status(), StatusCode::CREATED);
+
+    let acc_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_bearer}"))
+                .header("x-csrf-token", &cto_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Observer User",
+                        "email": "observer@technova.example",
+                        "title": "Observer",
+                        "team": "Platform",
+                        "roleId": "no_calls_observer",
+                        "passcode": "observer-pass-123"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(acc_res.status(), StatusCode::CREATED);
+
+    let (obs_bearer, _, _, _) =
+        login_as(&app, "observer@technova.example", "observer-pass-123").await;
+
+    // metric=calls must be rejected with HTTP 403
+    let forbidden_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=week&as_of=2026-12-18&metric=calls")
+                .header(header::AUTHORIZATION, format!("Bearer {obs_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbidden_res.status(), StatusCode::FORBIDDEN);
+
+    // metric=updates is still permitted (scoped to observer's directory)
+    let allowed_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/analytics/heatmap?range=week&as_of=2026-12-18&metric=updates")
+                .header(header::AUTHORIZATION, format!("Bearer {obs_bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(allowed_res.status(), StatusCode::OK);
+}
