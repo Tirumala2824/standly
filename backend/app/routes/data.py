@@ -64,7 +64,7 @@ def meta_summary(
 def updates(
     employee_id: int | None = None,
     date: Date | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -121,7 +121,7 @@ def correct_update(
 @router.get("/updates/{update_id}/corrections")
 def update_corrections(
     update_id: int,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -136,7 +136,7 @@ def commitments(
     as_of: Date | None = None,
     employee_id: int | None = None,
     include_events: bool = False,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -155,7 +155,7 @@ def commitments(
 @router.get("/commitments/{commitment_id}/events")
 def commitment_events(
     commitment_id: int,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -201,7 +201,7 @@ def correct_commitment(
 @router.get("/insights")
 def insights(
     as_of: Date | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("insights:read")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -216,7 +216,7 @@ def insights(
 def insight_detail(
     insight_id: str,
     as_of: Date | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("insights:read")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
@@ -266,7 +266,7 @@ def review_insight(
 @router.get("/actions")
 def list_actions(
     state: str | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -305,7 +305,7 @@ def decide_action(
 @router.get("/promises")
 def promises(
     as_of: Date | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -338,7 +338,7 @@ def promise_state(
 @router.get("/dependencies/graph")
 def dependency_graph(
     as_of: Date | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
@@ -406,7 +406,7 @@ def quality(
 @router.get("/timeline")
 def timeline(
     date: Date | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
@@ -446,7 +446,7 @@ def timeline(
 def daily_report(
     date: Date | None = None,
     team: str | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_any_permission("brief:read", "dashboard:view")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
@@ -461,7 +461,7 @@ def daily_report(
 def daily_brief_markdown(
     date: Date | None = None,
     team: str | None = None,
-    user: dict = Depends(rbac.require_session),
+    user: dict = Depends(rbac.require_permission("brief:read")),
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> str:

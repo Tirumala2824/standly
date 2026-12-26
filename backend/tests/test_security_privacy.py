@@ -438,3 +438,89 @@ def test_cors_preflight_enforces_explicit_methods_and_headers(tmp_path, monkeypa
         },
     )
     assert disallowed_header.status_code == 400
+
+
+def test_promise_state_enforces_rbac_scope(tmp_path, monkeypatch):
+    tc, db_path = _seeded_client(tmp_path, monkeypatch)
+    c = connect(db_path)
+    be_lead = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role) "
+            "VALUES (1, 'Rahul Sharma', '+91-91000-0001', 1, 'Tech Lead · Backend Development')"
+        ).lastrowid
+    )
+    be_dev = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role) "
+            "VALUES (1, 'Kiran Patel', '+91-91000-0002', 1, 'Backend Engineer · Backend Development')"
+        ).lastrowid
+    )
+    fe_dev_1 = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role) "
+            "VALUES (1, 'Divya Rao', '+91-91000-0003', 1, 'Frontend Developer · Frontend Development')"
+        ).lastrowid
+    )
+    fe_dev_2 = int(
+        c.execute(
+            "INSERT INTO employees (team_id, name, phone, consent, role) "
+            "VALUES (1, 'Sneha Iyer', '+91-91000-0004', 1, 'Senior React Developer · Frontend Development')"
+        ).lastrowid
+    )
+    fe_upd = record_update(c, fe_dev_1, "2026-12-18", ExtractedUpdate(employee_name="Divya Rao", today_plan="Ship UI"))
+    be_upd = record_update(c, be_dev, "2026-12-18", ExtractedUpdate(employee_name="Kiran Patel", today_plan="Ship API"))
+
+    fe_promise_id = int(
+        c.execute(
+            """INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, source_update_id, quote, state, created_date)
+               VALUES (?, ?, 'design tokens', '2026-12-18', '17:00', ?, 'Will share tokens', 'open', '2026-12-18')""",
+            (fe_dev_1, fe_dev_2, fe_upd),
+        ).lastrowid
+    )
+    be_promise_id = int(
+        c.execute(
+            """INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, source_update_id, quote, state, created_date)
+               VALUES (?, ?, 'payments API', '2026-12-18', '16:00', ?, 'Will share API', 'open', '2026-12-18')""",
+            (be_dev, be_lead, be_upd),
+        ).lastrowid
+    )
+    cross_team_promise_id = int(
+        c.execute(
+            """INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, source_update_id, quote, state, created_date)
+               VALUES (?, ?, 'API contract', '2026-12-18', '18:00', ?, 'Will send contract', 'open', '2026-12-18')""",
+            (fe_dev_1, be_dev, fe_upd),
+        ).lastrowid
+    )
+    c.commit()
+    c.close()
+
+    # Backend team_lead cannot update out-of-scope Frontend promise -> 404 and DB state unchanged
+    assert tc.post("/api/auth/login", json={"email": "rahul.sharma@technova.example", "passcode": "lead-be"}).status_code == 200
+    out_of_scope = tc.post(f"/api/promises/{fe_promise_id}/state", json={"state": "cancelled"})
+    assert out_of_scope.status_code == 404
+    assert out_of_scope.json()["detail"] == "promise not found"
+
+    # Nonexistent promise returns the same 404 to prevent ID enumeration
+    missing = tc.post("/api/promises/999999/state", json={"state": "cancelled"})
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "promise not found"
+
+    c = connect(db_path)
+    assert c.execute("SELECT state FROM promises WHERE id = ?", (fe_promise_id,)).fetchone()["state"] == "open"
+    c.close()
+
+    # In-scope Backend promise and cross-team promise (beneficiary in Backend) succeed with 200
+    in_scope = tc.post(f"/api/promises/{be_promise_id}/state", json={"state": "delivered"})
+    assert in_scope.status_code == 200
+    assert in_scope.json() == {"id": be_promise_id, "state": "delivered"}
+
+    cross_team = tc.post(f"/api/promises/{cross_team_promise_id}/state", json={"state": "delivered"})
+    assert cross_team.status_code == 200
+    assert cross_team.json() == {"id": cross_team_promise_id, "state": "delivered"}
+
+    # Org-wide manager can update the Frontend promise with 200
+    assert tc.post("/api/auth/login", json={"email": "em.platform@technova.example", "passcode": "mgr-eng"}).status_code == 200
+    mgr_ok = tc.post(f"/api/promises/{fe_promise_id}/state", json={"state": "cancelled"})
+    assert mgr_ok.status_code == 200
+    assert mgr_ok.json() == {"id": fe_promise_id, "state": "cancelled"}
+
