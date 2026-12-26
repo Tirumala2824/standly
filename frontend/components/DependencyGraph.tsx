@@ -94,7 +94,7 @@ export default function DependencyGraph({
 
   return (
     <div className="graph-wrap">
-      <div className="graph-canvas" tabIndex={0} aria-label="Dependency map, scroll to see all teams">
+      <div className="graph-canvas" role="group" tabIndex={0} aria-label="Dependency map, scroll to see all teams">
         <svg
           width={layout.width}
           height={layout.height}

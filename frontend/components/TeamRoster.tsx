@@ -151,6 +151,7 @@ export default function TeamRoster({
           </h2>
           <DataTableContainer
             labelledBy="hidden-roles-h"
+            asRegion={false}
             columns={[
               { label: "Role" },
               { label: "Group" },

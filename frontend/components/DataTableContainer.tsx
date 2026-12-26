@@ -19,6 +19,8 @@ export type DataTableContainerProps = AccessibleNameProps & {
   showCaption?: boolean;
   /** Optional extra CSS classes for the `.table-scroll` container. */
   className?: string;
+  /** Whether `.table-scroll` renders as a `region` landmark (`true`) or a `group` (`false`, e.g. inside a named `<section>`). Defaults to `true`. */
+  asRegion?: boolean;
   /** Table body rows (`<tr>` elements) rendered inside `<tbody>`. */
   children: ReactNode;
 };
@@ -30,6 +32,7 @@ export default function DataTableContainer({
   caption,
   showCaption = false,
   className,
+  asRegion = true,
   children,
 }: DataTableContainerProps) {
   const captionText = caption ?? (labelledBy ? undefined : label);
@@ -39,7 +42,7 @@ export default function DataTableContainer({
     <div
       className={className ? `table-scroll ${className}` : "table-scroll"}
       tabIndex={0}
-      role="region"
+      role={asRegion ? "region" : "group"}
       aria-labelledby={labelledBy}
       aria-label={label}
     >

@@ -328,6 +328,7 @@ export default async function DashboardPage({ searchParams }: Props) {
           </div>
           <DataTableContainer
             labelledBy="recurring-h"
+            asRegion={false}
             columns={[
               { label: "Engineer" },
               { label: "Blocker, latest wording" },

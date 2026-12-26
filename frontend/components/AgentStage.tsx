@@ -537,7 +537,7 @@ export default function AgentStage({
           </div>
 
           {suggestedPrompts.length > 0 && (
-            <div className="prompt-chips" aria-label="Live suggested questions">
+            <div className="prompt-chips" role="group" aria-label="Live suggested questions">
               {suggestedPrompts.map((p) => (
                 <button
                   key={p}
