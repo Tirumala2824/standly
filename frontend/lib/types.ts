@@ -41,4 +41,4 @@ export type SkillMetadata = Schemas["SkillMetadata"];
 export type SkillRunResult = Schemas["SkillRunResult"];
 
 // UI-only voice orb state (not an API contract type)
-export type AgentState = "idle" | "listening" | "thinking" | "speaking";
+export type AgentState = "idle" | "listening" | "thinking" | "speaking" | "cancelled" | "error";

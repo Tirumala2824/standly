@@ -78,6 +78,14 @@ pub async fn ingest_call_execution(
     .await?;
 
     if input.status != "completed" || redacted.as_deref().unwrap_or("").trim().is_empty() {
+        if crate::routes::calls::is_terminal_call_status(input.status)
+            && input.status != "completed"
+        {
+            let _ = sqlx::query("UPDATE calls SET processing_status = 'no_update' WHERE id = ?")
+                .bind(input.call_id)
+                .execute(&state.pool)
+                .await;
+        }
         return Ok("ignored");
     }
 
