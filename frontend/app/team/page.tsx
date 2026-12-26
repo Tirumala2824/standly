@@ -55,6 +55,7 @@ export default async function TeamPage() {
           roleCoverage={dir.roleCoverage}
           hiddenRoles={dir.hiddenRoles}
           canInitiateCall={canCall}
+          canManageTeam={canAdd}
         />
       )}
     </div>

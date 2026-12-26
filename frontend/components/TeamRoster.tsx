@@ -1,26 +1,130 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Fragment, useId, useMemo, useState } from "react";
+import { errorText, patchJSON } from "@/lib/api";
 import CallButton from "./CallButton";
-import DataTableContainer from "./DataTableContainer";
+import DataTableContainer, { type DataTableColumn } from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { RoleTag } from "./Tags";
 import type { DirectoryUser, HiddenRoleReport, RoleCoverageItem } from "@/lib/rbac";
+
+type EditDraft = {
+  name: string;
+  phone: string;
+  role: string;
+  consent: boolean;
+  start: string;
+  end: string;
+};
+
+function parseCallingWindow(callingWindow?: string): { start: string; end: string } {
+  const raw = (callingWindow ?? "").trim();
+  if (!raw) return { start: "10:00", end: "18:00" };
+  const parts = raw.split(/[–-]/).map((p) => p.trim());
+  return {
+    start: parts[0] || "10:00",
+    end: parts[1] || "18:00",
+  };
+}
 
 export default function TeamRoster({
   users,
   roleCoverage,
   hiddenRoles,
   canInitiateCall,
+  canManageTeam = false,
 }: {
   users: DirectoryUser[];
   roleCoverage: RoleCoverageItem[];
   hiddenRoles: HiddenRoleReport[];
   canInitiateCall: boolean;
+  canManageTeam?: boolean;
 }) {
+  const router = useRouter();
+  const statusId = useId();
   const [roleFilter, setRoleFilter] = useState("all");
   const [teamFilter, setTeamFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<EditDraft>({
+    name: "",
+    phone: "",
+    role: "",
+    consent: false,
+    start: "10:00",
+    end: "18:00",
+  });
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
+
+  function openEdit(u: DirectoryUser) {
+    if (!u.backendEmployeeId) return;
+    if (editingUserId === u.id) {
+      setEditingUserId(null);
+      return;
+    }
+    const win = parseCallingWindow(u.callingWindow);
+    setEditingUserId(u.id);
+    setDraft({
+      name: u.name,
+      phone: u.phone ?? "",
+      role: u.title ?? "",
+      consent: Boolean(u.consent),
+      start: win.start,
+      end: win.end,
+    });
+    setMsg(null);
+  }
+
+  async function onSaveEdit(ev: React.FormEvent, u: DirectoryUser) {
+    ev.preventDefault();
+    if (!u.backendEmployeeId) return;
+    const trimmedName = draft.name.trim();
+    const trimmedPhone = draft.phone.trim();
+    if (!trimmedName) {
+      setMsg({ kind: "err", text: "Name is required" });
+      return;
+    }
+    if (!trimmedPhone) {
+      setMsg({ kind: "err", text: "Phone is required" });
+      return;
+    }
+
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await patchJSON(`/api/employees/${u.backendEmployeeId}`, {
+        name: trimmedName,
+        phone: trimmedPhone,
+        role: draft.role.trim(),
+        consent: draft.consent,
+        calling_window_start: draft.start || "10:00",
+        calling_window_end: draft.end || "18:00",
+      });
+      if (!res.ok) {
+        setMsg({ kind: "err", text: errorText(res.data, "Could not update employee") });
+        return;
+      }
+      setEditingUserId(null);
+      setMsg({ kind: "ok", text: `Updated ${trimmedName}.` });
+      router.refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const rosterColumns: DataTableColumn[] = [
+    { label: "Name" },
+    { label: "Role" },
+    { label: "Team" },
+    { label: "Title" },
+    { label: "Source" },
+    { label: "Consent and window" },
+    ...(canInitiateCall ? [{ label: "Call" }] : []),
+    ...(canManageTeam ? [{ label: "Edit" }] : []),
+  ];
 
   const visibleRoleTabs = useMemo(
     () => roleCoverage.filter((r) => r.visibleCount > 0),
@@ -100,46 +204,134 @@ export default function TeamRoster({
       )}
 
       <section className="panel">
-        <DataTableContainer
-          label="Team roster"
-          columns={[
-            { label: "Name" },
-            { label: "Role" },
-            { label: "Team" },
-            { label: "Title" },
-            { label: "Source" },
-            { label: "Consent and window" },
-            ...(canInitiateCall ? [{ label: "Call" }] : []),
-          ]}
-        >
-          {filtered.map((u) => (
-            <tr key={u.id}>
-              <td>
-                <div className="cell-name">{u.name}</div>
-                {u.email ? <div className="cell-sub">{u.email}</div> : null}
-              </td>
-              <td>
-                <RoleTag label={u.roleLabel} tone={u.roleTone} />
-              </td>
-              <td>{u.team}</td>
-              <td>{u.title}</td>
-              <td className="mono">{u.source}</td>
-              <td className="mono">
-                {u.backendEmployeeId
-                  ? `${u.consent ? "Yes" : "No"} · ${u.callingWindow ?? ""}`
-                  : "Directory only"}
-              </td>
-              {canInitiateCall && (
-                <td>
-                  {u.backendEmployeeId ? (
-                    <CallButton employeeId={u.backendEmployeeId} employeeName={u.name} disabled={!u.consent} />
-                  ) : (
-                    <span className="cell-muted">Not callable</span>
+        <StatusMessage id={statusId} message={msg} />
+        <DataTableContainer label="Team roster" columns={rosterColumns}>
+          {filtered.map((u) => {
+            const isEditing = canManageTeam && editingUserId === u.id && Boolean(u.backendEmployeeId);
+            return (
+              <Fragment key={u.id}>
+                <tr>
+                  <td>
+                    <div className="cell-name">{u.name}</div>
+                    {u.email ? <div className="cell-sub">{u.email}</div> : null}
+                  </td>
+                  <td>
+                    <RoleTag label={u.roleLabel} tone={u.roleTone} />
+                  </td>
+                  <td>{u.team}</td>
+                  <td>{u.title}</td>
+                  <td className="mono">{u.source}</td>
+                  <td className="mono">
+                    {u.backendEmployeeId
+                      ? `${u.consent ? "Yes" : "No"} · ${u.callingWindow ?? ""}`
+                      : "Directory only"}
+                  </td>
+                  {canInitiateCall && (
+                    <td>
+                      {u.backendEmployeeId ? (
+                        <CallButton employeeId={u.backendEmployeeId} employeeName={u.name} disabled={!u.consent} />
+                      ) : (
+                        <span className="cell-muted">Not callable</span>
+                      )}
+                    </td>
                   )}
-                </td>
-              )}
-            </tr>
-          ))}
+                  {canManageTeam && (
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={!u.backendEmployeeId || saving}
+                        aria-expanded={isEditing}
+                        title={u.backendEmployeeId ? undefined : "Directory-only rows cannot be edited"}
+                        onClick={() => openEdit(u)}
+                      >
+                        {isEditing ? "Close" : "Edit"}
+                      </button>
+                    </td>
+                  )}
+                </tr>
+                {isEditing ? (
+                  <tr>
+                    <td colSpan={rosterColumns.length}>
+                      <form
+                        className="form-grid"
+                        aria-label={`Edit ${u.name}`}
+                        onSubmit={(ev) => void onSaveEdit(ev, u)}
+                      >
+                        <label className="field-label">
+                          Name
+                          <input
+                            name="name"
+                            required
+                            value={draft.name}
+                            onChange={(ev) => setDraft((prev) => ({ ...prev, name: ev.target.value }))}
+                          />
+                        </label>
+                        <label className="field-label">
+                          Phone
+                          <input
+                            name="phone"
+                            type="tel"
+                            required
+                            value={draft.phone}
+                            onChange={(ev) => setDraft((prev) => ({ ...prev, phone: ev.target.value }))}
+                          />
+                        </label>
+                        <label className="field-label">
+                          Role
+                          <input
+                            name="role"
+                            value={draft.role}
+                            onChange={(ev) => setDraft((prev) => ({ ...prev, role: ev.target.value }))}
+                          />
+                        </label>
+                        <label className="field-label">
+                          Window start
+                          <input
+                            name="start"
+                            type="time"
+                            value={draft.start}
+                            onChange={(ev) => setDraft((prev) => ({ ...prev, start: ev.target.value }))}
+                          />
+                        </label>
+                        <label className="field-label">
+                          Window end
+                          <input
+                            name="end"
+                            type="time"
+                            value={draft.end}
+                            onChange={(ev) => setDraft((prev) => ({ ...prev, end: ev.target.value }))}
+                          />
+                        </label>
+                        <label className="check-row">
+                          <input
+                            name="consent"
+                            type="checkbox"
+                            checked={draft.consent}
+                            onChange={(ev) => setDraft((prev) => ({ ...prev, consent: ev.target.checked }))}
+                          />{" "}
+                          Consent to calls
+                        </label>
+                        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                          <button type="submit" className="btn-ink" disabled={saving}>
+                            {saving ? "Saving…" : "Save changes"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={saving}
+                            onClick={() => setEditingUserId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            );
+          })}
         </DataTableContainer>
       </section>
 
