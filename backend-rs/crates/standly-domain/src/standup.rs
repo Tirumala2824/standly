@@ -681,6 +681,7 @@ pub struct PromiseStateResponse {
 pub struct GraphNode {
     pub id: i64,
     pub name: String,
+    #[serde(default)]
     pub team: String,
 }
 
@@ -700,6 +701,7 @@ pub struct DependencyGraphData {
     pub as_of: String,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
+    #[serde(default)]
     pub promises: Vec<PromiseRow>,
 }
 

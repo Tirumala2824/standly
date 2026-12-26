@@ -2,8 +2,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
     AddAliasRequest, AliasResponse, AppError, AppResult, AuthUser, CorrectionCount, DismissReason,
-    Insight, InsightReview, InsightReviewCreatedResponse, InsightReviewRequest, InsightState,
-    QualityResponse, ReviewDecision,
+    Insight, InsightKind, InsightReview, InsightReviewCreatedResponse, InsightReviewRequest,
+    InsightSeverity, InsightState, QualityResponse, ReviewDecision,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -118,6 +118,21 @@ pub async fn finalize_scoped_insights(
         ins.review = review;
         scoped.push(ins);
     }
+    scoped.sort_by_key(|i| {
+        let sev = match i.severity {
+            InsightSeverity::High => 0,
+            InsightSeverity::Medium => 1,
+            InsightSeverity::Low => 2,
+        };
+        let kind = match i.kind {
+            InsightKind::CircularDependency => 0,
+            InsightKind::DelayedCommitment => 1,
+            InsightKind::RecurringBlocker => 2,
+            InsightKind::AmbiguousDependency => 3,
+            InsightKind::OneWayDependency => 4,
+        };
+        (sev, kind)
+    });
     Ok(scoped)
 }
 

@@ -82,6 +82,7 @@ export function resolveSpeechLocale(explicitLocale?: string): string {
 
 export class WebSpeechAdapter implements VoiceSpeechAdapter {
   readonly name = "web-speech";
+  private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   isRecognitionSupported(): boolean {
     return getRecognitionCtor() !== null;
@@ -145,7 +146,8 @@ export class WebSpeechAdapter implements VoiceSpeechAdapter {
     this.cancelSpeech();
     if (!this.isSynthesisSupported()) {
       options?.onStart?.();
-      globalThis.setTimeout(() => {
+      this.fallbackTimer = globalThis.setTimeout(() => {
+        this.fallbackTimer = null;
         options?.onEnd?.();
       }, 1800);
       return;
@@ -158,6 +160,10 @@ export class WebSpeechAdapter implements VoiceSpeechAdapter {
 
     let settled = false;
     const finish = () => {
+      if (this.fallbackTimer !== null) {
+        globalThis.clearTimeout(this.fallbackTimer);
+        this.fallbackTimer = null;
+      }
       if (settled) return;
       settled = true;
       options?.onEnd?.();
@@ -172,13 +178,17 @@ export class WebSpeechAdapter implements VoiceSpeechAdapter {
       window.speechSynthesis.speak(utterance);
       // Safety fallback for headless / muted browsers that never fire onend.
       const maxMs = Math.min(14000, Math.max(2600, text.length * 85));
-      window.setTimeout(finish, maxMs);
+      this.fallbackTimer = globalThis.setTimeout(finish, maxMs);
     } catch {
       finish();
     }
   }
 
   cancelSpeech(): void {
+    if (this.fallbackTimer !== null) {
+      globalThis.clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
+    }
     if (this.isSynthesisSupported()) {
       try {
         window.speechSynthesis.cancel();
@@ -406,14 +416,14 @@ export function useVoice({
             }
             stopMeter();
             recognitionRef.current = null;
-            setState("idle");
+            setAgentState("idle");
           },
           onEnd: () => {
             stopMeter();
             recognitionRef.current = null;
             setInterimTranscript("");
             if (!deliveredFinal) {
-              setState("idle");
+              setAgentState("idle");
             }
           },
         }
@@ -422,12 +432,12 @@ export function useVoice({
       if (!session) {
         stopMeter();
         setNotice("Speech recognition isn't supported in this browser. Type your question below.");
-        setState("idle");
+        setAgentState("idle");
         return;
       }
 
       recognitionRef.current = session;
-      setState("listening");
+      setAgentState("listening");
     } catch {
       stopMeter();
       recognitionRef.current = null;

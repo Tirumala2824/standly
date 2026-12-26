@@ -252,7 +252,7 @@
 .g-node text { font: 500 12px var(--f-body); fill: var(--ink); }
 .g-node[data-hot="true"] rect { stroke: var(--neg); stroke-width: 1.5; }
 .g-col-label { font: 500 11px var(--f-mono); fill: var(--muted); }
-.g-edge { fill: none; stroke: var(--ink-2); stroke-width: 1.25; opacity: 0.55; cursor: pointer; }
+.g-edge { fill: none; stroke: var(--ink-2); stroke-width: 1.25; cursor: pointer; }
 .g-edge[data-mutual="true"] { stroke: var(--neg); stroke-width: 2; stroke-dasharray: 6 3; opacity: 0.95; }
 .g-edge[data-active="true"] { opacity: 1; stroke-width: 2.5; }
 .g-edge-hit { fill: none; stroke: transparent; stroke-width: 24; cursor: pointer; }
