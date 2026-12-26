@@ -15,8 +15,11 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
@@ -207,6 +210,7 @@ def seed_rbac_defaults(conn: sqlite3.Connection) -> None:
                 (aid, name, email.lower(), title, team, rid, hash_secret(raw_passcode)),
             )
     conn.commit()
+    invalidate_policy_cache(conn)
 
 
 def create_session_token(payload: dict[str, Any]) -> str:
@@ -339,11 +343,126 @@ def clear_login_failures(conn: sqlite3.Connection, ip: str, email: str) -> None:
     conn.commit()
 
 
-def _raw_roles(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+_MAX_TRACKED_CONNECTIONS = 256
+_POLICY_CACHE_LOCK = threading.RLock()
+_POLICY_CACHE_GENERATION = 0
+
+
+@dataclass
+class _PolicySnapshot:
+    roles: dict[str, dict[str, Any]]
+    resolved_roles: dict[str, dict[str, Any]]
+    rules: tuple[tuple[str, tuple[str, ...]], ...]
+    file_sig: tuple[Any, ...] | None
+    conn_versions: OrderedDict[int, tuple[int, int]] = field(default_factory=OrderedDict)
+
+
+_POLICY_CACHE: dict[str, _PolicySnapshot] = {}
+
+
+def _clone_role(role: dict[str, Any]) -> dict[str, Any]:
+    cloned = dict(role)
+    cloned["inherits"] = list(role["inherits"])
+    cloned["visibleRoleIds"] = list(role["visibleRoleIds"])
+    cloned["permissions"] = list(role["permissions"])
+    if "effectivePermissions" in role:
+        cloned["effectivePermissions"] = list(role["effectivePermissions"])
+    if "effectiveVisibleRoleIds" in role:
+        cloned["effectiveVisibleRoleIds"] = list(role["effectiveVisibleRoleIds"])
+    return cloned
+
+
+def _db_cache_key(conn: sqlite3.Connection) -> str | None:
+    """Return canonical resolved SQLite file path, or None for :memory:/temporary databases."""
+    attached = getattr(conn, "db_path", _MISSING_DB_PATH)
+    if attached is not _MISSING_DB_PATH:
+        if not attached or attached == ":memory:" or str(attached).startswith("file::memory:"):
+            return None
+        return str(attached)
+    for row in conn.execute("PRAGMA database_list").fetchall():
+        if row[1] == "main":
+            file_path = row[2]
+            if not file_path or file_path == ":memory:":
+                return None
+            return os.path.realpath(file_path)
+    return None
+
+
+_MISSING_DB_PATH = object()
+
+
+def _db_file_signature(db_path: str) -> tuple[Any, ...]:
+    """Capture filesystem revision markers (stat + SQLite header change counter / WAL header)."""
+    parts: list[Any] = []
+    for suffix in ("", "-wal"):
+        fp = db_path + suffix
+        try:
+            st = os.stat(fp)
+            if suffix == "-wal" and st.st_size == 0:
+                parts.append(None)
+                continue
+            header: bytes = b""
+            if suffix == "" and st.st_size >= 28:
+                with open(fp, "rb") as fh:
+                    fh.seek(24)
+                    header = fh.read(4)
+            elif suffix == "-wal" and st.st_size >= 32:
+                with open(fp, "rb") as fh:
+                    header = fh.read(32)
+            parts.append((st.st_ino, st.st_size, st.st_mtime_ns, header))
+        except OSError:
+            parts.append(None)
+    return tuple(parts)
+
+
+def _data_version(conn: sqlite3.Connection) -> int:
+    row = conn.execute("PRAGMA data_version").fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def invalidate_policy_cache(conn: sqlite3.Connection | None = None) -> None:
+    """Invalidate cached RBAC policy for a specific database connection or all databases."""
+    global _POLICY_CACHE_GENERATION
+    with _POLICY_CACHE_LOCK:
+        _POLICY_CACHE_GENERATION += 1
+        if conn is None:
+            _POLICY_CACHE.clear()
+            return
+        key = _db_cache_key(conn)
+        if key is not None:
+            _POLICY_CACHE.pop(key, None)
+
+
+def _resolve_roles_map(roles: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    resolved: dict[str, dict[str, Any]] = {}
+
+    def walk(rid: str, visited: set[str], perms: set[str], vis: set[str]) -> None:
+        if rid in visited or rid not in roles:
+            return
+        visited.add(rid)
+        r = roles[rid]
+        perms.update(r["permissions"])
+        vis.update(r["visibleRoleIds"])
+        for parent in r["inherits"]:
+            walk(parent, visited, perms, vis)
+
+    for role_id, base in roles.items():
+        perms: set[str] = set()
+        vis: set[str] = set()
+        walk(role_id, set(), perms, vis)
+        resolved[role_id] = {
+            **base,
+            "effectivePermissions": sorted(perms),
+            "effectiveVisibleRoleIds": ["*"] if "*" in vis else sorted(vis),
+        }
+    return resolved
+
+
+def _load_policy_snapshot(conn: sqlite3.Connection, file_sig: tuple[Any, ...] | None = None) -> _PolicySnapshot:
     rows = conn.execute("SELECT * FROM roles ORDER BY tier DESC, label ASC").fetchall()
-    out: dict[str, dict[str, Any]] = {}
+    roles: dict[str, dict[str, Any]] = {}
     for r in rows:
-        out[r["id"]] = {
+        roles[r["id"]] = {
             "id": r["id"],
             "label": r["label"],
             "group": r["role_group"],
@@ -354,40 +473,80 @@ def _raw_roles(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             "tone": r["tone"],
             "permissions": json.loads(r["permissions"]),
         }
-    return out
+    rule_rows = conn.execute("SELECT role_id, match_terms FROM role_rules ORDER BY priority ASC, id ASC").fetchall()
+    rules = tuple(
+        (str(r["role_id"]), tuple(str(t).lower() for t in json.loads(r["match_terms"])))
+        for r in rule_rows
+    )
+    return _PolicySnapshot(
+        roles=roles,
+        resolved_roles=_resolve_roles_map(roles),
+        rules=rules,
+        file_sig=file_sig,
+    )
+
+
+def _record_conn_version(entry: _PolicySnapshot, conn_id: int, version: tuple[int, int]) -> None:
+    entry.conn_versions[conn_id] = version
+    entry.conn_versions.move_to_end(conn_id)
+    while len(entry.conn_versions) > _MAX_TRACKED_CONNECTIONS:
+        entry.conn_versions.popitem(last=False)
+
+
+def _get_policy_snapshot(conn: sqlite3.Connection) -> _PolicySnapshot:
+    cache_key = _db_cache_key(conn)
+    if cache_key is None or (conn.in_transaction and conn.total_changes > 0):
+        return _load_policy_snapshot(conn)
+
+    conn_id = id(conn)
+    dv = _data_version(conn)
+    changes = conn.total_changes
+    file_sig = _db_file_signature(cache_key)
+
+    with _POLICY_CACHE_LOCK:
+        gen = _POLICY_CACHE_GENERATION
+        entry = _POLICY_CACHE.get(cache_key)
+        if entry is not None and entry.file_sig == file_sig:
+            recorded = entry.conn_versions.get(conn_id)
+            if recorded is not None:
+                if recorded == (dv, changes):
+                    entry.conn_versions.move_to_end(conn_id)
+                    return entry
+            elif changes == 0:
+                _record_conn_version(entry, conn_id, (dv, changes))
+                return entry
+
+    snapshot = _load_policy_snapshot(conn, file_sig=file_sig)
+    _record_conn_version(snapshot, conn_id, (dv, changes))
+
+    with _POLICY_CACHE_LOCK:
+        if _POLICY_CACHE_GENERATION == gen and not conn.in_transaction:
+            _POLICY_CACHE[cache_key] = snapshot
+    return snapshot
+
+
+def _classify_role_from_snapshot(snapshot: _PolicySnapshot, role_text: str | None) -> dict[str, Any]:
+    hay = (role_text or "").lower()
+    for role_id, terms in snapshot.rules:
+        if any(t in hay for t in terms) and role_id in snapshot.roles:
+            return snapshot.roles[role_id]
+    return snapshot.roles.get("team") or next(iter(snapshot.roles.values()))
+
+
+def _raw_roles(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    snapshot = _get_policy_snapshot(conn)
+    return {rid: _clone_role(role) for rid, role in snapshot.roles.items()}
 
 
 def resolve_role(conn: sqlite3.Connection, role_id: str) -> dict[str, Any] | None:
-    roles = _raw_roles(conn)
-    base = roles.get(role_id)
-    if base is None:
-        return None
-    perms: set[str] = set()
-    vis: set[str] = set()
-    visited: set[str] = set()
-
-    def walk(rid: str) -> None:
-        if rid in visited or rid not in roles:
-            return
-        visited.add(rid)
-        r = roles[rid]
-        perms.update(r["permissions"])
-        vis.update(r["visibleRoleIds"])
-        for parent in r["inherits"]:
-            walk(parent)
-
-    walk(role_id)
-    return {
-        **base,
-        "effectivePermissions": sorted(perms),
-        "effectiveVisibleRoleIds": ["*"] if "*" in vis else sorted(vis),
-    }
+    snapshot = _get_policy_snapshot(conn)
+    resolved = snapshot.resolved_roles.get(role_id)
+    return _clone_role(resolved) if resolved is not None else None
 
 
 def resolve_all_roles(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    roles = _raw_roles(conn)
-    resolved = [resolve_role(conn, rid) for rid in roles]
-    return [r for r in resolved if r is not None]
+    snapshot = _get_policy_snapshot(conn)
+    return [_clone_role(role) for role in snapshot.resolved_roles.values()]
 
 
 def list_permissions(conn: sqlite3.Connection) -> list[dict[str, str]]:
@@ -402,17 +561,14 @@ def parse_team(role_text: str | None) -> str:
 
 
 def _load_role_rules(conn: sqlite3.Connection) -> list[tuple[str, tuple[str, ...]]]:
-    rows = conn.execute("SELECT role_id, match_terms FROM role_rules ORDER BY priority ASC, id ASC").fetchall()
-    return [
-        (str(rule["role_id"]), tuple(str(t).lower() for t in json.loads(rule["match_terms"])))
-        for rule in rows
-    ]
+    snapshot = _get_policy_snapshot(conn)
+    return list(snapshot.rules)
 
 
 def _classify_role_with_data(
     role_text: str | None,
     roles: dict[str, dict[str, Any]],
-    rules: list[tuple[str, tuple[str, ...]]],
+    rules: Iterable[tuple[str, tuple[str, ...]]],
 ) -> dict[str, Any]:
     hay = (role_text or "").lower()
     for role_id, terms in rules:
@@ -428,9 +584,12 @@ def classify_employee_role(
     roles: dict[str, dict[str, Any]] | None = None,
     rules: list[tuple[str, tuple[str, ...]]] | None = None,
 ) -> dict[str, Any]:
-    loaded_roles = roles if roles is not None else _raw_roles(conn)
-    loaded_rules = rules if rules is not None else _load_role_rules(conn)
-    return _classify_role_with_data(role_text, loaded_roles, loaded_rules)
+    if roles is not None and rules is not None:
+        return _clone_role(_classify_role_with_data(role_text, roles, rules))
+    snapshot = _get_policy_snapshot(conn)
+    loaded_roles = roles if roles is not None else snapshot.roles
+    loaded_rules: Iterable[tuple[str, tuple[str, ...]]] = rules if rules is not None else snapshot.rules
+    return _clone_role(_classify_role_with_data(role_text, loaded_roles, loaded_rules))
 
 
 def has_permission(user: dict[str, Any], permission: str) -> bool:
@@ -525,12 +684,12 @@ def evaluate_visibility(actor: dict[str, Any], target: dict[str, Any]) -> tuple[
 
 
 def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str, Any]:
-    roles_map = _raw_roles(conn)
-    role_rules = _load_role_rules(conn)
+    snapshot = _get_policy_snapshot(conn)
+    roles_map = snapshot.roles
     merged: dict[str, dict[str, Any]] = {}
 
     for row in conn.execute("SELECT * FROM employees ORDER BY id").fetchall():
-        matched = classify_employee_role(conn, row["role"], roles=roles_map, rules=role_rules)
+        matched = _classify_role_from_snapshot(snapshot, row["role"])
         key = row["name"].strip().lower()
         merged[key] = {
             "id": f"emp-{row['id']}",
@@ -550,7 +709,7 @@ def build_directory(conn: sqlite3.Connection, actor: dict[str, Any]) -> dict[str
         }
 
     for acc in conn.execute("SELECT id, name, email, title, team, role_id FROM auth_accounts ORDER BY id").fetchall():
-        r = roles_map.get(acc["role_id"]) or classify_employee_role(conn, acc["title"], roles=roles_map, rules=role_rules)
+        r = roles_map.get(acc["role_id"]) or _classify_role_from_snapshot(snapshot, acc["title"])
         key = acc["name"].strip().lower()
         existing = merged.get(key)
         if existing:
@@ -690,6 +849,25 @@ def require_employee_in_scope(
         raise HTTPException(404, "employee not found")
 
 
+def require_role_update_in_scope(
+    conn: sqlite3.Connection,
+    user: dict[str, Any],
+    role_text: str | None,
+    employee_name: str,
+) -> None:
+    """Ensure a target employee role string remains within the caller's RBAC visibility and scope."""
+    matched = classify_employee_role(conn, role_text)
+    target = {
+        "name": employee_name,
+        "team": parse_team(role_text),
+        "roleId": matched["id"],
+        "roleLabel": matched["label"],
+    }
+    allowed, reason = evaluate_visibility(user, target)
+    if not allowed:
+        raise HTTPException(403, reason or "Forbidden: target role is outside your RBAC scope")
+
+
 def require_commitment_in_scope(
     conn: sqlite3.Connection,
     user: dict[str, Any],
@@ -731,11 +909,21 @@ def require_alias_in_scope(
     *,
     scope: dict[str, set] | None = None,
 ) -> None:
-    """Ensure both target employee_id and optional speaker_id exist and are within the caller's RBAC scope."""
+    """Ensure target employee_id and speaker_id are authorized for the caller's RBAC scope.
+
+    Global aliases (``speaker_id is None``) apply across all teams and require an org-wide role
+    (``scope == "all"``).
+    """
     allowed_ids = (scope if scope is not None else get_scope(conn, user))["allowedBackendIds"]
     if employee_id not in allowed_ids or not conn.execute("SELECT 1 FROM employees WHERE id = ?", (employee_id,)).fetchone():
         raise HTTPException(404, "employee not found")
-    if speaker_id is not None and (
+    if speaker_id is None:
+        if user["role"]["scope"] != "all":
+            raise HTTPException(
+                403,
+                f'Forbidden: role "{user["role"]["label"]}" cannot create global aliases',
+            )
+    elif (
         speaker_id not in allowed_ids or not conn.execute("SELECT 1 FROM employees WHERE id = ?", (speaker_id,)).fetchone()
     ):
         raise HTTPException(404, "speaker not found")

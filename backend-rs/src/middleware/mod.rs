@@ -151,7 +151,7 @@ pub async fn rate_limit_middleware(
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(ErrorEnvelope {
                     detail: "Too many requests; please retry shortly".into(),
-                    code: "rate_limited",
+                    code: "rate_limited".into(),
                 }),
             )
                 .into_response();
@@ -206,7 +206,7 @@ pub async fn csrf_middleware(req: Request<Body>, next: Next) -> Response {
             StatusCode::FORBIDDEN,
             Json(ErrorEnvelope {
                 detail: "CSRF verification failed: missing or invalid X-CSRF-Token header".into(),
-                code: "csrf_failed",
+                code: "csrf_failed".into(),
             }),
         )
             .into_response();

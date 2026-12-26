@@ -1,13 +1,19 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
+import DataTableContainer from "@/components/DataTableContainer";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
-import type { DailyReport, UpdateRow } from "@/lib/types";
+import type { DailyReport, MetaSummary } from "@/lib/types";
 import { RoleTag, Tag, severityTone } from "@/components/Tags";
 import { capitalize, cleanTitle, formatLabel, formatShortDate, humanizeDates } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Executive Overview",
+};
 
 export default async function ExecutivePage() {
   const { session, cookieHeader } = await requireSession("/executive");
@@ -21,21 +27,22 @@ export default async function ExecutivePage() {
     );
   }
 
-  const [dir, updates] = await Promise.all([
+  const [dir, meta] = await Promise.all([
     getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
-    getJSON<UpdateRow[]>("/api/updates", cookieHeader),
+    getJSON<MetaSummary>("/api/meta/summary", cookieHeader),
   ]);
 
-  const latestDate = updates.reduce<string>((m, u) => (!m || u.update_date > m ? u.update_date : m), "");
+  const latestDate = meta.latest_update_date ?? "";
   const report = await getJSON<DailyReport>(
-    `/api/reports/daily?date=${encodeURIComponent(latestDate)}`,
+    latestDate ? `/api/reports/daily?date=${encodeURIComponent(latestDate)}` : "/api/reports/daily",
     cookieHeader
   );
 
   const missingRoles = dir.roleCoverage.filter((r) => !r.visible);
   const highBlockers = report.insights.filter((i) => i.severity === "high");
 
-  const dateLabel = formatShortDate(latestDate);
+  const effectiveDate = latestDate || report.date;
+  const dateLabel = formatShortDate(effectiveDate);
 
   return (
     <div className="stack-lg">
@@ -61,39 +68,35 @@ export default async function ExecutivePage() {
       </header>
 
       <section className="panel">
-        <h2>
+        <h2 id="role-coverage-h">
           Role coverage <span className="mono">{dir.roleCoverage.length}</span>
         </h2>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Group</th>
-                <th className="num">Tier</th>
-                <th className="num">Visible</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dir.roleCoverage.map((r) => (
-                <tr key={r.roleId}>
-                  <td>
-                    <RoleTag label={r.roleLabel} tone={r.roleTone} />
-                  </td>
-                  <td>{formatLabel(r.roleGroup)}</td>
-                  <td className="mono num">{r.roleTier}</td>
-                  <td className="mono num">
-                    {r.visibleCount} of {r.totalCount}
-                  </td>
-                  <td>
-                    {r.visible ? <Tag tone="quiet">Visible</Tag> : <Tag tone="neg">{r.reason}</Tag>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTableContainer
+          labelledBy="role-coverage-h"
+          columns={[
+            { label: "Role" },
+            { label: "Group" },
+            { label: "Tier", className: "num" },
+            { label: "Visible", className: "num" },
+            { label: "Status" },
+          ]}
+        >
+          {dir.roleCoverage.map((r) => (
+            <tr key={r.roleId}>
+              <td>
+                <RoleTag label={r.roleLabel} tone={r.roleTone} />
+              </td>
+              <td>{formatLabel(r.roleGroup)}</td>
+              <td className="mono num">{r.roleTier}</td>
+              <td className="mono num">
+                {r.visibleCount} of {r.totalCount}
+              </td>
+              <td>
+                {r.visible ? <Tag tone="quiet">Visible</Tag> : <Tag tone="neg">{r.reason}</Tag>}
+              </td>
+            </tr>
+          ))}
+        </DataTableContainer>
       </section>
 
       <section className="panel">
@@ -112,7 +115,7 @@ export default async function ExecutivePage() {
                     <span>{formatLabel(item.kind)}</span>
                   </div>
                   <h3 className="brief-card-title">
-                    <Link href={`/items/${item.id}?date=${encodeURIComponent(latestDate)}`}>{cleanTitle(item.title)}</Link>
+                    <Link href={`/items/${item.id}?date=${encodeURIComponent(effectiveDate)}`}>{cleanTitle(item.title)}</Link>
                   </h3>
                   <p className="brief-card-quote">
                     <span>{item.evidence[0]?.quote ? `“${item.evidence[0].quote}”` : humanizeDates(item.body)}</span>
@@ -125,35 +128,31 @@ export default async function ExecutivePage() {
       </section>
 
       <section className="panel">
-        <h2>
+        <h2 id="visible-users-h">
           Everyone you can see <span className="mono">{dir.visibleUsers.length}</span>
         </h2>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Role</th>
-                <th>Team</th>
-                <th>Title</th>
-                <th>Source</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dir.visibleUsers.map((u) => (
-                <tr key={u.id}>
-                  <td className="cell-name">{u.name}</td>
-                  <td>
-                    <RoleTag label={u.roleLabel} tone={u.roleTone} />
-                  </td>
-                  <td>{u.team}</td>
-                  <td>{u.title}</td>
-                  <td className="mono">{u.source}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTableContainer
+          labelledBy="visible-users-h"
+          columns={[
+            { label: "Name" },
+            { label: "Role" },
+            { label: "Team" },
+            { label: "Title" },
+            { label: "Source" },
+          ]}
+        >
+          {dir.visibleUsers.map((u) => (
+            <tr key={u.id}>
+              <td className="cell-name">{u.name}</td>
+              <td>
+                <RoleTag label={u.roleLabel} tone={u.roleTone} />
+              </td>
+              <td>{u.team}</td>
+              <td>{u.title}</td>
+              <td className="mono">{u.source}</td>
+            </tr>
+          ))}
+        </DataTableContainer>
       </section>
     </div>
   );

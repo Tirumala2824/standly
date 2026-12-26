@@ -4,16 +4,20 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
+use standly_domain::{
+    AppError, ConnectorCatalogResponse, ConnectorDeletedResponse, ConnectorDispatchResponse,
+    ConnectorSingleResponse, ConnectorTestResponse, ConnectorView, ConnectorsListResponse,
+    CreateConnectorRequest, DispatchConnectorRequest, UpdateConnectorRequest,
+};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::ApiAuthUser;
 use crate::connectors::crypto::{decrypt_secrets, encrypt_secrets, mask_secrets, MASKED_SECRET};
 use crate::db::audit_log;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -31,25 +35,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/connectors/:id/dispatch", post(dispatch_connector))
 }
 
-#[derive(Debug, Serialize)]
-struct ConnectorView {
-    id: String,
-    kind: String,
-    name: String,
-    enabled: bool,
-    config: Value,
-    secrets: HashMap<String, String>,
-    last_tested_at: Option<String>,
-    last_test_ok: Option<bool>,
-    last_test_message: Option<String>,
-    created_at: String,
-    updated_at: String,
-}
-
 async fn load_connector_row(
     state: &AppState,
     id: &str,
-) -> AppResult<(ConnectorView, HashMap<String, String>)> {
+) -> AppResult<(ConnectorView, Value, HashMap<String, String>)> {
     let r = sqlx::query("SELECT * FROM connectors WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -57,7 +46,11 @@ async fn load_connector_row(
         .ok_or_else(|| AppError::NotFound("connector not found".into()))?;
     let cfg_s: String = r.get("config_json");
     let enc_s: String = r.get("secrets_encrypted");
-    let config: Value = serde_json::from_str(&cfg_s).unwrap_or_else(|_| json!({}));
+    let config_val: Value = serde_json::from_str(&cfg_s).unwrap_or_else(|_| json!({}));
+    let config_map: HashMap<String, Value> = config_val
+        .as_object()
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
     let secrets = match decrypt_secrets(&state.config.session_secret, &enc_s) {
         Ok(s) => s,
         Err(err) => {
@@ -77,7 +70,7 @@ async fn load_connector_row(
         kind: r.get("kind"),
         name: r.get("name"),
         enabled: r.get::<i64, _>("enabled") != 0,
-        config,
+        config: config_map,
         secrets: masked,
         last_tested_at: r.get("last_tested_at"),
         last_test_ok: last_test_ok.map(|v| v != 0),
@@ -85,58 +78,50 @@ async fn load_connector_row(
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     };
-    Ok((view, secrets))
+    Ok((view, config_val, secrets))
 }
 
-async fn catalog(State(state): State<AppState>, _user: AuthUser) -> Json<Value> {
-    Json(json!({ "catalog": state.connectors.catalog() }))
+async fn catalog(
+    State(state): State<AppState>,
+    _user: ApiAuthUser,
+) -> Json<ConnectorCatalogResponse> {
+    Json(ConnectorCatalogResponse {
+        catalog: state.connectors.catalog(),
+    })
 }
 
-async fn list_connectors(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_connectors(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<ConnectorsListResponse>> {
     user.require_permission("connectors:manage")?;
     let rows = sqlx::query("SELECT id FROM connectors ORDER BY created_at DESC")
         .fetch_all(&state.pool)
         .await?;
-    let mut out = Vec::with_capacity(rows.len());
+    let mut connectors = Vec::with_capacity(rows.len());
     for r in rows {
         let id: String = r.get("id");
-        let (view, _) = load_connector_row(&state, &id).await?;
-        out.push(view);
+        let (view, _, _) = load_connector_row(&state, &id).await?;
+        connectors.push(view);
     }
-    Ok(Json(json!({
-        "connectors": out,
-        "catalog": state.connectors.catalog(),
-    })))
-}
-
-#[derive(Debug, Deserialize)]
-struct CreateConnectorIn {
-    kind: String,
-    name: String,
-    #[serde(default = "default_true")]
-    enabled: bool,
-    #[serde(default)]
-    config: Value,
-    #[serde(default)]
-    secrets: HashMap<String, String>,
-}
-
-fn default_true() -> bool {
-    true
+    Ok(Json(ConnectorsListResponse {
+        connectors,
+        catalog: state.connectors.catalog(),
+    }))
 }
 
 async fn create_connector(
     State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<CreateConnectorIn>,
-) -> AppResult<(StatusCode, Json<Value>)> {
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<CreateConnectorRequest>,
+) -> AppResult<(StatusCode, Json<ConnectorSingleResponse>)> {
     user.require_permission("connectors:manage")?;
     let impl_conn = state.connectors.get(&body.kind).ok_or_else(|| {
         AppError::Unprocessable(format!("Unknown connector kind '{}'", body.kind))
     })?;
     let name = body.name.trim();
     if name.is_empty() {
-        return Err(AppError::Unprocessable("Connector name is required".into()));
+        return Err(AppError::Unprocessable("Connector name is required".into()).into());
     }
     let cfg = if body.config.is_null() {
         json!({})
@@ -174,26 +159,21 @@ async fn create_connector(
     )
     .await;
 
-    let (view, _) = load_connector_row(&state, &id).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "connector": view }))))
-}
-
-#[derive(Debug, Deserialize)]
-struct UpdateConnectorIn {
-    name: Option<String>,
-    enabled: Option<bool>,
-    config: Option<Value>,
-    secrets: Option<HashMap<String, String>>,
+    let (connector, _, _) = load_connector_row(&state, &id).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ConnectorSingleResponse { connector }),
+    ))
 }
 
 async fn update_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-    Json(body): Json<UpdateConnectorIn>,
-) -> AppResult<Json<Value>> {
+    Json(body): Json<UpdateConnectorRequest>,
+) -> AppResult<Json<ConnectorSingleResponse>> {
     user.require_permission("connectors:manage")?;
-    let (existing, mut existing_secrets) = load_connector_row(&state, &id).await?;
+    let (existing, existing_cfg, mut existing_secrets) = load_connector_row(&state, &id).await?;
     let impl_conn = state
         .connectors
         .get(&existing.kind)
@@ -206,7 +186,7 @@ async fn update_connector(
         .filter(|s| !s.is_empty())
         .unwrap_or(&existing.name);
     let new_enabled = body.enabled.unwrap_or(existing.enabled);
-    let new_config = body.config.unwrap_or(existing.config);
+    let new_config = body.config.unwrap_or(existing_cfg);
 
     if let Some(incoming) = body.secrets {
         for (k, v) in incoming {
@@ -250,22 +230,22 @@ async fn update_connector(
     )
     .await;
 
-    let (view, _) = load_connector_row(&state, &id).await?;
-    Ok(Json(json!({ "connector": view })))
+    let (connector, _, _) = load_connector_row(&state, &id).await?;
+    Ok(Json(ConnectorSingleResponse { connector }))
 }
 
 async fn delete_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<ConnectorDeletedResponse>> {
     user.require_permission("connectors:manage")?;
     let res = sqlx::query("DELETE FROM connectors WHERE id = ?")
         .bind(&id)
         .execute(&state.pool)
         .await?;
     if res.rows_affected() == 0 {
-        return Err(AppError::NotFound("connector not found".into()));
+        return Err(AppError::NotFound("connector not found".into()).into());
     }
     audit_log(
         &state.pool,
@@ -276,22 +256,22 @@ async fn delete_connector(
         None,
     )
     .await;
-    Ok(Json(json!({ "deleted": id })))
+    Ok(Json(ConnectorDeletedResponse { deleted: id }))
 }
 
 async fn test_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<ConnectorTestResponse>> {
     user.require_permission("connectors:manage")?;
-    let (view, secrets) = load_connector_row(&state, &id).await?;
+    let (view, cfg_val, secrets) = load_connector_row(&state, &id).await?;
     let impl_conn = state
         .connectors
         .get(&view.kind)
         .ok_or_else(|| AppError::Internal("connector kind missing".into()))?;
 
-    let result = impl_conn.health_check(&view.config, &secrets).await;
+    let result = impl_conn.health_check(&cfg_val, &secrets).await;
     sqlx::query(
         "UPDATE connectors
          SET last_tested_at = datetime('now'), last_test_ok = ?, last_test_message = ?, updated_at = datetime('now')
@@ -313,34 +293,27 @@ async fn test_connector(
     )
     .await;
 
-    let (updated, _) = load_connector_row(&state, &id).await?;
-    Ok(Json(json!({ "result": result, "connector": updated })))
-}
-
-#[derive(Debug, Deserialize)]
-struct DispatchIn {
-    event: String,
-    #[serde(default)]
-    payload: Value,
+    let (connector, _, _) = load_connector_row(&state, &id).await?;
+    Ok(Json(ConnectorTestResponse { result, connector }))
 }
 
 async fn dispatch_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-    Json(body): Json<DispatchIn>,
-) -> AppResult<Json<Value>> {
+    Json(body): Json<DispatchConnectorRequest>,
+) -> AppResult<Json<ConnectorDispatchResponse>> {
     user.require_permission("connectors:manage")?;
-    let (view, secrets) = load_connector_row(&state, &id).await?;
+    let (view, cfg_val, secrets) = load_connector_row(&state, &id).await?;
     if !view.enabled {
-        return Err(AppError::Conflict("Connector is disabled".into()));
+        return Err(AppError::Conflict("Connector is disabled".into()).into());
     }
     let impl_conn = state
         .connectors
         .get(&view.kind)
         .ok_or_else(|| AppError::Internal("connector kind missing".into()))?;
     let result = impl_conn
-        .dispatch(&view.config, &secrets, &body.event, &body.payload)
+        .dispatch(&cfg_val, &secrets, &body.event, &body.payload)
         .await;
     audit_log(
         &state.pool,
@@ -351,5 +324,5 @@ async fn dispatch_connector(
         Some(&body.event),
     )
     .await;
-    Ok(Json(json!({ "result": result })))
+    Ok(Json(ConnectorDispatchResponse { result }))
 }
