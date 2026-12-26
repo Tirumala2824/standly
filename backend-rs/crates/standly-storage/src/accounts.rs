@@ -102,8 +102,7 @@ pub async fn create_account(
     }
 
     let id = format!("acc-{}", &Uuid::new_v4().to_string()[..8]);
-    let hash = password::hash_passcode(passcode)
-        .map_err(|e| AppError::Internal(format!("password hash failed: {e}")))?;
+    let hash = password::hash_passcode_async(passcode.to_string()).await?;
 
     sqlx::query(
         "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
@@ -260,8 +259,7 @@ pub async fn reset_passcode(
             "New passcode must be at least 8 characters".into(),
         ));
     }
-    let hash = password::hash_passcode(new_pw)
-        .map_err(|e| AppError::Internal(format!("password hash failed: {e}")))?;
+    let hash = password::hash_passcode_async(new_pw.to_string()).await?;
     sqlx::query(
         "UPDATE auth_accounts SET passcode_hash = ?, updated_at = datetime('now') WHERE id = ?",
     )

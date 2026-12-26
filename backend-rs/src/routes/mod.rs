@@ -20,11 +20,20 @@ pub mod voice;
 pub mod webhooks;
 
 use axum::{
-    http::{header, HeaderValue, Method},
-    middleware as axum_mw, Router,
+    extract::DefaultBodyLimit,
+    http::{header, HeaderValue, Method, StatusCode},
+    middleware as axum_mw,
+    response::{IntoResponse, Response},
+    Json, Router,
 };
-use tower_http::cors::CorsLayer;
+use std::any::Any;
+use std::time::Duration;
+use tower_http::{
+    catch_panic::CatchPanicLayer, cors::CorsLayer, limit::RequestBodyLimitLayer,
+    timeout::TimeoutLayer,
+};
 
+use crate::error::ErrorEnvelope;
 use crate::middleware::{
     csrf_middleware, observability_and_security_headers, rate_limit_middleware,
 };
@@ -33,6 +42,25 @@ use crate::state::AppState;
 fn log_ai_fallback(operation: &str, error: &standly_domain::AppError) {
     let code = error.status_code_and_name().1;
     tracing::warn!(operation, code, "AI service fallback");
+}
+
+fn handle_panic(err: Box<dyn Any + Send + 'static>) -> Response {
+    let detail = if let Some(s) = err.downcast_ref::<String>() {
+        s.as_str()
+    } else if let Some(s) = err.downcast_ref::<&str>() {
+        s
+    } else {
+        "unknown panic payload"
+    };
+    tracing::error!(panic = %detail, "handler panicked");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ErrorEnvelope {
+            detail: "Internal server error".into(),
+            code: "internal_error".into(),
+        }),
+    )
+        .into_response()
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -63,18 +91,18 @@ pub fn build_router(state: AppState) -> Router {
             header::HeaderName::from_static("mcp-session-id"),
         ]);
 
-    Router::new()
+    let standard_body_limit = state.config.max_body_bytes;
+    let large_body_limit = state.config.max_large_body_bytes;
+    let request_timeout = Duration::from_secs(state.config.request_timeout_secs.max(1));
+
+    let standard_routes = Router::new()
         .merge(health::router())
         .merge(auth::router())
         .merge(accounts::router())
         .merge(rbac::router())
         .merge(connectors::router())
-        .merge(plugins::router())
-        .merge(mcp::router())
-        .merge(skills::router())
         .merge(employees::router())
         .merge(calls::router())
-        .merge(webhooks::router())
         .merge(me::router())
         .merge(demo::router())
         .merge(updates::router())
@@ -83,12 +111,28 @@ pub fn build_router(state: AppState) -> Router {
         .merge(actions::router())
         .merge(promises::router())
         .merge(reports::router())
+        .layer(DefaultBodyLimit::max(standard_body_limit))
+        .layer(RequestBodyLimitLayer::new(standard_body_limit));
+
+    let large_payload_routes = Router::new()
+        .merge(webhooks::router())
         .merge(voice::router())
+        .merge(skills::router())
+        .merge(plugins::router())
+        .merge(mcp::router())
+        .layer(DefaultBodyLimit::max(large_body_limit))
+        .layer(RequestBodyLimitLayer::new(large_body_limit));
+
+    Router::new()
+        .merge(standard_routes)
+        .merge(large_payload_routes)
         .layer(axum_mw::from_fn(csrf_middleware))
         .layer(axum_mw::from_fn_with_state(
             state.clone(),
             rate_limit_middleware,
         ))
+        .layer(TimeoutLayer::new(request_timeout))
+        .layer(CatchPanicLayer::custom(handle_panic))
         .layer(cors)
         .layer(axum_mw::from_fn(observability_and_security_headers))
         .with_state(state)
