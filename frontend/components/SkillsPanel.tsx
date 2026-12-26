@@ -8,22 +8,149 @@ import { Tag } from "./Tags";
 const DEFAULT_SAMPLE_INPUTS: Record<string, string> = {
   "standup-extraction": JSON.stringify(
     {
-      transcript: "Yesterday I finished the auth migration. Today I am wiring up the billing tests. Blocked on Vikram for staging API keys.",
+      transcript:
+        "Yesterday I finished the auth migration. Today I am wiring up the billing tests. Blocked on Vikram for staging API keys.",
       employee_name: "Divya Rao",
+      known_names: ["Vikram Singh"],
+      today: "2026-04-20",
     },
     null,
     2,
   ),
   "daily-brief-synthesis": JSON.stringify(
     {
-      report_date: "2026-04-20",
-      employees_count: 6,
-      updates: [
-        { employee_name: "Divya Rao", today_plan: "Ship checkout validation", blockers: ["Waiting on staging keys"] },
+      date: "2026-04-20",
+      summary: {
+        calls_completed: 5,
+        eligible_engineers: 6,
+        calls_pending: 1,
+        calls_failed: 0,
+        skipped_today: 0,
+        commitments_incomplete: 2,
+        awaiting_verification: 1,
+        active_blockers: 1,
+        new_insights: 1,
+      },
+      insights: [
+        {
+          id: "ins-1",
+          title: "Staging API keys blocking billing tests",
+          severity: "medium",
+          state: "open",
+          body: "Divya Rao is waiting on Vikram Singh for staging API keys.",
+          recommended_action: "Confirm ETA for staging API keys.",
+          evidence: [
+            {
+              update_id: 10,
+              employee: "Divya Rao",
+              update_date: "2026-04-20",
+              quote: "Blocked on Vikram for staging API keys.",
+            },
+          ],
+        },
       ],
-      dependencies: [],
-      blockers: [],
-      delayed_commitments: [],
+    },
+    null,
+    2,
+  ),
+  "commitment-matching": JSON.stringify(
+    {
+      open_commitments: [
+        { id: 1, description: "Finish the auth migration", status: "open" },
+        { id: 2, description: "Wire up billing tests", status: "open" },
+      ],
+      update: {
+        employee_name: "Divya Rao",
+        yesterday_update:
+          "I finished the auth migration, but billing tests are still blocked on staging keys.",
+        previous_commitment_status: "in_progress",
+        blockers: ["Billing tests are blocked on staging keys."],
+      },
+    },
+    null,
+    2,
+  ),
+  "dependency-detection": JSON.stringify(
+    {
+      names: { "1": "Rahul Mehta", "2": "Priya Nair" },
+      as_of: "2026-04-20",
+      updates: [
+        {
+          id: 10,
+          employee_id: 1,
+          update_date: "2026-04-20",
+          blockers: ["Waiting on Priya Nair for frontend API requirements"],
+          dependencies: [],
+        },
+        {
+          id: 11,
+          employee_id: 2,
+          update_date: "2026-04-20",
+          blockers: ["Blocked on Rahul Mehta for backend API documentation"],
+          dependencies: [],
+        },
+      ],
+    },
+    null,
+    2,
+  ),
+  "blocker-clustering": JSON.stringify(
+    {
+      names: { "1": "Arjun Verma" },
+      updates: [
+        { id: 1, employee_id: 1, update_date: "2026-04-18", blockers: ["Waiting for test credentials"] },
+        { id: 2, employee_id: 1, update_date: "2026-04-19", blockers: ["Test credentials still pending"] },
+        {
+          id: 3,
+          employee_id: 1,
+          update_date: "2026-04-20",
+          blockers: ["Cannot start testing without test credentials"],
+        },
+      ],
+    },
+    null,
+    2,
+  ),
+  "eta-broker": JSON.stringify(
+    {
+      employee_id: 1,
+      update_date: "2026-04-20",
+      roster: { "1": "Rahul Mehta", "2": "Priya Nair" },
+      updates: [
+        {
+          id: 5,
+          employee_id: 2,
+          update_date: "2026-04-20",
+          blockers: ["Waiting on Rahul Mehta for backend API documentation"],
+          dependencies: [],
+        },
+      ],
+      update: {
+        employee_name: "Rahul Mehta",
+        today_plan: "I will share the backend API documentation with Priya Nair by 3 PM.",
+      },
+    },
+    null,
+    2,
+  ),
+  "ask-standly": JSON.stringify(
+    {
+      question: "What should I review first?",
+      date: "2026-04-20",
+      updates: [{ id: 10, employee_name: "Rahul Mehta", update_date: "2026-04-20" }],
+      insights: [
+        {
+          id: "ins-1",
+          title: "Potential dependency conflict: Rahul Mehta and Priya Nair",
+          severity: "high",
+          needs_review: true,
+          recommended_action: "Coordinate a 15-minute sync.",
+          evidence: [
+            { update_id: 10, employee: "Rahul Mehta", update_date: "2026-04-20", quote: "Waiting on Priya" },
+          ],
+        },
+      ],
+      commitments: [],
     },
     null,
     2,
@@ -138,7 +265,7 @@ export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMeta
           {result ? (
             <div className="callout-dashed">
               <div style={{ marginBottom: 8 }}>
-                <strong>{result.skill}</strong> v{result.version} ·{" "}
+                <strong>{result.skill_id}</strong> v{result.version} ·{" "}
                 <span className="mono">{result.duration_ms.toFixed(1)} ms</span>
               </div>
               <pre className="mono" style={{ overflowX: "auto", fontSize: 12, margin: 0 }}>

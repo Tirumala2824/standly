@@ -4,11 +4,20 @@ from __future__ import annotations
 import logging
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from ..auth import ActorContext, require_internal_token, verify_actor_context
 from ..schemas import SkillExecuteRequest, SkillExecuteResponse, SkillMetadata
-from ..skills import SkillError, SkillNotFoundError, registry
+from ..skills import (
+    SkillError,
+    SkillNotFoundError,
+    SkillOutputValidationError,
+    SkillRegistry,
+    SkillTimeoutError,
+    SkillValidationError,
+    registry,
+)
 
 SKILL_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
@@ -17,6 +26,10 @@ router = APIRouter(
     tags=["skills"],
     dependencies=[Depends(require_internal_token)],
 )
+
+
+def _get_registry(request: Request) -> SkillRegistry:
+    return getattr(request.app.state, "skill_registry", registry)
 
 
 def _validate_skill_id(skill_id: str) -> None:
@@ -40,31 +53,34 @@ def _enforce_skill_permissions(actor: ActorContext | None, required_permissions:
 @router.get("", response_model=list[SkillMetadata])
 def list_skills(
     _actor: ActorContext | None = Depends(verify_actor_context),
+    skill_registry: SkillRegistry = Depends(_get_registry),
 ) -> list[SkillMetadata]:
-    return registry.list_metadata()
+    return skill_registry.list_metadata()
 
 
 @router.get("/{skill_id}", response_model=SkillMetadata)
 def describe_skill(
     skill_id: str,
     _actor: ActorContext | None = Depends(verify_actor_context),
+    skill_registry: SkillRegistry = Depends(_get_registry),
 ) -> SkillMetadata:
     _validate_skill_id(skill_id)
     try:
-        return registry.get(skill_id).metadata
+        return skill_registry.get(skill_id).metadata
     except SkillNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/{skill_id}/execute", response_model=SkillExecuteResponse)
-def execute_skill(
+async def execute_skill(
     skill_id: str,
     body: SkillExecuteRequest,
     actor: ActorContext | None = Depends(verify_actor_context),
-) -> SkillExecuteResponse:
+    skill_registry: SkillRegistry = Depends(_get_registry),
+) -> SkillExecuteResponse | JSONResponse:
     _validate_skill_id(skill_id)
     try:
-        skill = registry.get(skill_id)
+        skill = skill_registry.get(skill_id)
     except SkillNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -79,8 +95,26 @@ def execute_skill(
         )
 
     try:
-        return registry.execute(skill_id, body.input, config=body.config)
+        return await skill_registry.execute(skill_id, body.input, config=body.config)
     except SkillNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SkillOutputValidationError as exc:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": f"skill '{exc.skill_id}' returned malformed output",
+                "errors": exc.errors,
+            },
+        )
+    except SkillValidationError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": str(exc),
+                "errors": exc.errors,
+            },
+        )
+    except SkillTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
     except (SkillError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
