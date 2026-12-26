@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { SkillMetadata, SkillRunResult } from "@/lib/types";
+import SortableTable from "./SortableTable";
 import { Tag } from "./Tags";
 
 const DEFAULT_SAMPLE_INPUTS: Record<string, string> = {
@@ -280,22 +281,61 @@ export default function SkillsPanel({
         </div>
       ) : (
         <div className="stack-lg">
-          <ul className="side-list">
-            {skills.map((s) => (
-              <li key={s.id}>
-                <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
-                  <div>
-                    <span className="side-title">
-                      {s.name} <Tag tone="quiet">{s.id}</Tag> <Tag tone="quiet">v{s.version}</Tag>{" "}
-                      <Tag tone="quiet">{s.category}</Tag>{" "}
-                      {s.enabled === false ? <Tag tone="neg">Disabled</Tag> : <Tag tone="pos">Active</Tag>}
-                    </span>
-                    <span className="side-sub">{s.description}</span>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <SortableTable
+            label="Available skills"
+            rows={skills}
+            rowKey={(s) => s.id}
+            defaultSort={{ key: "name", direction: "ascending" }}
+            columns={[
+              {
+                key: "name",
+                label: "Skill",
+                sortType: "text",
+                sortValue: (s) => s.name,
+                render: (s) => (
+                  <>
+                    <div className="cell-name" style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <span>{s.name}</span>
+                      <Tag tone="quiet">{s.id}</Tag>
+                    </div>
+                    <div className="cell-sub">{s.description}</div>
+                  </>
+                ),
+              },
+              {
+                key: "version",
+                label: "Version",
+                className: "mono",
+                sortType: "text",
+                sortValue: (s) => s.version,
+                render: (s) => `v${s.version}`,
+              },
+              {
+                key: "category",
+                label: "Category",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (s) => s.category,
+                render: (s) => <Tag tone="quiet">{s.category}</Tag>,
+              },
+              {
+                key: "status",
+                label: "Status",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (s) => (s.enabled === false ? "Disabled" : "Active"),
+                render: (s) => (s.enabled === false ? <Tag tone="neg">Disabled</Tag> : <Tag tone="pos">Active</Tag>),
+              },
+              {
+                key: "actions",
+                label: "Actions",
+                className: "cell-actions",
+                sortable: false,
+                render: (s) => (
+                  <div className="cell-actions-row">
                     <button
                       type="button"
-                      className="btn-ghost"
+                      className="btn-ghost btn-sm"
                       disabled={rowBusy === s.id || !aiReachable}
                       onClick={() => void onCheckHealth(s)}
                     >
@@ -304,7 +344,7 @@ export default function SkillsPanel({
                     {canManage ? (
                       <button
                         type="button"
-                        className="btn-ghost"
+                        className="btn-ghost btn-sm"
                         disabled={rowBusy === s.id || !aiReachable}
                         onClick={() => void onToggle(s)}
                       >
@@ -313,16 +353,16 @@ export default function SkillsPanel({
                     ) : null}
                     <button
                       type="button"
-                      className={selectedId === s.id ? "btn-ink" : "btn-ghost"}
+                      className={selectedId === s.id ? "btn-ink btn-sm" : "btn-ghost btn-sm"}
                       onClick={() => onSelect(s.id)}
                     >
                       {selectedId === s.id ? "Selected" : "Inspect"}
                     </button>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                ),
+              },
+            ]}
+          />
 
           <form className="stack-lg" onSubmit={(ev) => void onRun(ev)}>
             <label className="field-label">

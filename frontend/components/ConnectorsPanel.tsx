@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ConnectorCatalogEntry, ConnectorView } from "@/lib/types";
+import SortableTable from "./SortableTable";
 import { Tag } from "./Tags";
 
 export default function ConnectorsPanel({
@@ -195,7 +196,7 @@ export default function ConnectorsPanel({
 
       <section className="panel">
         <div className="panel-head">
-          <h2>Configured connectors</h2>
+          <h2 id="configured-connectors-h">Configured connectors</h2>
           <span className="count">{connectors.length}</span>
         </div>
         {connectors.length === 0 ? (
@@ -203,38 +204,79 @@ export default function ConnectorsPanel({
             No connectors configured yet. Add Slack, GitHub, Linear/Jira, Bolna Voice, or an Outbound Webhook above.
           </div>
         ) : (
-          <ul className="side-list">
-            {connectors.map((c) => (
-              <li key={c.id}>
-                <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
-                  <div>
-                    <span className="side-title">
-                      {c.name} <Tag tone="quiet">{c.kind}</Tag>{" "}
-                      {c.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>}
-                      {c.last_test_ok === true ? <Tag tone="pos">Healthy</Tag> : null}
-                      {c.last_test_ok === false ? <Tag tone="neg">Test failed</Tag> : null}
-                    </span>
-                    <span className="side-sub">
+          <SortableTable
+            labelledBy="configured-connectors-h"
+            rows={connectors}
+            rowKey={(c) => c.id}
+            defaultSort={{ key: "name", direction: "ascending" }}
+            columns={[
+              {
+                key: "name",
+                label: "Connector",
+                cellClassName: "cell-name cell-nowrap",
+                sortType: "text",
+                sortValue: (c) => c.name,
+                render: (c) => c.name,
+              },
+              {
+                key: "kind",
+                label: "Kind",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (c) => c.kind,
+                render: (c) => <Tag tone="quiet">{c.kind}</Tag>,
+              },
+              {
+                key: "status",
+                label: "Status",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (c) =>
+                  `${c.enabled ? "Enabled" : "Disabled"} ${c.last_test_ok === true ? "Healthy" : c.last_test_ok === false ? "Test failed" : ""}`,
+                render: (c) => (
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    {c.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>}
+                    {c.last_test_ok === true ? <Tag tone="pos">Healthy</Tag> : null}
+                    {c.last_test_ok === false ? <Tag tone="neg">Test failed</Tag> : null}
+                  </span>
+                ),
+              },
+              {
+                key: "details",
+                label: "Config & last test",
+                sortType: "date",
+                sortValue: (c) => c.last_tested_at ?? null,
+                render: (c) => (
+                  <>
+                    <div className="cell-sub" style={{ marginTop: 0 }}>
                       Config: <span className="mono">{JSON.stringify(c.config)}</span>
-                    </span>
+                    </div>
                     {Object.keys(c.secrets).length > 0 ? (
-                      <span className="side-sub">
+                      <div className="cell-sub">
                         Secrets:{" "}
                         {Object.entries(c.secrets)
                           .map(([k, v]) => `${k}=${v}`)
                           .join(" · ")}
-                      </span>
+                      </div>
                     ) : null}
                     {c.last_test_message ? (
-                      <span className="side-sub">
+                      <div className="cell-sub">
                         Last test ({c.last_tested_at ?? "—"}): {c.last_test_message}
-                      </span>
+                      </div>
                     ) : null}
-                  </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  </>
+                ),
+              },
+              {
+                key: "actions",
+                label: "Actions",
+                className: "cell-actions",
+                sortable: false,
+                render: (c) => (
+                  <div className="cell-actions-row">
                     <button
                       type="button"
-                      className="btn btn-ghost"
+                      className="btn-ghost btn-sm"
                       disabled={rowBusy === c.id}
                       onClick={() => void onTest(c)}
                     >
@@ -242,7 +284,7 @@ export default function ConnectorsPanel({
                     </button>
                     <button
                       type="button"
-                      className="btn btn-ghost"
+                      className="btn-ghost btn-sm"
                       disabled={rowBusy === c.id}
                       onClick={() => void onToggle(c)}
                     >
@@ -250,17 +292,17 @@ export default function ConnectorsPanel({
                     </button>
                     <button
                       type="button"
-                      className="btn btn-ghost"
+                      className="btn-ghost btn-sm"
                       disabled={rowBusy === c.id}
                       onClick={() => void onDelete(c)}
                     >
                       Remove
                     </button>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                ),
+              },
+            ]}
+          />
         )}
       </section>
     </div>
