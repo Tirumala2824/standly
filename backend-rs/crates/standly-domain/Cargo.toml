@@ -5,6 +5,8 @@ edition = "2021"
 description = "Standly portable domain DTOs, OpenAPI schemas, and error types"
 
 [dependencies]
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

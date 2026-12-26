@@ -5,7 +5,7 @@ use standly_domain::{
 };
 use std::collections::{HashMap, HashSet};
 
-use crate::{commitments, map_sqlx_err, rbac};
+use crate::{commitments, map_sqlx_err, rbac, time::is_date_in_ooo_range};
 
 pub struct ReportContext {
     pub scoped_ids: HashSet<i64>,
@@ -27,10 +27,12 @@ pub async fn load_report_context(
     team: Option<&str>,
 ) -> AppResult<ReportContext> {
     let dir = rbac::build_directory(pool, user).await?;
-    let emp_rows = sqlx::query("SELECT id, name, role, consent, skip_date FROM employees")
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?;
+    let emp_rows = sqlx::query(
+        "SELECT id, name, role, consent, skip_date, ooo_start_date, ooo_end_date FROM employees",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_err)?;
 
     let mut scoped_ids: HashSet<i64> = HashSet::new();
     let mut emp_names: HashMap<i64, String> = HashMap::new();
@@ -53,7 +55,11 @@ pub async fn load_report_context(
         emp_names.insert(id, name.clone());
         let consent = r.get::<i64, _>("consent") != 0;
         let skip_date: Option<String> = r.get("skip_date");
-        if skip_date.as_deref() == Some(day) {
+        let ooo_start: Option<String> = r.get("ooo_start_date");
+        let ooo_end: Option<String> = r.get("ooo_end_date");
+        if skip_date.as_deref() == Some(day)
+            || is_date_in_ooo_range(day, ooo_start.as_deref(), ooo_end.as_deref())
+        {
             skipped.push(ReportEmployeeRef {
                 employee_id: id,
                 employee: name,

@@ -40,7 +40,7 @@ pub(crate) fn is_terminal_call_status(status: &str) -> bool {
 }
 
 fn check_calling_window(
-    now_ist: chrono::DateTime<chrono::FixedOffset>,
+    now_utc: chrono::DateTime<chrono::Utc>,
     start: &str,
     end: &str,
     tz_name: &str,
@@ -49,11 +49,8 @@ fn check_calling_window(
         .unwrap_or_else(|_| NaiveTime::from_hms_opt(10, 0, 0).unwrap());
     let e = NaiveTime::parse_from_str(end, "%H:%M")
         .unwrap_or_else(|_| NaiveTime::from_hms_opt(18, 0, 0).unwrap());
-    let local_time = if let Ok(tz) = tz_name.parse::<chrono_tz::Tz>() {
-        now_ist.with_timezone(&tz).time()
-    } else {
-        now_ist.time()
-    };
+    let tz = standly_storage::time::resolve_tz(tz_name);
+    let local_time = now_utc.with_timezone(&tz).time();
     local_time >= s && local_time <= e
 }
 
@@ -85,16 +82,27 @@ async fn initiate(
         );
     }
 
-    let today = state.config.today_ist();
+    let cw_start: String = emp.get("calling_window_start");
+    let cw_end: String = emp.get("calling_window_end");
+    let tz: String = emp.get("timezone");
+    let today = state.config.today_in_tz(&tz);
     let skip_date: Option<String> = emp.get("skip_date");
     if skip_date.as_deref() == Some(today.as_str()) {
         return Err(AppError::Conflict("employee asked to skip today's call".into()).into());
     }
+    let ooo_start: Option<String> = emp.get("ooo_start_date");
+    let ooo_end: Option<String> = emp.get("ooo_end_date");
+    if standly_storage::time::is_date_in_ooo_range(&today, ooo_start.as_deref(), ooo_end.as_deref())
+    {
+        return Err(AppError::Conflict(format!(
+            "employee is out of office ({} to {})",
+            ooo_start.unwrap_or_default(),
+            ooo_end.unwrap_or_default()
+        ))
+        .into());
+    }
 
-    let cw_start: String = emp.get("calling_window_start");
-    let cw_end: String = emp.get("calling_window_end");
-    let tz: String = emp.get("timezone");
-    if !check_calling_window(state.config.now_ist(), &cw_start, &cw_end, &tz) {
+    if !check_calling_window(state.config.now_utc(), &cw_start, &cw_end, &tz) {
         return Err(AppError::Conflict(format!(
             "outside calling window {cw_start}-{cw_end} ({tz})"
         ))
@@ -344,13 +352,18 @@ async fn context_preview(
     if !dir.allowed_backend_ids.contains(&employee_id) {
         return Err(AppError::NotFound("employee not found".into()).into());
     }
-    let today = state.config.today_ist();
+    let tz: String = sqlx::query_scalar("SELECT timezone FROM employees WHERE id = ?")
+        .bind(employee_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("employee not found".into()))?;
+    let today = state.config.today_in_tz(&tz);
     let (user_data, _) =
         standly_storage::calls::build_call_context_with_actions(&state.pool, employee_id, &today)
             .await?;
     let resolved = resolve_active_voice_provider(&state).await;
     Ok(Json(CallContextPreviewResponse {
-        as_of: state.config.today_ist(),
+        as_of: today,
         live: resolved.provider.is_live(),
         user_data,
     }))

@@ -233,7 +233,7 @@ export default async function DashboardPage({ searchParams }: Props) {
                             employeeName={p.employee}
                             consent={Boolean(e?.consent)}
                             canCall={canCall}
-                            skipping={e?.skipping_today}
+                            skipping={Boolean(e?.skipping_today || e?.out_of_office_today)}
                           />
                         ) : null}
                       </div>

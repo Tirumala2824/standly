@@ -23,8 +23,9 @@ async fn create_employee(
     ApiAuthUser(user): ApiAuthUser,
     Json(body): Json<CreateEmployeeRequest>,
 ) -> AppResult<(StatusCode, Json<Employee>)> {
-    let today = state.config.today_ist();
-    let emp = standly_storage::employees::create_employee(&state.pool, &user, body, &today).await?;
+    let now_utc = state.config.now_utc();
+    let emp =
+        standly_storage::employees::create_employee(&state.pool, &user, body, now_utc).await?;
     Ok((StatusCode::CREATED, Json(emp)))
 }
 
@@ -32,8 +33,8 @@ async fn list_employees(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
 ) -> AppResult<Json<Vec<Employee>>> {
-    let today = state.config.today_ist();
-    let list = standly_storage::employees::list_employees(&state.pool, &user, &today).await?;
+    let now_utc = state.config.now_utc();
+    let list = standly_storage::employees::list_employees(&state.pool, &user, now_utc).await?;
     Ok(Json(list))
 }
 
@@ -52,9 +53,9 @@ async fn edit_employee(
     Path(emp_id): Path<i64>,
     Json(body): Json<UpdateEmployeeRequest>,
 ) -> AppResult<Json<Employee>> {
-    let today = state.config.today_ist();
-    let emp =
-        standly_storage::employees::edit_employee(&state.pool, &user, emp_id, body, &today).await?;
+    let now_utc = state.config.now_utc();
+    let emp = standly_storage::employees::edit_employee(&state.pool, &user, emp_id, body, now_utc)
+        .await?;
     Ok(Json(emp))
 }
 
@@ -63,7 +64,7 @@ async fn skip_today(
     ApiAuthUser(user): ApiAuthUser,
     Path(emp_id): Path<i64>,
 ) -> AppResult<Json<Employee>> {
-    let today = state.config.today_ist();
-    let emp = standly_storage::employees::skip_today(&state.pool, &user, emp_id, &today).await?;
+    let now_utc = state.config.now_utc();
+    let emp = standly_storage::employees::skip_today(&state.pool, &user, emp_id, now_utc).await?;
     Ok(Json(emp))
 }

@@ -15,6 +15,7 @@ pub mod rbac_directory;
 pub mod reports;
 pub mod seed;
 pub mod sessions;
+pub mod time;
 pub mod updates;
 pub mod webhooks;
 

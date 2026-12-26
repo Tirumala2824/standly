@@ -8,6 +8,7 @@ use std::time::Duration;
 
 const INIT_SQL: &str = include_str!("../../../migrations/001_init.sql");
 const CONNECTOR_SCOPING_SQL: &str = include_str!("../../../migrations/002_connector_scoping.sql");
+const EMPLOYEE_OOO_SQL: &str = include_str!("../../../migrations/003_employee_ooo.sql");
 
 pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     if let Some(parent) = db_path.parent() {
@@ -89,6 +90,39 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         }
         sqlx::query(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('002_connector_scoping')",
+        )
+        .execute(pool)
+        .await?;
+    }
+
+    let applied_003: Option<(String,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = '003_employee_ooo'")
+            .fetch_optional(pool)
+            .await?;
+
+    if applied_003.is_none() {
+        let emp_cols: Vec<(String,)> =
+            sqlx::query_as("SELECT name FROM pragma_table_info('employees')")
+                .fetch_all(pool)
+                .await?;
+        let emp_col_names: std::collections::HashSet<String> =
+            emp_cols.into_iter().map(|(c,)| c).collect();
+        if !emp_col_names.contains("ooo_start_date") && !emp_col_names.contains("ooo_end_date") {
+            sqlx::raw_sql(EMPLOYEE_OOO_SQL).execute(pool).await?;
+        } else {
+            if !emp_col_names.contains("ooo_start_date") {
+                sqlx::query("ALTER TABLE employees ADD COLUMN ooo_start_date TEXT")
+                    .execute(pool)
+                    .await?;
+            }
+            if !emp_col_names.contains("ooo_end_date") {
+                sqlx::query("ALTER TABLE employees ADD COLUMN ooo_end_date TEXT")
+                    .execute(pool)
+                    .await?;
+            }
+        }
+        sqlx::query(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('003_employee_ooo')",
         )
         .execute(pool)
         .await?;

@@ -5,6 +5,7 @@ use axum::{
     Json, Router,
 };
 use serde::Deserialize;
+use sqlx::Row;
 use standly_domain::{
     AppError, AppMode, CallSource, DemoResetResponse, DemoScenario, DemoScenarioDetail, DemoStatus,
     ExtractRequest, SimulateCallRequest, SimulationResult, SimulationTraceStep,
@@ -123,15 +124,21 @@ async fn simulate_call(
         );
     }
 
-    let today = state.config.today_ist();
-    let emp_guard: Option<(i64, Option<String>)> =
-        sqlx::query_as("SELECT consent, skip_date FROM employees WHERE id = ?")
-            .bind(body.employee_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some((consent, skip_date)) = emp_guard else {
+    let emp_guard = sqlx::query(
+        "SELECT consent, timezone, skip_date, ooo_start_date, ooo_end_date FROM employees WHERE id = ?",
+    )
+    .bind(body.employee_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(emp_row) = emp_guard else {
         return Err(AppError::NotFound("employee not found".into()).into());
     };
+    let consent: i64 = emp_row.get("consent");
+    let tz: String = emp_row.get("timezone");
+    let skip_date: Option<String> = emp_row.get("skip_date");
+    let ooo_start: Option<String> = emp_row.get("ooo_start_date");
+    let ooo_end: Option<String> = emp_row.get("ooo_end_date");
+    let today = state.config.today_in_tz(&tz);
     if consent == 0 {
         return Err(
             AppError::Conflict("employee has not given consent to be called".into()).into(),
@@ -139,6 +146,15 @@ async fn simulate_call(
     }
     if skip_date.as_deref() == Some(today.as_str()) {
         return Err(AppError::Conflict("employee asked to skip today's call".into()).into());
+    }
+    if standly_storage::time::is_date_in_ooo_range(&today, ooo_start.as_deref(), ooo_end.as_deref())
+    {
+        return Err(AppError::Conflict(format!(
+            "employee is out of office ({} to {})",
+            ooo_start.unwrap_or_default(),
+            ooo_end.unwrap_or_default()
+        ))
+        .into());
     }
 
     let context_val = standly_storage::calls::build_call_context(&state.pool, body.employee_id)
