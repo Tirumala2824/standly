@@ -46,13 +46,73 @@ pub fn parse_dismiss_reason(s: &str) -> Option<DismissReason> {
     }
 }
 
+const SQLITE_IN_CHUNK_SIZE: usize = 500;
+
+async fn fetch_latest_reviews(
+    pool: &SqlitePool,
+    insight_ids: &[String],
+) -> AppResult<HashMap<String, (InsightState, InsightReview)>> {
+    let mut latest = HashMap::new();
+    for chunk in insight_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT insight_id, decision, reason, note, edited_summary, reviewer_name, created_at
+             FROM (
+                 SELECT insight_id, decision, reason, note, edited_summary, reviewer_name, created_at,
+                        ROW_NUMBER() OVER (PARTITION BY insight_id ORDER BY id DESC) AS rn
+                 FROM insight_reviews
+                 WHERE insight_id IN ({placeholders})
+             ) AS ranked
+             WHERE rn = 1"
+        );
+        let mut q = sqlx::query(&sql);
+        for id in chunk {
+            q = q.bind(id);
+        }
+        let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+        for rev in rows {
+            let insight_id: String = rev.get("insight_id");
+            let dec_s: String = rev.get("decision");
+            let dec = parse_review_decision(&dec_s).unwrap_or(ReviewDecision::Accepted);
+            let st = match dec {
+                ReviewDecision::Resolved => InsightState::Resolved,
+                ReviewDecision::Dismissed => InsightState::Dismissed,
+                ReviewDecision::Deferred => InsightState::Deferred,
+                ReviewDecision::ClarificationRequested => InsightState::ClarificationRequested,
+                ReviewDecision::Accepted | ReviewDecision::Edited => InsightState::Accepted,
+            };
+            let reason_s: Option<String> = rev.get("reason");
+            let created_at: String = rev.get("created_at");
+            latest.insert(
+                insight_id,
+                (
+                    st,
+                    InsightReview {
+                        decision: dec,
+                        reason: reason_s.as_deref().and_then(parse_dismiss_reason),
+                        note: rev.get("note"),
+                        edited_summary: rev.get("edited_summary"),
+                        reviewer_name: rev.get("reviewer_name"),
+                        reviewed_at: created_at.clone(),
+                        created_at: Some(created_at),
+                    },
+                ),
+            );
+        }
+    }
+    Ok(latest)
+}
+
 pub async fn finalize_scoped_insights(
     pool: &SqlitePool,
     as_of: &str,
     allowed_names: &HashSet<String>,
     candidates: Vec<Insight>,
 ) -> AppResult<Vec<Insight>> {
-    let mut scoped = Vec::new();
+    let mut visible_candidates = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let mut unique_ids = Vec::new();
+
     for mut ins in candidates {
         // CLAUDE.md rule 1: No uncited insight.
         if ins.evidence.is_empty() {
@@ -70,46 +130,27 @@ pub async fn finalize_scoped_insights(
             .clone()
             .unwrap_or_else(|| "unknown".to_string());
         let id = stable_insight_id(&subject_key);
+        if seen_ids.insert(id.clone()) {
+            unique_ids.push(id.clone());
+        }
+        ins.id = id;
+        visible_candidates.push(ins);
+    }
 
-        let latest_review = sqlx::query(
-            "SELECT decision, reason, note, edited_summary, reviewer_name, created_at
-             FROM insight_reviews WHERE insight_id = ? ORDER BY id DESC LIMIT 1",
-        )
-        .bind(&id)
-        .fetch_optional(pool)
-        .await
-        .map_err(map_sqlx_err)?;
+    let reviews_by_id = if unique_ids.is_empty() {
+        HashMap::new()
+    } else {
+        fetch_latest_reviews(pool, &unique_ids).await?
+    };
 
-        let (state, needs_review, review) = if let Some(rev) = latest_review {
-            let dec_s: String = rev.get("decision");
-            let dec = parse_review_decision(&dec_s).unwrap_or(ReviewDecision::Accepted);
-            let st = match dec {
-                ReviewDecision::Resolved => InsightState::Resolved,
-                ReviewDecision::Dismissed => InsightState::Dismissed,
-                ReviewDecision::Deferred => InsightState::Deferred,
-                ReviewDecision::ClarificationRequested => InsightState::ClarificationRequested,
-                ReviewDecision::Accepted | ReviewDecision::Edited => InsightState::Accepted,
-            };
-            let reason_s: Option<String> = rev.get("reason");
-            let created_at: String = rev.get("created_at");
-            (
-                st,
-                false,
-                Some(InsightReview {
-                    decision: dec,
-                    reason: reason_s.as_deref().and_then(parse_dismiss_reason),
-                    note: rev.get("note"),
-                    edited_summary: rev.get("edited_summary"),
-                    reviewer_name: rev.get("reviewer_name"),
-                    reviewed_at: created_at.clone(),
-                    created_at: Some(created_at),
-                }),
-            )
+    let mut scoped = Vec::with_capacity(visible_candidates.len());
+    for mut ins in visible_candidates {
+        let (state, needs_review, review) = if let Some((st, rev)) = reviews_by_id.get(&ins.id) {
+            (*st, false, Some(rev.clone()))
         } else {
             (InsightState::Open, true, None)
         };
 
-        ins.id = id;
         ins.state = Some(state);
         ins.needs_review = Some(needs_review);
         ins.is_new = Some(true);

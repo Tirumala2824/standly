@@ -3,11 +3,12 @@ use standly_domain::{
     AppError, AppResult, AuthUser, Commitment, CommitmentEvent, CommitmentStatusRequest,
     CommitmentStatusResponse, CommitmentVerifiedResponse, EffectiveCommitmentStatus,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::{db::audit_log, map_sqlx_err, rbac};
 
 const LEAD_PERM: &str = "commitments:verify";
+const SQLITE_IN_CHUNK_SIZE: usize = 500;
 
 pub async fn fetch_commitments(
     pool: &SqlitePool,
@@ -65,12 +66,6 @@ pub async fn fetch_commitments(
             None
         };
 
-        let events = if include_events {
-            Some(fetch_events_for_commitment(pool, cid).await?)
-        } else {
-            None
-        };
-
         out.push(Commitment {
             id: cid,
             employee_id: eid,
@@ -88,10 +83,62 @@ pub async fn fetch_commitments(
             blocker: r.get("blocker"),
             source_update_id: r.get("source_update_id"),
             source_date: r.get("source_date"),
-            events,
+            events: None,
         });
     }
+
+    if include_events && !out.is_empty() {
+        let cids: Vec<i64> = out.iter().map(|c| c.id).collect();
+        let mut events_by_cid = fetch_events_for_commitments(pool, &cids).await?;
+        for c in &mut out {
+            c.events = Some(events_by_cid.remove(&c.id).unwrap_or_default());
+        }
+    }
+
     Ok(out)
+}
+
+fn row_to_commitment_event(e: &sqlx::sqlite::SqliteRow, commitment_id: i64) -> CommitmentEvent {
+    CommitmentEvent {
+        id: e.get("id"),
+        commitment_id: Some(commitment_id),
+        status: e.get("status"),
+        note: e.get("note"),
+        source_update_id: e.get("source_update_id"),
+        day: e.get("day"),
+        actor: e.get("actor"),
+        created_at: e.get("created_at"),
+    }
+}
+
+async fn fetch_events_for_commitments(
+    pool: &SqlitePool,
+    commitment_ids: &[i64],
+) -> AppResult<HashMap<i64, Vec<CommitmentEvent>>> {
+    let mut by_cid: HashMap<i64, Vec<CommitmentEvent>> = HashMap::new();
+    for chunk in commitment_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT ce.*, COALESCE(ce.event_date, u.update_date) AS day
+             FROM commitment_events ce
+             LEFT JOIN updates u ON u.id = ce.source_update_id
+             WHERE ce.commitment_id IN ({placeholders})
+             ORDER BY ce.commitment_id, ce.id"
+        );
+        let mut q = sqlx::query(&sql);
+        for cid in chunk {
+            q = q.bind(*cid);
+        }
+        let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+        for e in rows {
+            let cid: i64 = e.get("commitment_id");
+            by_cid
+                .entry(cid)
+                .or_default()
+                .push(row_to_commitment_event(&e, cid));
+        }
+    }
+    Ok(by_cid)
 }
 
 async fn fetch_events_for_commitment(
@@ -109,17 +156,8 @@ async fn fetch_events_for_commitment(
     .map_err(map_sqlx_err)?;
 
     Ok(rows
-        .into_iter()
-        .map(|e| CommitmentEvent {
-            id: e.get("id"),
-            commitment_id: Some(commitment_id),
-            status: e.get("status"),
-            note: e.get("note"),
-            source_update_id: e.get("source_update_id"),
-            day: e.get("day"),
-            actor: e.get("actor"),
-            created_at: e.get("created_at"),
-        })
+        .iter()
+        .map(|e| row_to_commitment_event(e, commitment_id))
         .collect())
 }
 

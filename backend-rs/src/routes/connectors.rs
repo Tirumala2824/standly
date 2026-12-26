@@ -109,15 +109,12 @@ async fn enforce_connector_access(
     )
 }
 
-async fn load_connector_row(
-    state: &AppState,
-    id: &str,
-) -> AppResult<(ConnectorView, Value, HashMap<String, String>)> {
-    let r = sqlx::query("SELECT * FROM connectors WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("connector not found".into()))?;
+fn map_connector_row(
+    encryption_key: &str,
+    session_secret: &str,
+    r: &sqlx::sqlite::SqliteRow,
+) -> (ConnectorView, Value, HashMap<String, String>) {
+    let id: String = r.get("id");
     let cfg_s: String = r.get("config_json");
     let enc_s: String = r.get("secrets_encrypted");
     let scopes_s: String = r.get("scopes");
@@ -127,26 +124,23 @@ async fn load_connector_row(
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
-    let (secrets, _used_fallback) = match decrypt_secrets_with_fallback(
-        &state.config.connector_encryption_key,
-        Some(&state.config.session_secret),
-        &enc_s,
-    ) {
-        Ok(s) => s,
-        Err(err) => {
-            tracing::error!(
-                route = "/api/connectors",
-                connector_id = %id,
-                error = %err,
-                "failed to decrypt connector secrets; returning empty secrets"
-            );
-            (HashMap::new(), false)
-        }
-    };
+    let (secrets, _used_fallback) =
+        match decrypt_secrets_with_fallback(encryption_key, Some(session_secret), &enc_s) {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::error!(
+                    route = "/api/connectors",
+                    connector_id = %id,
+                    error = %err,
+                    "failed to decrypt connector secrets; returning empty secrets"
+                );
+                (HashMap::new(), false)
+            }
+        };
     let masked = mask_secrets(&secrets);
     let last_test_ok: Option<i64> = r.get("last_test_ok");
     let view = ConnectorView {
-        id: r.get("id"),
+        id,
         kind: r.get("kind"),
         name: r.get("name"),
         enabled: r.get::<i64, _>("enabled") != 0,
@@ -162,7 +156,23 @@ async fn load_connector_row(
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     };
-    Ok((view, config_val, secrets))
+    (view, config_val, secrets)
+}
+
+async fn load_connector_row(
+    state: &AppState,
+    id: &str,
+) -> AppResult<(ConnectorView, Value, HashMap<String, String>)> {
+    let r = sqlx::query("SELECT * FROM connectors WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("connector not found".into()))?;
+    Ok(map_connector_row(
+        &state.config.connector_encryption_key,
+        &state.config.session_secret,
+        &r,
+    ))
 }
 
 async fn catalog(
@@ -179,13 +189,16 @@ async fn list_connectors(
     ApiAuthUser(user): ApiAuthUser,
 ) -> AppResult<Json<ConnectorsListResponse>> {
     user.require_permission("connectors:read")?;
-    let rows = sqlx::query("SELECT id FROM connectors ORDER BY created_at DESC")
+    let rows = sqlx::query("SELECT * FROM connectors ORDER BY created_at DESC")
         .fetch_all(&state.pool)
         .await?;
     let mut connectors = Vec::with_capacity(rows.len());
     for r in rows {
-        let id: String = r.get("id");
-        let (view, _, _) = load_connector_row(&state, &id).await?;
+        let (view, _, _) = map_connector_row(
+            &state.config.connector_encryption_key,
+            &state.config.session_secret,
+            &r,
+        );
         if can_access_connector(&user, &view) {
             connectors.push(view);
         }

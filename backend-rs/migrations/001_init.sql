@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS calls (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_calls_date ON calls(call_date, employee_id);
+CREATE INDEX IF NOT EXISTS idx_calls_employee_id ON calls(employee_id, id);
 
 CREATE TABLE IF NOT EXISTS updates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS updates (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_updates_emp_date ON updates(employee_id, update_date);
+CREATE INDEX IF NOT EXISTS idx_updates_call_id ON updates(call_id);
+CREATE INDEX IF NOT EXISTS idx_updates_date_id ON updates(update_date, id);
 
 CREATE TABLE IF NOT EXISTS commitments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,6 +80,7 @@ CREATE TABLE IF NOT EXISTS commitments (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_commitments_employee_id ON commitments(employee_id, id);
 
 CREATE TABLE IF NOT EXISTS commitment_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -88,6 +92,7 @@ CREATE TABLE IF NOT EXISTS commitment_events (
     actor TEXT NOT NULL DEFAULT 'standly',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_commitment_events_commitment_id ON commitment_events(commitment_id, id);
 
 CREATE TABLE IF NOT EXISTS webhook_events (
     event_id TEXT PRIMARY KEY,
@@ -96,6 +101,7 @@ CREATE TABLE IF NOT EXISTS webhook_events (
     result TEXT,
     received_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_webhook_events_execution_received ON webhook_events(execution_id, received_at);
 
 CREATE TABLE IF NOT EXISTS insights (
     id TEXT PRIMARY KEY,
@@ -180,6 +186,7 @@ CREATE TABLE IF NOT EXISTS corrections (
     corrected_by TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_corrections_update_id ON corrections(update_id, id);
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

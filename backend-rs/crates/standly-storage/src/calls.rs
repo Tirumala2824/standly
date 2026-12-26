@@ -386,9 +386,17 @@ pub async fn list_calls(
                     c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
                     c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
                     c.transcript IS NOT NULL AS has_transcript,
-                    (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
-             FROM calls c JOIN employees e ON e.id = c.employee_id
-             WHERE c.call_date = ? ORDER BY c.id DESC",
+                    u.update_id
+             FROM calls c
+             JOIN employees e ON e.id = c.employee_id
+             LEFT JOIN (
+                 SELECT call_id, MIN(id) AS update_id
+                 FROM updates
+                 WHERE call_id IS NOT NULL
+                 GROUP BY call_id
+             ) u ON u.call_id = c.id
+             WHERE c.call_date = ?
+             ORDER BY c.id DESC",
         )
         .bind(day)
         .fetch_all(pool)
@@ -400,8 +408,15 @@ pub async fn list_calls(
                     c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
                     c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
                     c.transcript IS NOT NULL AS has_transcript,
-                    (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
-             FROM calls c JOIN employees e ON e.id = c.employee_id
+                    u.update_id
+             FROM calls c
+             JOIN employees e ON e.id = c.employee_id
+             LEFT JOIN (
+                 SELECT call_id, MIN(id) AS update_id
+                 FROM updates
+                 WHERE call_id IS NOT NULL
+                 GROUP BY call_id
+             ) u ON u.call_id = c.id
              ORDER BY c.id DESC",
         )
         .fetch_all(pool)
