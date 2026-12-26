@@ -33,9 +33,29 @@ The Rust service (`standly-api`) is the single system of record and public API b
   - **Strict production startup checks** (`Config::validate_production`): refuses to boot in `production` mode if `STANDLY_SESSION_SECRET`, `BOLNA_WEBHOOK_SECRET`, or `STANDLY_INTERNAL_TOKEN` are missing or weak, and **never** seeds demo accounts in production.
 - **Storage (`src/db.rs`, `migrations/001_init.sql`)**:
   - SQLite with WAL mode, `busy_timeout`, foreign keys enforced, and idempotent SQL migrations cleanly layered for future PostgreSQL migration.
-- **Connectors Framework (`src/connectors/`)**:
-  - Trait-based `Connector` abstraction with `ConnectorRegistry` and ChaCha20-Poly1305 encryption at rest (plus `env:VAR_NAME` indirection and automatic secret masking).
-  - 5 built-in connectors: `bolna`, `slack`, `github`, `linear_jira`, and `webhook` (HMAC-SHA256 signed).
+- **Connectors Framework (`src/connectors/`, `src/mcp/`)**:
+  - Trait-based `Connector` abstraction with `ConnectorRegistry` and ChaCha20-Poly1305 encryption at rest (plus `env:VAR_NAME` indirection and automatic secret masking via `mask_secrets`).
+  - 6 built-in connectors: `bolna`, `slack`, `github`, `linear_jira`, `webhook` (HMAC-SHA256 signed), and `mcp_http` (Streamable HTTP Model Context Protocol client).
+  - **Streamable HTTP MCP Client (`src/mcp/`)**:
+    - Negotiates MCP sessions via JSON-RPC 2.0 (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`, and `notifications/cancelled`) over `reqwest` supporting both `application/json` and `text/event-stream` (SSE) responses.
+    - Caches discovered remote tool definitions and JSON Schemas in SQLite (`mcp_tools`) on connection test (`POST /api/connectors/:id/test`) and manual refresh (`POST /api/connectors/:id/mcp/refresh`).
+    - Validates `tools/call` arguments against cached JSON Schemas before sending any outbound HTTP request, enforces per-tool RBAC (`required_permission`) and optional human-in-the-loop approval gates (`mcp_tool_approvals`), records `audit_log` entries, and cancels timed-out requests cleanly with `notifications/cancelled`.
+    - **HTTPS Egress & SSRF Rules**: In `STANDLY_MODE=production`, all `mcp_http` endpoints must use `https://`, redirects are disabled, and loopback, link-local, CGNAT, and private IP ranges (including DNS-resolved private IPs) are rejected.
+    - **Default Timeout**: Controlled via `STANDLY_MCP_TIMEOUT_MS` (default `15000` ms) with per-connector `timeout_ms` override.
+    - **Example Remote MCP Configuration** (configured in `/integrations` or `POST /api/connectors`):
+      ```json
+      {
+        "kind": "mcp_http",
+        "name": "Engineering Issue Tracker MCP",
+        "config": {
+          "endpoint_url": "https://mcp.example.com/mcp",
+          "timeout_ms": 15000
+        },
+        "secrets": {
+          "bearer_token": "env:MCP_BEARER_TOKEN"
+        }
+      }
+      ```
 
 ## 2. Python AI & Skills Microservice (`ai-service/`)
 

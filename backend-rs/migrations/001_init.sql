@@ -261,4 +261,36 @@ CREATE TABLE IF NOT EXISTS connectors (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Cached remote MCP tools and per-tool RBAC / approval policies
+CREATE TABLE IF NOT EXISTS mcp_tools (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connector_id TEXT NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,
+    tool_name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    input_schema_json TEXT NOT NULL DEFAULT '{}',
+    required_permission TEXT NOT NULL DEFAULT 'connectors:manage',
+    requires_approval INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (connector_id, tool_name)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tools_connector ON mcp_tools(connector_id);
+
+-- Human-in-the-loop approval requests for MCP tool invocations
+CREATE TABLE IF NOT EXISTS mcp_tool_approvals (
+    id TEXT PRIMARY KEY,
+    connector_id TEXT NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,
+    tool_name TEXT NOT NULL,
+    arguments_json TEXT NOT NULL DEFAULT '{}',
+    requested_by TEXT NOT NULL,
+    requested_by_account_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'executed')),
+    decided_by TEXT,
+    decided_at TEXT,
+    decision_note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_approvals_connector ON mcp_tool_approvals(connector_id, status);
+
 INSERT OR IGNORE INTO teams (id, name) VALUES (1, 'Default Team');

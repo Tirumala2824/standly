@@ -57,8 +57,9 @@ export default async function IntegrationsPage() {
         </div>
         <h1>Integrations & skills</h1>
         <p>
-          Configure external connectors (Bolna Voice, Slack, GitHub, Linear/Jira, Outbound Webhooks) with encrypted
-          credential storage, and inspect or run modular intelligence skills hosted by the Python AI microservice.
+          Configure external connectors (Bolna Voice, Slack, GitHub, Linear/Jira, Outbound Webhooks, and Streamable HTTP
+          MCP servers) with encrypted credential storage, and inspect or run modular intelligence skills hosted by the
+          Python AI microservice.
         </p>
       </header>
 

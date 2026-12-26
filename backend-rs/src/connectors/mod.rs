@@ -76,6 +76,10 @@ impl Default for ConnectorRegistry {
 
 impl ConnectorRegistry {
     pub fn with_builtins() -> Self {
+        Self::with_builtins_for_mode(false, 15_000)
+    }
+
+    pub fn with_builtins_for_mode(is_production: bool, mcp_timeout_ms: u64) -> Self {
         let mut reg = Self {
             connectors: HashMap::new(),
         };
@@ -84,6 +88,10 @@ impl ConnectorRegistry {
         reg.register(Arc::new(builtins::GitHubConnector::new()));
         reg.register(Arc::new(builtins::LinearJiraConnector::new()));
         reg.register(Arc::new(builtins::GenericWebhookConnector::new()));
+        reg.register(Arc::new(crate::mcp::connector::McpHttpConnector::new(
+            is_production,
+            mcp_timeout_ms,
+        )));
         reg
     }
 

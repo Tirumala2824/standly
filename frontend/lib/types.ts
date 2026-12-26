@@ -349,6 +349,17 @@ export type ConnectorCatalogEntry = {
   secret_fields: ConnectorCatalogField[];
 };
 
+export type McpToolView = {
+  tool_name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  required_permission: string;
+  requires_approval: boolean;
+  enabled: boolean;
+  discovered_at: string;
+  updated_at: string;
+};
+
 export type ConnectorView = {
   id: string;
   kind: string;
@@ -361,6 +372,7 @@ export type ConnectorView = {
   last_test_message: string | null;
   created_at: string;
   updated_at: string;
+  mcp_tools?: McpToolView[];
 };
 
 export type SkillMetadata = {

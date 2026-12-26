@@ -31,6 +31,7 @@ fn test_config(dir: &TempDir, mode: RunMode) -> Config {
         session_ttl_seconds: 3600,
         login_rate_limit_per_min: 100,
         webhook_rate_limit_per_min: 100,
+        mcp_timeout_ms: 15_000,
     }
 }
 
@@ -801,4 +802,535 @@ async fn test_promise_state_enforces_rbac_scope() {
         mgr_body,
         json!({ "id": fe_promise_id, "state": "cancelled" })
     );
+}
+
+#[derive(Default)]
+struct MockMcpState {
+    methods: std::sync::Mutex<Vec<String>>,
+    cancelled_request_ids: std::sync::Mutex<Vec<Value>>,
+    last_auth_header: std::sync::Mutex<Option<String>>,
+    tool_calls_count: std::sync::atomic::AtomicUsize,
+}
+
+async fn spawn_mock_mcp_server() -> (String, std::sync::Arc<MockMcpState>) {
+    use axum::extract::State as AxumState;
+    use axum::http::HeaderMap;
+    use axum::response::IntoResponse;
+    use axum::routing::post;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+
+    let state = Arc::new(MockMcpState::default());
+    let app = axum::Router::new()
+        .route(
+            "/mcp",
+            post(
+                |AxumState(st): AxumState<Arc<MockMcpState>>,
+                 headers: HeaderMap,
+                 axum::Json(body): axum::Json<Value>| async move {
+                    if let Some(auth) = headers.get(header::AUTHORIZATION) {
+                        *st.last_auth_header.lock().unwrap() =
+                            auth.to_str().ok().map(|s| s.to_string());
+                    }
+                    let method = body["method"].as_str().unwrap_or("").to_string();
+                    let id = body.get("id").cloned();
+                    st.methods.lock().unwrap().push(method.clone());
+
+                    match method.as_str() {
+                        "initialize" => (
+                            StatusCode::OK,
+                            [(
+                                header::HeaderName::from_static("mcp-session-id"),
+                                "sess-mock-1",
+                            )],
+                            axum::Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "protocolVersion": "2025-03-26",
+                                    "capabilities": { "tools": {} },
+                                    "serverInfo": { "name": "MockMCP", "version": "1.2.0" }
+                                }
+                            })),
+                        )
+                            .into_response(),
+                        "notifications/initialized" => StatusCode::ACCEPTED.into_response(),
+                        "notifications/cancelled" => {
+                            if let Some(req_id) = body.pointer("/params/requestId").cloned() {
+                                st.cancelled_request_ids.lock().unwrap().push(req_id);
+                            }
+                            StatusCode::ACCEPTED.into_response()
+                        }
+                        "tools/list" => (
+                            StatusCode::OK,
+                            axum::Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "tools": [
+                                        {
+                                            "name": "lookup_ticket",
+                                            "description": "Look up a ticket by ID",
+                                            "inputSchema": {
+                                                "type": "object",
+                                                "required": ["ticket_id"],
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                    "ticket_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "pattern": "^[A-Z]+-[0-9]+$"
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "name": "slow_report",
+                                            "description": "Deliberately slow tool for timeout testing",
+                                            "inputSchema": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "delay_ms": { "type": "integer", "minimum": 10 }
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            })),
+                        )
+                            .into_response(),
+                        "tools/call" => {
+                            st.tool_calls_count.fetch_add(1, Ordering::SeqCst);
+                            let name = body
+                                .pointer("/params/name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if name == "slow_report" {
+                                let delay_ms = body
+                                    .pointer("/params/arguments/delay_ms")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(1500);
+                                tokio::time::sleep(std::time::Duration::from_millis(delay_ms))
+                                    .await;
+                                return (
+                                    StatusCode::OK,
+                                    axum::Json(json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {
+                                            "content": [{ "type": "text", "text": "completed late" }],
+                                            "isError": false
+                                        }
+                                    })),
+                                )
+                                    .into_response();
+                            }
+                            let ticket = body
+                                .pointer("/params/arguments/ticket_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("UNKNOWN");
+                            (
+                                StatusCode::OK,
+                                axum::Json(json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "result": {
+                                        "content": [{ "type": "text", "text": format!("Ticket {ticket}: In Progress") }],
+                                        "isError": false
+                                    }
+                                })),
+                            )
+                                .into_response()
+                        }
+                        _ => (
+                            StatusCode::OK,
+                            axum::Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": { "code": -32601, "message": "Method not found" }
+                            })),
+                        )
+                            .into_response(),
+                    }
+                },
+            ),
+        )
+        .with_state(state.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}/mcp"), state)
+}
+
+#[tokio::test]
+async fn test_mcp_http_lifecycle_validation_timeout_approval_and_rbac() {
+    use std::sync::atomic::Ordering;
+
+    let (mcp_url, mock_state) = spawn_mock_mcp_server().await;
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let (eng_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    // 1. Catalog exposes mcp_http alongside the five existing built-ins
+    let cat_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/connectors/catalog")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cat_res.status(), StatusCode::OK);
+    let cat_body = body_json(cat_res).await;
+    let kinds: Vec<&str> = cat_body["catalog"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"mcp_http"));
+
+    // 2. Create mcp_http connector and verify bearer_token is masked
+    let create_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "mcp_http",
+                        "name": "Engineering MCP",
+                        "enabled": true,
+                        "config": { "endpoint_url": mcp_url, "timeout_ms": 5000 },
+                        "secrets": { "bearer_token": "mcp-demo-val" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let created = body_json(create_res).await;
+    let conn_id = created["connector"]["id"].as_str().unwrap().to_string();
+    let masked = created["connector"]["secrets"]["bearer_token"]
+        .as_str()
+        .unwrap();
+    assert!(!masked.contains("mcp-demo-val"));
+
+    // 3. Test connector -> runs initialize + tools/list and caches tools in SQLite
+    let test_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/test"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(test_res.status(), StatusCode::OK);
+    let test_body = body_json(test_res).await;
+    assert_eq!(test_body["result"]["ok"], true);
+    let tools = test_body["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(
+        mock_state.last_auth_header.lock().unwrap().as_deref(),
+        Some("Bearer mcp-demo-val")
+    );
+
+    // 4. Unauthorized caller (team role lacking connectors:manage) receives HTTP 403
+    let forbid_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/mcp/call"))
+                .header(header::AUTHORIZATION, format!("Bearer {eng_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "tool_name": "lookup_ticket",
+                        "arguments": { "ticket_id": "ENG-101" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbid_res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(mock_state.tool_calls_count.load(Ordering::SeqCst), 0);
+
+    // 5. Invalid payload fails JSON Schema validation (422) BEFORE any outbound HTTP call
+    let bad_payload_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/mcp/call"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "tool_name": "lookup_ticket",
+                        "arguments": { "ticket_id": "bad", "extra_field": 123 }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_payload_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        mock_state.tool_calls_count.load(Ordering::SeqCst),
+        0,
+        "invalid payload must be rejected before any outbound tools/call HTTP request"
+    );
+
+    // 6. Valid tools/call succeeds and records an audit_log entry
+    let call_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/mcp/call"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "tool_name": "lookup_ticket",
+                        "arguments": { "ticket_id": "ENG-42" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(call_res.status(), StatusCode::OK);
+    let call_body = body_json(call_res).await;
+    assert_eq!(call_body["status"], "ok");
+    assert_eq!(
+        call_body["result"]["content"][0]["text"],
+        "Ticket ENG-42: In Progress"
+    );
+    assert_eq!(mock_state.tool_calls_count.load(Ordering::SeqCst), 1);
+
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'mcp_tool_called' AND target_type = 'mcp_tool'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_count, 1);
+
+    // 7. Enable human approval gate on lookup_ticket -> returns 202 until approved
+    let policy_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/connectors/{conn_id}/mcp/tools/lookup_ticket"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "requires_approval": true }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(policy_res.status(), StatusCode::OK);
+
+    let pending_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/mcp/call"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "tool_name": "lookup_ticket",
+                        "arguments": { "ticket_id": "ENG-99" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending_res.status(), StatusCode::ACCEPTED);
+    let pending_body = body_json(pending_res).await;
+    let approval_id = pending_body["approval_id"].as_str().unwrap().to_string();
+    assert_eq!(mock_state.tool_calls_count.load(Ordering::SeqCst), 1);
+
+    let approve_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/connectors/{conn_id}/mcp/approvals/{approval_id}/decision"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "decision": "approved", "note": "Looks safe" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approve_res.status(), StatusCode::OK);
+
+    let approved_call_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/mcp/call"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "tool_name": "lookup_ticket",
+                        "arguments": { "ticket_id": "ENG-99" },
+                        "approval_id": approval_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approved_call_res.status(), StatusCode::OK);
+    assert_eq!(mock_state.tool_calls_count.load(Ordering::SeqCst), 2);
+
+    // 8. Slow tool times out -> cancels request and dispatches notifications/cancelled
+    let timeout_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/connectors/{conn_id}/mcp/call"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "tool_name": "slow_report",
+                        "arguments": { "delay_ms": 2000 },
+                        "timeout_ms": 100
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(timeout_res.status(), StatusCode::GATEWAY_TIMEOUT);
+    let timeout_body = body_json(timeout_res).await;
+    assert_eq!(timeout_body["status"], "timeout");
+    assert_eq!(timeout_body["cancelled_notified"], true);
+
+    let cancelled_ids = mock_state.cancelled_request_ids.lock().unwrap();
+    assert!(
+        !cancelled_ids.is_empty(),
+        "mock MCP server must receive notifications/cancelled after timeout"
+    );
+}
+
+#[tokio::test]
+async fn test_mcp_http_production_ssrf_and_https_rejection() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Production))
+        .await
+        .unwrap();
+
+    // Production mode does not seed demo accounts; create an admin account directly for test auth.
+    let hash = hash_passcode("ProdAdmin2026!").unwrap();
+    sqlx::query(
+        "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
+         VALUES ('prod-admin', 'Prod Admin', 'admin@prod.example', 'CTO', 'Exec', 'c_level', ?, 1, 'custom')",
+    )
+    .bind(hash)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let (admin_token, _, _, _) = login_as(&app, "admin@prod.example", "ProdAdmin2026!").await;
+
+    for blocked_url in [
+        "http://mcp.example.com/mcp",
+        "https://127.0.0.1:8443/mcp",
+        "https://localhost/mcp",
+        "https://[::1]/mcp",
+        "https://10.0.0.5/mcp",
+        "https://192.168.1.20/mcp",
+        "https://169.254.169.254/latest/meta-data",
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/connectors")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "kind": "mcp_http",
+                            "name": "Blocked MCP",
+                            "config": { "endpoint_url": blocked_url }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "production mode must reject SSRF / insecure URL: {blocked_url}"
+        );
+    }
+
+    // Public HTTPS endpoint is accepted in production mode
+    let ok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "mcp_http",
+                        "name": "Hosted HTTPS MCP",
+                        "config": { "endpoint_url": "https://mcp.example.com/mcp" },
+                        "secrets": { "bearer_token": "env:MCP_BEARER_TOKEN" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::CREATED);
 }

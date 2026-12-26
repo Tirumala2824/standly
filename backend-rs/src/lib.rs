@@ -4,6 +4,7 @@ pub mod config;
 pub mod connectors;
 pub mod db;
 pub mod error;
+pub mod mcp;
 pub mod middleware;
 pub mod routes;
 pub mod seed;
@@ -34,11 +35,15 @@ pub async fn build_app(
     }
 
     let ai = AiServiceClient::new(cfg.ai_service_url.clone(), cfg.internal_token.clone());
+    let connectors = Arc::new(ConnectorRegistry::with_builtins_for_mode(
+        cfg.is_production(),
+        cfg.mcp_timeout_ms,
+    ));
     let state = AppState {
         pool,
         config: Arc::new(cfg),
         ai,
-        connectors: Arc::new(ConnectorRegistry::with_builtins()),
+        connectors,
         rate_limiter: RateLimiter::new(),
     };
 

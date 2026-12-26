@@ -53,6 +53,7 @@ pub struct Config {
     pub session_ttl_seconds: i64,
     pub login_rate_limit_per_min: u32,
     pub webhook_rate_limit_per_min: u32,
+    pub mcp_timeout_ms: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -140,6 +141,11 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(120),
+            mcp_timeout_ms: env::var("STANDLY_MCP_TIMEOUT_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|&v| v >= 100)
+                .unwrap_or(15_000),
         };
 
         cfg.validate_production(
