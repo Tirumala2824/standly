@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-use crate::auth::sessions::{self, CSRF_COOKIE, SESSION_COOKIE};
+use crate::auth::sessions::{self, SESSION_COOKIE};
 use crate::error::ErrorEnvelope;
 use crate::state::AppState;
 
@@ -170,8 +170,12 @@ pub async fn rate_limit_middleware(
     next.run(req).await
 }
 
-/// Double-submit CSRF protection on mutating cookie-authenticated requests.
-pub async fn csrf_middleware(req: Request<Body>, next: Next) -> Response {
+/// Session-bound CSRF protection on mutating cookie-authenticated requests.
+pub async fn csrf_middleware(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
     let method = req.method();
     let is_mutating = matches!(
         *method,
@@ -187,21 +191,29 @@ pub async fn csrf_middleware(req: Request<Body>, next: Next) -> Response {
     }
 
     // Only enforce CSRF when authenticated via ambient session cookie (not Bearer token).
-    let has_session_cookie = sessions::extract_cookie(req.headers(), SESSION_COOKIE).is_some();
-    if !has_session_cookie {
+    let Some(session_token) = sessions::extract_cookie(req.headers(), SESSION_COOKIE) else {
         return next.run(req).await;
-    }
+    };
 
-    let csrf_cookie = sessions::extract_cookie(req.headers(), CSRF_COOKIE);
     let csrf_header = req
         .headers()
         .get(CSRF_HEADER)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.trim().to_string());
 
-    let valid = match (csrf_cookie, csrf_header) {
-        (Some(c), Some(h)) if !c.is_empty() && c.len() == h.len() => {
-            c.as_bytes().ct_eq(h.as_bytes()).into()
+    let expected_csrf = match sessions::get_active_csrf_token(&state.pool, &session_token).await {
+        Ok(token) => token,
+        Err(err) => {
+            tracing::warn!(error = %err, "csrf session lookup failed");
+            None
+        }
+    };
+
+    let valid = match (expected_csrf, csrf_header) {
+        (Some(expected), Some(provided))
+            if !expected.is_empty() && expected.len() == provided.len() =>
+        {
+            expected.as_bytes().ct_eq(provided.as_bytes()).into()
         }
         _ => false,
     };

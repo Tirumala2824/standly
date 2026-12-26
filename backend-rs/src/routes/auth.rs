@@ -91,6 +91,15 @@ async fn list_demo_accounts(
     }))
 }
 
+fn is_https_request(state: &AppState, headers: &HeaderMap) -> bool {
+    state.config.is_production()
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.eq_ignore_ascii_case("https"))
+            .unwrap_or(false)
+}
+
 async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -154,12 +163,7 @@ async fn login(
     )
     .await?;
 
-    let is_https = state.config.is_production()
-        || headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.eq_ignore_ascii_case("https"))
-            .unwrap_or(false);
+    let is_https = is_https_request(&state, &headers);
 
     let mut resp_headers = HeaderMap::new();
     let sess_cookie = sessions::build_session_cookie(
@@ -221,15 +225,16 @@ async fn logout(
         sessions::revoke_by_token(&state.pool, &raw).await;
     }
 
+    let is_https = is_https_request(&state, &headers);
     let mut resp_headers = HeaderMap::new();
     resp_headers.append(
         header::SET_COOKIE,
-        HeaderValue::from_str(&sessions::clear_cookie(SESSION_COOKIE, true))
+        HeaderValue::from_str(&sessions::clear_cookie(SESSION_COOKIE, true, is_https))
             .map_err(|e| AppError::Internal(e.to_string()))?,
     );
     resp_headers.append(
         header::SET_COOKIE,
-        HeaderValue::from_str(&sessions::clear_cookie(CSRF_COOKIE, false))
+        HeaderValue::from_str(&sessions::clear_cookie(CSRF_COOKIE, false, is_https))
             .map_err(|e| AppError::Internal(e.to_string()))?,
     );
     Ok((resp_headers, Json(OkResponse { ok: true })))

@@ -146,7 +146,13 @@ pub trait VoiceProvider: Send + Sync {
         execution_id: &str,
     ) -> Result<Option<VoiceExecutionStatus>, String>;
 
-    fn verify_webhook(&self, headers: &HeaderMap, body: &[u8], client_ip: Option<&str>) -> bool;
+    fn verify_webhook(
+        &self,
+        headers: &HeaderMap,
+        body: &[u8],
+        client_ip: Option<&str>,
+        mode: &RunMode,
+    ) -> bool;
 
     fn normalize_webhook(&self, payload: &Value, raw_body: &[u8]) -> VoiceWebhookEvent;
 }

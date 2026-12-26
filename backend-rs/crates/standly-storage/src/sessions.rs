@@ -106,6 +106,24 @@ pub async fn authenticate_token(pool: &SqlitePool, raw_token: &str) -> AppResult
     })
 }
 
+pub async fn get_active_csrf_token(
+    pool: &SqlitePool,
+    raw_token: &str,
+) -> AppResult<Option<String>> {
+    let token_hash = hash_token(raw_token);
+    let csrf: Option<String> = sqlx::query_scalar(
+        "SELECT s.csrf_token
+         FROM sessions s
+         JOIN auth_accounts a ON a.id = s.account_id
+         WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > datetime('now') AND a.active = 1",
+    )
+    .bind(&token_hash)
+    .fetch_optional(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+    Ok(csrf)
+}
+
 pub async fn revoke_by_token(pool: &SqlitePool, raw_token: &str) {
     let token_hash = hash_token(raw_token);
     let _ = sqlx::query(

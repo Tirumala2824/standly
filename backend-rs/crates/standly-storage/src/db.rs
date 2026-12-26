@@ -105,7 +105,21 @@ pub async fn audit_log(
     target_id: Option<&str>,
     detail: Option<&str>,
 ) {
-    let _ = sqlx::query(
+    let _ = audit_log_tx(pool, actor, action, target_type, target_id, detail).await;
+}
+
+pub async fn audit_log_tx<'e, E>(
+    executor: E,
+    actor: &str,
+    action: &str,
+    target_type: &str,
+    target_id: Option<&str>,
+    detail: Option<&str>,
+) -> standly_domain::AppResult<()>
+where
+    E: sqlx::SqliteExecutor<'e>,
+{
+    sqlx::query(
         "INSERT INTO audit_log (actor, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?)",
     )
     .bind(actor)
@@ -113,8 +127,10 @@ pub async fn audit_log(
     .bind(target_type)
     .bind(target_id)
     .bind(detail)
-    .execute(pool)
-    .await;
+    .execute(executor)
+    .await
+    .map_err(crate::map_sqlx_err)?;
+    Ok(())
 }
 
 pub async fn health_check(pool: &SqlitePool) -> bool {

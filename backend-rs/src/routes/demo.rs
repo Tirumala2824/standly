@@ -176,6 +176,7 @@ async fn simulate_call(
             duration_seconds: None,
             error: None,
             extracted_data: None,
+            webhook_event: None,
         },
     )
     .await?;
@@ -263,6 +264,7 @@ async fn simulate_call(
             duration_seconds: Some(60.0),
             error: None,
             extracted_data: None,
+            webhook_event: None,
         },
     )
     .await?;

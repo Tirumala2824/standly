@@ -19,7 +19,7 @@ use crate::connectors::builtins::resolve_active_voice_provider;
 use crate::connectors::VoiceCallRequest;
 use crate::db::audit_log;
 use crate::error::AppResult;
-use crate::routes::webhooks::{ingest_call_execution, CallExecutionInput};
+use crate::routes::webhooks::{ingest_call_execution, CallExecutionInput, WebhookEventMeta};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -252,13 +252,6 @@ async fn sync_calls(
                         .await;
 
                 let event_key = format!("{exec_id}:{}", exec_status.provider_status);
-                let _ = standly_storage::webhooks::record_webhook_event(
-                    &state.pool,
-                    &event_key,
-                    Some(&exec_id),
-                    &exec_status.provider_status,
-                )
-                .await;
 
                 let ingest_res = ingest_call_execution(
                     &state,
@@ -272,12 +265,14 @@ async fn sync_calls(
                         duration_seconds: exec_status.duration_seconds,
                         error: exec_status.error.as_deref(),
                         extracted_data: exec_status.extracted_data.as_ref(),
+                        webhook_event: Some(WebhookEventMeta {
+                            event_id: &event_key,
+                            execution_id: Some(&exec_id),
+                            provider_status: &exec_status.provider_status,
+                        }),
                     },
                 )
                 .await?;
-
-                standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, ingest_res)
-                    .await;
 
                 let processed_update = ingest_res == "processed";
                 let has_transcript = exec_status

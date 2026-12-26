@@ -1100,8 +1100,18 @@ impl Connector for GenericWebhookConnector {
     }
 }
 
+pub const WEBHOOK_REPLAY_WINDOW_SECS: i64 = 300;
+
 pub fn sign_hmac(secret: &str, body: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key size");
+    mac.update(body);
+    hex::encode(mac.finalize().into_bytes())
+}
+
+pub fn sign_hmac_timestamped(secret: &str, timestamp: i64, body: &[u8]) -> String {
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key size");
+    mac.update(timestamp.to_string().as_bytes());
+    mac.update(b".");
     mac.update(body);
     hex::encode(mac.finalize().into_bytes())
 }
@@ -1371,7 +1381,13 @@ impl VoiceProvider for BolnaVoiceProvider {
         }))
     }
 
-    fn verify_webhook(&self, headers: &HeaderMap, body: &[u8], client_ip: Option<&str>) -> bool {
+    fn verify_webhook(
+        &self,
+        headers: &HeaderMap,
+        body: &[u8],
+        client_ip: Option<&str>,
+        mode: &RunMode,
+    ) -> bool {
         if !self.allowed_ips.is_empty() {
             let Some(ip) = client_ip else {
                 return false;
@@ -1384,13 +1400,68 @@ impl VoiceProvider for BolnaVoiceProvider {
             return false;
         };
 
-        if let Some(sig) = headers
+        let raw_sig = headers
             .get("x-standly-signature")
             .or_else(|| headers.get("x-bolna-signature"))
             .and_then(|v| v.to_str().ok())
-        {
+            .map(|s| s.trim());
+
+        let raw_ts = headers
+            .get("x-standly-timestamp")
+            .or_else(|| headers.get("x-bolna-timestamp"))
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim());
+
+        // Support either separate timestamp header (`x-standly-timestamp` / `x-bolna-timestamp`)
+        // or combined `t=<unix_ts>,v1=<hex_sig>` format in the signature header.
+        let combined_ts_sig = raw_sig.and_then(|sig| {
+            let mut ts_part: Option<&str> = None;
+            let mut v1_part: Option<&str> = None;
+            for kv in sig.split(',') {
+                if let Some((k, v)) = kv.trim().split_once('=') {
+                    match k.trim() {
+                        "t" => ts_part = Some(v.trim()),
+                        "v1" => v1_part = Some(v.trim()),
+                        _ => {}
+                    }
+                }
+            }
+            match (ts_part, v1_part) {
+                (Some(t), Some(v)) => Some((t, v)),
+                _ => None,
+            }
+        });
+
+        if let Some(ts_str) = raw_ts.or_else(|| combined_ts_sig.map(|(t, _)| t)) {
+            let Ok(ts) = ts_str.parse::<i64>() else {
+                return false;
+            };
+            let now = chrono::Utc::now().timestamp();
+            if (now - ts).abs() > WEBHOOK_REPLAY_WINDOW_SECS {
+                return false;
+            }
+            let provided = if let Some((_, v1)) = combined_ts_sig {
+                v1
+            } else {
+                let Some(sig) = raw_sig else {
+                    return false;
+                };
+                sig.strip_prefix("sha256=").unwrap_or(sig)
+            };
+            let expected = sign_hmac_timestamped(secret, ts, body);
+            return expected.len() == provided.len()
+                && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()));
+        }
+
+        // In production mode, a signed timestamp replay window is required and
+        // static plaintext webhook secrets are rejected.
+        if *mode == RunMode::Production {
+            return false;
+        }
+
+        if let Some(sig) = raw_sig {
             let expected = sign_hmac(secret, body);
-            let provided = sig.trim().strip_prefix("sha256=").unwrap_or(sig.trim());
+            let provided = sig.strip_prefix("sha256=").unwrap_or(sig);
             if expected.len() == provided.len()
                 && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
             {
@@ -1455,7 +1526,13 @@ impl VoiceProvider for SimulatedVoiceProvider {
         Ok(None)
     }
 
-    fn verify_webhook(&self, _headers: &HeaderMap, _body: &[u8], _client_ip: Option<&str>) -> bool {
+    fn verify_webhook(
+        &self,
+        _headers: &HeaderMap,
+        _body: &[u8],
+        _client_ip: Option<&str>,
+        _mode: &RunMode,
+    ) -> bool {
         false
     }
 
