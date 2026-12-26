@@ -182,6 +182,9 @@ export default function AgentStage({
   });
   const [lastHeard, setLastHeard] = useState<string>("");
   const [reply, setReply] = useState<AgentReply | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
+  const filterMountedRef = useRef(false);
+  const filterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const runQueryRef = useRef<(q: string, shouldSpeak: boolean) => void>(() => {});
 
@@ -265,6 +268,13 @@ export default function AgentStage({
           setReply(result);
           setActiveItemId(result.matchedInsightId ?? null);
           setAgentCaption(result.spoken);
+          if (filterTimerRef.current) {
+            clearTimeout(filterTimerRef.current);
+            filterTimerRef.current = null;
+          }
+          const sourceCount = result.sources.length;
+          const sourceSummary = sourceCount === 1 ? "1 source" : `${sourceCount} sources`;
+          setLiveAnnouncement(`${result.lead} (${sourceSummary})`);
           if (shouldSpeak) {
             startedSpeaking = true;
             speak(result.spoken, () => setActiveItemId(null));
@@ -415,6 +425,34 @@ export default function AgentStage({
 
   const hiddenCount = filteredInsights.length - visibleInsights.length;
 
+  useEffect(() => {
+    if (!filterMountedRef.current) {
+      filterMountedRef.current = true;
+      return;
+    }
+    if (filterTimerRef.current) {
+      clearTimeout(filterTimerRef.current);
+    }
+    filterTimerRef.current = setTimeout(() => {
+      const count = filteredInsights.length;
+      const noun = count === 1 ? "item" : "items";
+      if (selectedPerson) {
+        setLiveAnnouncement(`${selectedPerson}: ${count} ${noun}`);
+      } else if (selectedTeam !== "all" || selectedKind !== "all" || searchText.trim()) {
+        setLiveAnnouncement(`${count} open ${noun} matching current filters`);
+      } else {
+        setLiveAnnouncement(`Showing all ${count} open ${noun}`);
+      }
+      filterTimerRef.current = null;
+    }, 350);
+    return () => {
+      if (filterTimerRef.current) {
+        clearTimeout(filterTimerRef.current);
+        filterTimerRef.current = null;
+      }
+    };
+  }, [filteredInsights.length, searchText, selectedKind, selectedPerson, selectedTeam]);
+
   const speakerTag =
     voiceState === "listening"
       ? "You"
@@ -442,6 +480,9 @@ export default function AgentStage({
 
   return (
     <div>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
       {/* Hero: the day's headline | the voice line */}
       <section className="hero-grid" aria-label="Voice brief">
         <div className="verdict-card">
