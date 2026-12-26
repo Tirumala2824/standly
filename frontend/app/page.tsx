@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import ActionQueue from "@/components/ActionQueue";
+import ActivityHeatmap from "@/components/ActivityHeatmap";
 import CallControls from "@/components/CallControls";
 import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
@@ -13,7 +14,7 @@ import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
+import type { Action, CallRecord, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -35,13 +36,15 @@ export default async function DashboardPage({ searchParams }: Props) {
   const team = sp.team?.trim() || "";
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
+  const [report, actions, graph, timeline, meta, employees, calls, updates] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
     getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
+    getJSONOr<CallRecord[]>("/api/calls", cookieHeader, []),
+    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
   ]);
 
   const canReview = hasPermission(session.permissions, "commitments:verify");
@@ -63,6 +66,12 @@ export default async function DashboardPage({ searchParams }: Props) {
     ? { ...graph, edges: graph.edges.filter((e) => [e.from_id, e.to_id].some((id) => empById.get(id)?.team === team)) }
     : graph;
   graphForTeam.nodes = graph.nodes.filter((n) => graphForTeam.edges.some((e) => e.from_id === n.id || e.to_id === n.id));
+  const teamEmployees = team ? employees.filter((e) => e.team === team) : employees;
+  const teamEmpIds = new Set(teamEmployees.map((e) => e.id));
+  const teamEmpNames = new Set(teamEmployees.map((e) => e.name));
+  const heatmapCalls = team ? calls.filter((c) => teamEmpIds.has(c.employee_id)) : calls;
+  const heatmapUpdates = team ? updates.filter((u) => teamEmpIds.has(u.employee_id)) : updates;
+  const heatmapTimeline = team ? timeline.filter((ev) => teamEmpNames.has(ev.employee)) : timeline;
 
   return (
     <>
@@ -164,6 +173,14 @@ export default async function DashboardPage({ searchParams }: Props) {
           <span className="kpi-note">nothing runs without you</span>
         </div>
       </section>
+
+      <ActivityHeatmap
+        calls={heatmapCalls}
+        updates={heatmapUpdates}
+        timeline={heatmapTimeline}
+        employees={teamEmployees}
+        anchorDate={date}
+      />
 
       <div className="dash-grid">
         <div className="dash-col">

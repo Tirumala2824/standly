@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import AccessRestricted from "@/components/AccessRestricted";
+import ActivityHeatmap from "@/components/ActivityHeatmap";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
@@ -15,7 +16,7 @@ import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { SOURCE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext } from "@/lib/server";
-import type { CallRecord, Employee } from "@/lib/types";
+import type { CallRecord, Employee, TimelineEvent, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -35,10 +36,12 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   if (!canAll && !canOwn) {
     return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all | calls:read_own" resource="Calls" />;
   }
-  const { status } = await getAppContext(cookieHeader);
-  const [calls, employees] = await Promise.all([
+  const { status, today } = await getAppContext(cookieHeader);
+  const [calls, employees, updates, timeline] = await Promise.all([
     getJSON<CallRecord[]>("/api/calls", cookieHeader),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
+    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
+    getJSONOr<TimelineEvent[]>(`/api/timeline?date=${today}`, cookieHeader, []),
   ]);
   const source = (SOURCES as readonly string[]).includes(sp.source ?? "") ? sp.source! : "all";
   const shown = calls.filter((c) => (source === "all" || c.source === source) && (!sp.status || c.status === sp.status));
@@ -63,6 +66,15 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           <SyncCallsButton />
         </div>
       </header>
+
+      <ActivityHeatmap
+        calls={calls}
+        updates={updates}
+        timeline={timeline}
+        employees={employees}
+        anchorDate={today}
+        title="24x7 call &amp; standup activity"
+      />
 
       <div className="dash-grid">
         <div className="dash-col">
