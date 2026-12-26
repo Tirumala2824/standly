@@ -3,8 +3,24 @@ import { expect, test, type Page } from "@playwright/test";
 
 /** Automated WCAG 2.1/2.2 A/AA scan of the main screens. Fails on serious or critical violations. */
 const PAGES = ["/", "/ask", "/review", "/dependencies", "/commitments", "/calls", "/brief", "/team"];
-const TABLE_AND_HEADING_PAGES = ["/", "/access", "/calls", "/review", "/executive", "/team", "/me"];
-const TARGET_RULES = ["scrollable-region-focusable", "page-has-heading-one", "heading-order"];
+const TABLE_AND_HEADING_PAGES = [
+  "/",
+  "/dependencies",
+  "/ask",
+  "/access",
+  "/calls",
+  "/review",
+  "/executive",
+  "/team",
+  "/me",
+];
+const TARGET_RULES = [
+  "scrollable-region-focusable",
+  "page-has-heading-one",
+  "heading-order",
+  "aria-prohibited-attr",
+  "landmark-unique",
+];
 
 type ContrastFailure = {
   label: string;
@@ -967,17 +983,47 @@ test.describe("table semantics and heading hierarchy", () => {
           targeted.violations.map((v) => `${path} ${v.id}: ${v.help} (${v.nodes.length})`),
           `Target axe rules failed on ${path} at ${viewport.width}x${viewport.height}`,
         ).toEqual([]);
+        const incompleteAriaOrLandmark = targeted.incomplete.filter(
+          (v) => v.id === "aria-prohibited-attr" || v.id === "landmark-unique",
+        );
+        expect(
+          incompleteAriaOrLandmark.map((v) => `${path} ${v.id}: ${v.help} (${v.nodes.length})`),
+          `Incomplete ARIA/landmark axe checks on ${path} at ${viewport.width}x${viewport.height}`,
+        ).toEqual([]);
+
+        if (path === "/" || path === "/dependencies") {
+          const graphCanvas = page.locator(".graph-canvas");
+          if ((await graphCanvas.count()) > 0) {
+            await expect(graphCanvas.first()).toHaveAttribute("role", "group");
+            await expect(graphCanvas.first()).toHaveAttribute("tabindex", "0");
+            await expect(graphCanvas.first()).toHaveAttribute(
+              "aria-label",
+              "Dependency map, scroll to see all teams",
+            );
+          }
+        }
+
+        if (path === "/ask") {
+          const promptChips = page.locator(".prompt-chips");
+          if ((await promptChips.count()) > 0) {
+            await expect(promptChips.first()).toHaveAttribute("role", "group");
+            await expect(promptChips.first()).toHaveAttribute("aria-label", "Live suggested questions");
+          }
+        }
 
         const tableAudit = await page.evaluate(() => {
           const tables = Array.from(document.querySelectorAll("main table"));
           return tables.map((table) => {
             const scrollParent = table.closest(".table-scroll");
+            const enclosingNamedSection =
+              scrollParent?.closest("section[aria-label], section[aria-labelledby]") ?? null;
             const ths = Array.from(table.querySelectorAll("thead th"));
             const caption = table.querySelector("caption");
             return {
               scrollClass: scrollParent?.className ?? null,
               tabindex: scrollParent?.getAttribute("tabindex") ?? null,
               role: scrollParent?.getAttribute("role") ?? null,
+              inNamedSection: Boolean(enclosingNamedSection),
               regionName:
                 scrollParent?.getAttribute("aria-label") ?? scrollParent?.getAttribute("aria-labelledby") ?? null,
               tableName: caption?.textContent?.trim() || table.getAttribute("aria-labelledby") || null,
@@ -991,9 +1037,11 @@ test.describe("table semantics and heading hierarchy", () => {
           expect(t.tabindex, `Table scroll wrapper on ${path} must have tabindex="0" (${JSON.stringify(t)})`).toBe(
             "0",
           );
-          expect(t.role, `Table scroll wrapper on ${path} must have role="region" (${JSON.stringify(t)})`).toBe(
-            "region",
-          );
+          const expectedRole = t.inNamedSection ? "group" : "region";
+          expect(
+            t.role,
+            `Table scroll wrapper on ${path} must have role="${expectedRole}" (${JSON.stringify(t)})`,
+          ).toBe(expectedRole);
           expect(
             t.regionName,
             `Table scroll wrapper on ${path} must have aria-label or aria-labelledby (${JSON.stringify(t)})`,
