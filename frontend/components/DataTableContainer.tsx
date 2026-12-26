@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
+import EmptyFilterState, { type EmptyFilterStateProps } from "@/components/EmptyFilterState";
 
 export type DataTableColumn = {
   key?: string;
   label: string;
   className?: string;
 };
+
+export type DataTableEmptyStateConfig = EmptyFilterStateProps;
 
 type AccessibleNameProps =
   | { labelledBy: string; label?: never }
@@ -19,6 +22,12 @@ export type DataTableContainerProps = AccessibleNameProps & {
   showCaption?: boolean;
   /** Optional extra CSS classes for the `.table-scroll` container. */
   className?: string;
+  /** Optional Verdo empty-filter recovery configuration rendered when the table has zero rows. */
+  emptyState?: DataTableEmptyStateConfig;
+  /** Explicit empty flag; defaults to `Children.count(children) === 0` when `emptyState` is provided. */
+  isEmpty?: boolean;
+  /** Optional screen-reader status announcement (e.g. visible row count after filtering). */
+  statusAnnouncement?: string;
   /** Table body rows (`<tr>` elements) rendered inside `<tbody>`. */
   children: ReactNode;
 };
@@ -30,10 +39,27 @@ export default function DataTableContainer({
   caption,
   showCaption = false,
   className,
+  emptyState,
+  isEmpty,
+  statusAnnouncement,
   children,
 }: DataTableContainerProps) {
   const captionText = caption ?? (labelledBy ? undefined : label);
   const tableLabelledBy = captionText ? undefined : labelledBy;
+  const resolvedEmpty = isEmpty ?? Children.count(children) === 0;
+
+  if (resolvedEmpty && emptyState) {
+    return (
+      <div
+        className={className ? `table-scroll ${className}` : "table-scroll"}
+        role="region"
+        aria-labelledby={labelledBy}
+        aria-label={label}
+      >
+        <EmptyFilterState {...emptyState} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -43,6 +69,11 @@ export default function DataTableContainer({
       aria-labelledby={labelledBy}
       aria-label={label}
     >
+      {statusAnnouncement ? (
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {statusAnnouncement}
+        </div>
+      ) : null}
       <table aria-labelledby={tableLabelledBy}>
         {captionText ? (
           <caption className={showCaption ? undefined : "sr-only"}>{captionText}</caption>

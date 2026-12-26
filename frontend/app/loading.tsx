@@ -1,13 +1,12 @@
-import { Tag } from "@/components/Tags";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
 
 export default function Loading() {
   return (
-    <section className="hero-panel" role="status" aria-live="polite" aria-label="Loading">
-      <div className="context-tags">
-        <Tag tone="quiet">Loading</Tag>
-      </div>
-      <h1>Loading standup brief…</h1>
-      <p>Fetching the latest updates, commitments, and team status.</p>
-    </section>
+    <LoadingSkeleton
+      variant="overview"
+      label="Loading"
+      heading="Loading Verdo carbon desk…"
+      description="Preparing ledger metrics, batch inventory, and active review queues."
+    />
   );
 }

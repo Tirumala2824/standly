@@ -1,9 +1,6 @@
 "use client";
 
-import ActionLink from "@/components/ActionLink";
-import { useRouter } from "next/navigation";
-import { useTransition } from "react";
-import { Tag } from "@/components/Tags";
+import RouteErrorPanel from "@/components/RouteErrorPanel";
 
 export default function ErrorBoundary({
   error,
@@ -12,34 +9,13 @@ export default function ErrorBoundary({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const router = useRouter();
-  const [retrying, startTransition] = useTransition();
-
-  function handleRetry() {
-    startTransition(() => {
-      router.refresh();
-      reset();
-    });
-  }
-
   return (
-    <section className="hero-panel" role="alert" aria-label="Something went wrong">
-      <div className="context-tags">
-        <Tag tone="neg">Service issue</Tag>
-        {error.digest ? <Tag>Ref {error.digest}</Tag> : null}
-      </div>
-      <h1>Could not load this view</h1>
-      <p>
-        Standly ran into a temporary problem reaching the service. Your data is safe — try again in a moment or return to the brief.
-      </p>
-      <div className="hero-actions form-actions">
-        <button type="button" className="btn-ink" onClick={handleRetry} disabled={retrying}>
-          {retrying ? "Retrying…" : "Try again"}
-        </button>
-        <ActionLink href="/" variant="pill" arrow="left" selfDescribing>
-          Back to the brief
-        </ActionLink>
-      </div>
-    </section>
+    <RouteErrorPanel
+      error={error}
+      reset={reset}
+      routeLabel="Verdo carbon desk"
+      heading="Could not load this Verdo view"
+      description="Verdo encountered a temporary error loading this carbon desk view. Retry the route or return to the Verdo overview."
+    />
   );
 }

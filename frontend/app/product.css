@@ -430,3 +430,242 @@ tbody td > a {
 
 /* Count badge on the active (raised) nav tab: keep 4.5:1. */
 .nav-tab.active .nav-count { color: var(--ink-2); }
+
+/* ---- Verdo shared state primitives (flat paper, zero gradients, zero shadows) ---- */
+.verdo-skeleton-shell {
+  display: grid;
+  gap: var(--sp-5);
+}
+.verdo-skeleton-head {
+  display: grid;
+  gap: var(--sp-2);
+}
+.verdo-skeleton-head h1 {
+  font-size: 28px;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+  font-weight: 500;
+}
+.verdo-skeleton-desc {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.verdo-skeleton-panel {
+  display: grid;
+  gap: var(--sp-3);
+}
+.verdo-skeleton-kpis .kpi {
+  display: grid;
+  gap: var(--sp-2);
+}
+.verdo-skeleton-row {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+.verdo-skeleton-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.verdo-skeleton-table-head {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: var(--sp-4);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-strong);
+}
+.verdo-skeleton-table-body {
+  display: grid;
+}
+.verdo-skeleton-table-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: var(--sp-4);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.verdo-skeleton-table-row:last-child {
+  border-bottom: 0;
+}
+.verdo-skel-bar {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--raised-2);
+  animation: verdoSkelPulse 1600ms var(--ease) infinite;
+}
+.verdo-skel-bar--sm { width: 42%; height: 10px; }
+.verdo-skel-bar--md { width: 68%; }
+.verdo-skel-bar--lg { width: 54%; height: 24px; }
+.verdo-skel-bar--title { width: 76%; height: 28px; }
+.verdo-skel-bar--wide { width: 92%; }
+.verdo-skel-bar--cell { width: 60%; }
+.verdo-skel-bar--block { width: 100%; height: 112px; border-radius: var(--r-control); }
+
+@keyframes verdoSkelPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.48; }
+}
+
+.verdo-error-panel {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-6);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-panel);
+  background: var(--surface);
+}
+.verdo-error-panel p {
+  margin: 0;
+  color: var(--ink-2);
+  max-width: 64ch;
+}
+.verdo-error-panel .hero-actions {
+  margin-top: var(--sp-2);
+}
+
+.verdo-empty-state {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-2);
+  padding: var(--sp-5);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-card);
+  background: var(--raised);
+}
+.verdo-empty-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.verdo-empty-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink-2);
+  max-width: 60ch;
+}
+.verdo-empty-actions {
+  margin-top: var(--sp-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* ---- Detail drawer (flat grey-paper surface, border separator) ---- */
+.verdo-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(24, 24, 27, 0.36);
+}
+.verdo-drawer {
+  width: min(520px, 100vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  border-left: 1px solid var(--line-strong);
+  overflow: hidden;
+}
+.verdo-drawer:focus {
+  outline: none;
+}
+.verdo-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.verdo-drawer-eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  font: 500 12px/16px var(--f-mono);
+  color: var(--muted);
+}
+.verdo-drawer-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.verdo-drawer-desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-2);
+}
+.verdo-drawer-close {
+  flex-shrink: 0;
+  min-height: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.verdo-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--sp-5);
+  display: grid;
+  align-content: start;
+  gap: var(--sp-4);
+}
+.verdo-drawer-footer {
+  padding: var(--sp-4) var(--sp-5);
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* ---- Keyboard-safe approval bar ---- */
+.verdo-approval {
+  display: grid;
+  gap: var(--sp-2);
+}
+.verdo-approval-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.verdo-approval-confirm {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-card);
+  background: var(--raised);
+}
+.verdo-approval-prompt {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.verdo-approval-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.verdo-approval-confirm-btn {
+  background: var(--lime);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.verdo-approval-confirm-btn:hover {
+  background: var(--lime);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+

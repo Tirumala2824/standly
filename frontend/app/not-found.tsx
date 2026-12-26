@@ -3,18 +3,18 @@ import { Tag } from "@/components/Tags";
 
 export default function NotFound() {
   return (
-    <section className="hero-panel" aria-label="Page not found">
+    <section className="hero-panel verdo-error-panel" aria-label="Ledger record not found">
       <div className="context-tags">
         <Tag tone="quiet">404</Tag>
         <Tag>Not found</Tag>
       </div>
-      <h1>We could not find that page</h1>
+      <h1>Ledger record or view not found</h1>
       <p>
-        The page or record you requested does not exist, or it may have been removed.
+        The requested Verdo carbon desk route or ledger identifier does not exist in this workspace.
       </p>
       <div className="hero-actions">
         <ActionLink href="/" variant="pill" arrow="left" selfDescribing>
-          Back to the brief
+          Back to Verdo overview
         </ActionLink>
       </div>
     </section>
