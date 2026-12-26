@@ -121,9 +121,12 @@ pub async fn load_report_context(
         .filter(|c| c.reported_done && !c.verified)
         .count();
 
+    let allowed_names: HashSet<String> =
+        emp_names.values().map(|name| name.to_lowercase()).collect();
+
     Ok(ReportContext {
         scoped_ids,
-        allowed_names: dir.allowed_names,
+        allowed_names,
         eligible,
         skipped,
         latest_by_emp,

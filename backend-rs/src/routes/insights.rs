@@ -37,86 +37,88 @@ pub async fn compute_scoped_insights(
     allowed_ids: &HashSet<i64>,
 ) -> AppResult<Vec<Insight>> {
     let (updates_json, names_map) =
-        standly_storage::updates::list_updates_for_ai(&state.pool, as_of).await?;
+        standly_storage::updates::list_updates_for_ai(&state.pool, as_of, allowed_ids).await?;
 
     let mut candidates: Vec<Insight> = Vec::new();
 
-    let mut dep_input = HashMap::new();
-    dep_input.insert("updates".into(), Value::Array(updates_json.clone()));
-    dep_input.insert(
-        "names".into(),
-        Value::Object(names_map.clone().into_iter().collect()),
-    );
-    dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
-    match state
-        .ai
-        .execute_skill(
-            "dependency-detection",
-            &SkillExecuteRequest {
-                input: dep_input,
-                config: None,
-                context: None,
-            },
-        )
-        .await
-    {
-        Ok(dep_res) => {
-            if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
-                        candidates.push(ins);
+    if !updates_json.is_empty() {
+        let mut dep_input = HashMap::new();
+        dep_input.insert("updates".into(), Value::Array(updates_json.clone()));
+        dep_input.insert(
+            "names".into(),
+            Value::Object(names_map.clone().into_iter().collect()),
+        );
+        dep_input.insert("as_of".into(), Value::String(as_of.to_string()));
+        match state
+            .ai
+            .execute_skill(
+                "dependency-detection",
+                &SkillExecuteRequest {
+                    input: dep_input,
+                    config: None,
+                    context: None,
+                },
+            )
+            .await
+        {
+            Ok(dep_res) => {
+                if let Some(arr) = dep_res.output.get("insights").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(ins) = standly_storage::insights::parse_ai_insight(item) {
+                            candidates.push(ins);
+                        }
                     }
                 }
             }
+            Err(err) => {
+                tracing::warn!(
+                    route = "compute_scoped_insights",
+                    skill = "dependency-detection",
+                    as_of = %as_of,
+                    error = %err,
+                    "ai-service skill execution failed; skipping dependency insights"
+                );
+            }
         }
-        Err(err) => {
-            tracing::warn!(
-                route = "compute_scoped_insights",
-                skill = "dependency-detection",
-                as_of = %as_of,
-                error = %err,
-                "ai-service skill execution failed; skipping dependency insights"
-            );
-        }
-    }
 
-    let mut blk_input = HashMap::new();
-    blk_input.insert("updates".into(), Value::Array(updates_json));
-    blk_input.insert(
-        "names".into(),
-        Value::Object(names_map.into_iter().collect()),
-    );
-    match state
-        .ai
-        .execute_skill(
-            "blocker-clustering",
-            &SkillExecuteRequest {
-                input: blk_input,
-                config: None,
-                context: None,
-            },
-        )
-        .await
-    {
-        Ok(blk_res) => {
-            if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
-                for rb in arr {
-                    if let Some(ins) =
-                        standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
-                    {
-                        candidates.push(ins);
+        let mut blk_input = HashMap::new();
+        blk_input.insert("updates".into(), Value::Array(updates_json));
+        blk_input.insert(
+            "names".into(),
+            Value::Object(names_map.into_iter().collect()),
+        );
+        match state
+            .ai
+            .execute_skill(
+                "blocker-clustering",
+                &SkillExecuteRequest {
+                    input: blk_input,
+                    config: None,
+                    context: None,
+                },
+            )
+            .await
+        {
+            Ok(blk_res) => {
+                if let Some(arr) = blk_res.output.get("clusters").and_then(|v| v.as_array()) {
+                    for rb in arr {
+                        if let Some(ins) =
+                            standly_storage::insights::parse_blocker_cluster_insight(rb, as_of)
+                        {
+                            candidates.push(ins);
+                        }
                     }
                 }
             }
-        }
-        Err(err) => {
-            tracing::warn!(
-                route = "compute_scoped_insights",
-                skill = "blocker-clustering",
-                as_of = %as_of,
-                error = %err,
-                "ai-service skill execution failed; skipping recurring blocker insights"
-            );
+            Err(err) => {
+                tracing::warn!(
+                    route = "compute_scoped_insights",
+                    skill = "blocker-clustering",
+                    as_of = %as_of,
+                    error = %err,
+                    "ai-service skill execution failed; skipping recurring blocker insights"
+                );
+            }
         }
     }
 
@@ -136,6 +138,7 @@ pub async fn compute_scoped_insights(
         &state.pool,
         as_of,
         allowed_names,
+        allowed_ids,
         candidates,
     )
     .await?;
@@ -169,6 +172,7 @@ async fn list_insights(
     ApiAuthUser(user): ApiAuthUser,
     Query(q): Query<AsOfQuery>,
 ) -> AppResult<Json<Vec<Insight>>> {
+    user.require_permission("insights:read")?;
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let day = q.as_of.unwrap_or_else(|| state.config.today_ist());
     Ok(Json(
@@ -182,6 +186,7 @@ async fn insight_detail(
     Path(insight_id): Path<String>,
     Query(q): Query<AsOfQuery>,
 ) -> AppResult<Json<Insight>> {
+    user.require_permission("insights:read")?;
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let day = q.as_of.unwrap_or_else(|| state.config.today_ist());
     let list =
@@ -226,10 +231,21 @@ async fn dependency_graph(
     ApiAuthUser(user): ApiAuthUser,
     Query(q): Query<AsOfQuery>,
 ) -> AppResult<Json<DependencyGraphData>> {
+    user.require_permission("insights:read")?;
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let day = q.as_of.unwrap_or_else(|| state.config.today_ist());
     let (updates_json, names_map) =
-        standly_storage::updates::list_updates_for_ai(&state.pool, &day).await?;
+        standly_storage::updates::list_updates_for_ai(&state.pool, &day, &dir.allowed_backend_ids)
+            .await?;
+
+    if updates_json.is_empty() {
+        return Ok(Json(DependencyGraphData {
+            as_of: day,
+            nodes: vec![],
+            edges: vec![],
+            promises: vec![],
+        }));
+    }
 
     let mut dep_input = HashMap::new();
     dep_input.insert("updates".into(), Value::Array(updates_json));
@@ -268,14 +284,19 @@ async fn dependency_graph(
                             .collect();
                         graph.edges.retain(|e| {
                             dir.allowed_backend_ids.contains(&e.from_id)
-                                || dir.allowed_backend_ids.contains(&e.to_id)
+                                && dir.allowed_backend_ids.contains(&e.to_id)
+                                && e.evidence.iter().all(|ev| {
+                                    dir.allowed_names.contains(&ev.employee.to_lowercase())
+                                })
                         });
                         let active_ids: HashSet<i64> = graph
                             .edges
                             .iter()
                             .flat_map(|e| [e.from_id, e.to_id])
                             .collect();
-                        graph.nodes.retain(|n| active_ids.contains(&n.id));
+                        graph.nodes.retain(|n| {
+                            dir.allowed_backend_ids.contains(&n.id) && active_ids.contains(&n.id)
+                        });
                         for node in &mut graph.nodes {
                             if node.team.is_empty() {
                                 if let Some(t) = team_by_id.get(&node.id) {
