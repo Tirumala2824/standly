@@ -236,7 +236,7 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
         setMicDenied(true);
         setNotice("Microphone access blocked. Use the text input below instead.");
       } else if (ev.error === "no-speech") {
-        setNotice("Didn't catch anything. Press Space to try again, or type below.");
+        setNotice("Didn't catch anything. Use Push to talk to try again, or type below.");
       } else if (ev.error !== "aborted") {
         setNotice(`Voice input stopped (${ev.error}). You can type below.`);
       }

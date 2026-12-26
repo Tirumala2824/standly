@@ -2,7 +2,9 @@
 
 Flow: authenticate -> dedupe -> match call -> pull-verify (when a Bolna key is configured) ->
 store redacted transcript + call metadata -> extract structured update -> commitment memory.
-All writes share one transaction, so a failed step does not mark the event as consumed.
+The deduplication key is committed before pull-verification so SQLite does not hold a write lock
+across the external HTTP fetch; if verification or processing fails, the event row is removed so
+a failed step does not mark the event as consumed.
 
 Authentication. Bolna does not HMAC-sign webhooks (checked against docs.bolna.ai, Dec 2026); it lets
 you add static headers and publishes fixed source IPs. A request is accepted when it carries either
@@ -246,6 +248,7 @@ def ingest_event(
             "INSERT INTO webhook_events (event_id, execution_id, provider_status) VALUES (?, ?, ?)",
             (event_key, event["execution_id"], event["provider_status"]),
         )
+        conn.commit()
     except sqlite3.IntegrityError:  # only the dedupe key may map to "duplicate"
         conn.rollback()
         log.info("webhook duplicate: %s", event_key)
@@ -256,6 +259,9 @@ def ingest_event(
         conn.commit()
         log.info("webhook %s -> %s", event_key, result)  # ids and status only, never transcript text
         return result
+
+    def release_event() -> None:
+        conn.execute("DELETE FROM webhook_events WHERE event_id = ?", (event_key,))
 
     call = None
     try:
@@ -274,6 +280,8 @@ def ingest_event(
                 raise WebhookRetry("unable to verify execution with voice provider") from exc
             if verified is None:
                 conn.rollback()
+                release_event()
+                conn.commit()
                 return "unverified"
             event = {**normalize_bolna_event(verified), "event_id": event["event_id"]}
 
@@ -281,12 +289,15 @@ def ingest_event(
         return finish(result)
     except WebhookRetry:
         conn.rollback()
+        release_event()
+        conn.commit()
         raise
     except Exception as exc:
         conn.rollback()
+        release_event()
         if call is not None:  # record the failure without consuming the event, so a retry can succeed
             conn.execute("UPDATE calls SET processing_status = 'failed', processing_error = ? WHERE id = ?",
                          (f"{type(exc).__name__}: {str(exc)[:200]}", call["id"]))
-            conn.commit()
+        conn.commit()
         log.exception("webhook %s failed during processing", event_key)
         raise

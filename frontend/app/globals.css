@@ -597,6 +597,7 @@ kbd {
 .kbd-strip {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px 16px;
   font-size: 12px;
   color: var(--muted);
@@ -605,6 +606,28 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.kbd-toggle {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.kbd-toggle:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+.kbd-toggle[aria-pressed="false"] {
+  background: var(--raised);
+  color: var(--muted);
 }
 
 /* =====================================================================

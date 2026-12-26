@@ -380,3 +380,176 @@ def test_validate_role_creation_rejects_multi_hop_inheritance_cycle(conn):
     with pytest.raises(Exception) as exc_info:
         rbac.validate_role_creation(conn, "cycle_c", ["cycle_a"], ["cycle_c"], ["dashboard:view"])
     assert getattr(exc_info.value, "status_code", None) == 400
+
+
+def test_require_any_permission_rejects_empty_permissions():
+    with pytest.raises(ValueError, match="at least one permission"):
+        rbac.require_any_permission()
+
+
+def test_restricted_custom_role_denied_on_all_14_read_routes(rbac_env):
+    client = rbac_env["client"]
+    be_dev = rbac_env["be_dev"]
+    as_of_date = "2026-12-18"
+
+    # Fetch an existing update and commitment created by record_update so parameterized routes target real in-scope records
+    conn = connect(rbac_env["db_path"])
+    update_id = int(conn.execute("SELECT id FROM updates WHERE employee_id = ? LIMIT 1", (be_dev,)).fetchone()["id"])
+    commitment_id = int(conn.execute("SELECT id FROM commitments WHERE employee_id = ? LIMIT 1", (be_dev,)).fetchone()["id"])
+    conn.close()
+
+    # Create restricted custom role with only audit:read via the RBAC API
+    _login(client, "cto@technova.example", "exec-cto")
+    role_payload = {
+        "id": "restricted_auditor",
+        "label": "Restricted Auditor",
+        "group": "custom",
+        "tier": 30,
+        "inherits": [],
+        "scope": "team",
+        "visibleRoleIds": ["team"],
+        "tone": "#cccccc",
+        "permissions": ["audit:read"],
+    }
+    create_res = client.post("/api/rbac/roles", json=role_payload)
+    assert create_res.status_code == 201, create_res.text
+
+    # Seed an account assigned to restricted_auditor in Backend Development (so be_dev is in directory scope)
+    conn = connect(rbac_env["db_path"])
+    conn.execute(
+        """INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, source)
+           VALUES ('org-auditor-1', 'Rohan Auditor', 'auditor@technova.example', 'Compliance Auditor',
+                   'Backend Development', 'restricted_auditor', ?, 'policy_directory')""",
+        (rbac.hash_secret("audit-pass"),),
+    )
+    conn.commit()
+    conn.close()
+
+    _login(client, "auditor@technova.example", "audit-pass")
+
+    # Sanity check: the one granted permission (audit:read) still works
+    assert client.get("/api/rbac/audit").status_code == 200
+
+    # All 14 read endpoints across employees.py and data.py must return 403 Forbidden
+    guarded_paths = [
+        "/api/employees",
+        f"/api/employees/{be_dev}/calls",
+        "/api/updates",
+        f"/api/updates/{update_id}/corrections",
+        f"/api/commitments?as_of={as_of_date}",
+        f"/api/commitments/{commitment_id}/events",
+        f"/api/insights?as_of={as_of_date}",
+        f"/api/insights/ins-be-1?as_of={as_of_date}",
+        "/api/actions",
+        f"/api/promises?as_of={as_of_date}",
+        f"/api/dependencies/graph?as_of={as_of_date}",
+        f"/api/timeline?date={as_of_date}",
+        f"/api/reports/daily?date={as_of_date}",
+        f"/api/reports/daily.md?date={as_of_date}",
+    ]
+    for path in guarded_paths:
+        res = client.get(path)
+        assert res.status_code == 403, f"Expected 403 for {path}, got {res.status_code}: {res.text}"
+
+
+def test_granular_read_permissions_and_default_team_role(rbac_env):
+    client = rbac_env["client"]
+    be_dev = rbac_env["be_dev"]
+    fe_dev = rbac_env["fe_dev"]
+    as_of_date = "2026-12-18"
+
+    _login(client, "cto@technova.example", "exec-cto")
+
+    # Role with only dashboard:view
+    assert client.post(
+        "/api/rbac/roles",
+        json={
+            "id": "dash_only",
+            "label": "Dashboard Only",
+            "group": "custom",
+            "tier": 30,
+            "inherits": [],
+            "scope": "team",
+            "visibleRoleIds": ["team"],
+            "tone": "#cccccc",
+            "permissions": ["dashboard:view"],
+        },
+    ).status_code == 201
+
+    # Role with only brief:read
+    assert client.post(
+        "/api/rbac/roles",
+        json={
+            "id": "brief_only",
+            "label": "Brief Only",
+            "group": "custom",
+            "tier": 30,
+            "inherits": [],
+            "scope": "team",
+            "visibleRoleIds": ["team"],
+            "tone": "#cccccc",
+            "permissions": ["brief:read"],
+        },
+    ).status_code == 201
+
+    conn = connect(rbac_env["db_path"])
+    conn.execute(
+        """INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, source)
+           VALUES ('org-dash-1', 'Dash Viewer', 'dash@technova.example', 'Observer',
+                   'Backend Development', 'dash_only', ?, 'policy_directory')""",
+        (rbac.hash_secret("dash-pass"),),
+    )
+    conn.execute(
+        """INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, source)
+           VALUES ('org-brief-1', 'Brief Reader', 'brief@technova.example', 'Reader',
+                   'Backend Development', 'brief_only', ?, 'policy_directory')""",
+        (rbac.hash_secret("brief-pass"),),
+    )
+    conn.commit()
+    conn.close()
+
+    # Dashboard-only role can read dashboard endpoints and /api/reports/daily, but not brief.md, insights, or employees
+    _login(client, "dash@technova.example", "dash-pass")
+    for allowed_path in [
+        "/api/updates",
+        f"/api/commitments?as_of={as_of_date}",
+        "/api/actions",
+        f"/api/promises?as_of={as_of_date}",
+        f"/api/dependencies/graph?as_of={as_of_date}",
+        f"/api/timeline?date={as_of_date}",
+        f"/api/reports/daily?date={as_of_date}",
+    ]:
+        assert client.get(allowed_path).status_code == 200, f"Expected 200 for {allowed_path}"
+    for denied_path in [
+        f"/api/reports/daily.md?date={as_of_date}",
+        f"/api/insights?as_of={as_of_date}",
+        f"/api/insights/ins-be-1?as_of={as_of_date}",
+        "/api/employees",
+        f"/api/employees/{be_dev}/calls",
+    ]:
+        assert client.get(denied_path).status_code == 403, f"Expected 403 for {denied_path}"
+
+    # Brief-only role can read /api/reports/daily and /api/reports/daily.md, but not /api/updates or /api/insights
+    _login(client, "brief@technova.example", "brief-pass")
+    assert client.get(f"/api/reports/daily?date={as_of_date}").status_code == 200
+    assert client.get(f"/api/reports/daily.md?date={as_of_date}").status_code == 200
+    assert client.get("/api/updates").status_code == 403
+    assert client.get(f"/api/insights?as_of={as_of_date}").status_code == 403
+
+    # Default team role remains self-only: denied /api/employees, allowed /api/me, /api/me/export, and own calls/dashboard/insights/brief
+    _login(client, "divya.rao@technova.example", "team-fe")
+    assert client.get("/api/employees").status_code == 403
+    assert client.get("/api/me").status_code == 200
+    assert client.get("/api/me/export").status_code == 200
+    assert client.get(f"/api/employees/{fe_dev}/calls").status_code == 200
+    assert client.get("/api/updates").status_code == 200
+    assert client.get(f"/api/insights?as_of={as_of_date}").status_code == 200
+    assert client.get(f"/api/reports/daily?date={as_of_date}").status_code == 200
+    assert client.get(f"/api/reports/daily.md?date={as_of_date}").status_code == 200
+
+    # Default team_lead (has team:read_own) can read /api/employees (scoped to own team)
+    _login(client, "rahul.sharma@technova.example", "lead-be")
+    emp_res = client.get("/api/employees")
+    assert emp_res.status_code == 200
+    assert {e["name"] for e in emp_res.json()} == {"Rahul Sharma", "Kiran Patel"}
+

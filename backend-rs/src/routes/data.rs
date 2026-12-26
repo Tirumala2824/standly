@@ -1086,6 +1086,27 @@ struct PromiseStateIn {
     state: String,
 }
 
+async fn ensure_promise_in_scope(
+    pool: &sqlx::SqlitePool,
+    user: &AuthUser,
+    promise_id: i64,
+) -> AppResult<()> {
+    let dir = rbac::build_directory(pool, user).await?;
+    let row = sqlx::query("SELECT owner_id, beneficiary_id FROM promises WHERE id = ?")
+        .bind(promise_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("promise not found".into()))?;
+    let owner_id: i64 = row.get("owner_id");
+    let beneficiary_id: i64 = row.get("beneficiary_id");
+    if !dir.allowed_backend_ids.contains(&owner_id)
+        && !dir.allowed_backend_ids.contains(&beneficiary_id)
+    {
+        return Err(AppError::NotFound("promise not found".into()));
+    }
+    Ok(())
+}
+
 async fn set_promise_state(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1096,6 +1117,7 @@ async fn set_promise_state(
     if !matches!(body.state.as_str(), "open" | "delivered" | "cancelled") {
         return Err(AppError::Unprocessable("invalid promise state".into()));
     }
+    ensure_promise_in_scope(&state.pool, &user, promise_id).await?;
     let res =
         sqlx::query("UPDATE promises SET state = ?, updated_at = datetime('now') WHERE id = ?")
             .bind(&body.state)

@@ -21,6 +21,7 @@ export default function VoiceDeck({
   caption,
   notice,
   line,
+  shortcutsEnabled = true,
   onReadToggle,
 }: {
   state: AgentState;
@@ -29,6 +30,7 @@ export default function VoiceDeck({
   caption: string;
   notice: string | null;
   line?: string;
+  shortcutsEnabled?: boolean;
   onReadToggle: () => void;
 }) {
   const statusLabel: Record<AgentState, string> = {
@@ -60,7 +62,11 @@ export default function VoiceDeck({
         >
           {state === "speaking" ? "Stop" : "Read aloud"}
           <span className="sr-only">{state === "speaking" ? " audio" : " brief"}</span>
-          <kbd aria-hidden="true">{state === "speaking" ? "Esc" : "R"}</kbd>
+          {state === "speaking" ? (
+            <kbd aria-hidden="true">Esc</kbd>
+          ) : shortcutsEnabled ? (
+            <kbd aria-hidden="true">R</kbd>
+          ) : null}
         </button>
       </div>
 
