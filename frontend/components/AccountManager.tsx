@@ -27,6 +27,7 @@ export default function AccountManager({
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [resetTarget, setResetTarget] = useState<string | null>(null);
   const [resetPasscode, setResetPasscode] = useState("");
+  const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const roleMap = new Map(roles.map((r) => [r.id, r]));
@@ -85,6 +86,7 @@ export default function AccountManager({
         setMsg({ kind: "err", text: errorText(res.data, "Could not deactivate account") });
         return;
       }
+      setConfirmDeactivateId(null);
       setMsg({ kind: "ok", text: "Account deactivated and active sessions revoked." });
       router.refresh();
     } finally {
@@ -240,6 +242,7 @@ export default function AccountManager({
                         className="btn btn-ghost"
                         disabled={rowBusy === a.id}
                         onClick={() => {
+                          setConfirmDeactivateId((prev) => (prev === a.id ? null : prev));
                           setResetTarget(resetTarget === a.id ? null : a.id);
                           setResetPasscode("");
                         }}
@@ -251,8 +254,12 @@ export default function AccountManager({
                           type="button"
                           className="btn btn-ghost"
                           disabled={rowBusy === a.id || isSelf}
+                          aria-expanded={confirmDeactivateId === a.id}
                           title={isSelf ? "Cannot deactivate your own account" : undefined}
-                          onClick={() => void onDeactivate(a.id)}
+                          onClick={() => {
+                            setResetTarget((prev) => (prev === a.id ? null : prev));
+                            setConfirmDeactivateId(confirmDeactivateId === a.id ? null : a.id);
+                          }}
                         >
                           Deactivate
                         </button>
@@ -288,6 +295,33 @@ export default function AccountManager({
                         Cancel
                       </button>
                     </form>
+                  ) : null}
+                  {confirmDeactivateId === a.id && a.active ? (
+                    <div
+                      role="group"
+                      aria-label={`Confirm deactivation of ${a.name}`}
+                      style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}
+                    >
+                      <span className="side-sub">
+                        Deactivate <strong>{a.name}</strong>? Active sessions will be revoked immediately.
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-ink"
+                        disabled={rowBusy === a.id}
+                        onClick={() => void onDeactivate(a.id)}
+                      >
+                        Confirm deactivate
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={rowBusy === a.id}
+                        onClick={() => setConfirmDeactivateId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   ) : null}
                 </li>
               );

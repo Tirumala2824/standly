@@ -20,6 +20,11 @@ export default function ConnectorsPanel({
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editConfig, setEditConfig] = useState<Record<string, string>>({});
+  const [editSecrets, setEditSecrets] = useState<Record<string, string>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const selectedSpec = catalog.find((c) => c.kind === kind) ?? catalog[0];
@@ -96,6 +101,74 @@ export default function ConnectorsPanel({
     }
   }
 
+  function openEdit(conn: ConnectorView) {
+    if (editingId === conn.id) {
+      setEditingId(null);
+      return;
+    }
+    const spec = catalog.find((entry) => entry.kind === conn.kind);
+    const initialConfig: Record<string, string> = {};
+    for (const [k, v] of Object.entries(conn.config ?? {})) {
+      initialConfig[k] = v == null ? "" : String(v);
+    }
+    for (const field of spec?.config_fields ?? []) {
+      if (!(field.key in initialConfig)) {
+        initialConfig[field.key] = "";
+      }
+    }
+    setConfirmDeleteId(null);
+    setEditingId(conn.id);
+    setEditName(conn.name);
+    setEditConfig(initialConfig);
+    setEditSecrets({});
+    setMsg(null);
+  }
+
+  async function onSaveEdit(ev: React.FormEvent, conn: ConnectorView) {
+    ev.preventDefault();
+    const trimmedName = editName.trim();
+    if (!trimmedName) {
+      setMsg({ kind: "err", text: "Display name is required." });
+      return;
+    }
+    setRowBusy(conn.id);
+    setMsg(null);
+    try {
+      const secretsPayload: Record<string, string> = {};
+      for (const [k, v] of Object.entries(editSecrets)) {
+        const trimmed = v.trim();
+        if (trimmed) {
+          secretsPayload[k] = trimmed;
+        }
+      }
+      const body: {
+        name: string;
+        config: Record<string, string>;
+        secrets?: Record<string, string>;
+      } = {
+        name: trimmedName,
+        config: editConfig,
+      };
+      if (Object.keys(secretsPayload).length > 0) {
+        body.secrets = secretsPayload;
+      }
+      const res = await patchJSON<{ connector: ConnectorView }>(
+        `/api/connectors/${encodeURIComponent(conn.id)}`,
+        body,
+      );
+      if (!res.ok) {
+        setMsg({ kind: "err", text: errorText(res.data, "Could not update connector") });
+        return;
+      }
+      setEditingId(null);
+      setEditSecrets({});
+      setMsg({ kind: "ok", text: `Updated connector ${trimmedName}.` });
+      router.refresh();
+    } finally {
+      setRowBusy(null);
+    }
+  }
+
   async function onDelete(conn: ConnectorView) {
     setRowBusy(conn.id);
     setMsg(null);
@@ -104,6 +177,10 @@ export default function ConnectorsPanel({
       if (!res.ok) {
         setMsg({ kind: "err", text: errorText(res.data, "Could not delete connector") });
         return;
+      }
+      setConfirmDeleteId(null);
+      if (editingId === conn.id) {
+        setEditingId(null);
       }
       setMsg({ kind: "ok", text: `Removed connector ${conn.name}.` });
       router.refresh();
@@ -204,62 +281,168 @@ export default function ConnectorsPanel({
           </div>
         ) : (
           <ul className="side-list">
-            {connectors.map((c) => (
-              <li key={c.id}>
-                <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
-                  <div>
-                    <span className="side-title">
-                      {c.name} <Tag tone="quiet">{c.kind}</Tag>{" "}
-                      {c.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>}
-                      {c.last_test_ok === true ? <Tag tone="pos">Healthy</Tag> : null}
-                      {c.last_test_ok === false ? <Tag tone="neg">Test failed</Tag> : null}
-                    </span>
-                    <span className="side-sub">
-                      Config: <span className="mono">{JSON.stringify(c.config)}</span>
-                    </span>
-                    {Object.keys(c.secrets).length > 0 ? (
-                      <span className="side-sub">
-                        Secrets:{" "}
-                        {Object.entries(c.secrets)
-                          .map(([k, v]) => `${k}=${v}`)
-                          .join(" · ")}
+            {connectors.map((c) => {
+              const rowSpec = catalog.find((entry) => entry.kind === c.kind);
+              const isEditing = editingId === c.id;
+              const isConfirmingDelete = confirmDeleteId === c.id;
+              return (
+                <li key={c.id}>
+                  <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
+                    <div>
+                      <span className="side-title">
+                        {c.name} <Tag tone="quiet">{c.kind}</Tag>{" "}
+                        {c.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>}
+                        {c.last_test_ok === true ? <Tag tone="pos">Healthy</Tag> : null}
+                        {c.last_test_ok === false ? <Tag tone="neg">Test failed</Tag> : null}
                       </span>
-                    ) : null}
-                    {c.last_test_message ? (
                       <span className="side-sub">
-                        Last test ({c.last_tested_at ?? "—"}): {c.last_test_message}
+                        Config: <span className="mono">{JSON.stringify(c.config)}</span>
                       </span>
-                    ) : null}
+                      {Object.keys(c.secrets).length > 0 ? (
+                        <span className="side-sub">
+                          Secrets:{" "}
+                          {Object.entries(c.secrets)
+                            .map(([k, v]) => `${k}=${v}`)
+                            .join(" · ")}
+                        </span>
+                      ) : null}
+                      {c.last_test_message ? (
+                        <span className="side-sub">
+                          Last test ({c.last_tested_at ?? "—"}): {c.last_test_message}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={rowBusy === c.id}
+                        aria-expanded={isEditing}
+                        onClick={() => openEdit(c)}
+                      >
+                        {isEditing ? "Close" : "Edit"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={rowBusy === c.id}
+                        onClick={() => void onTest(c)}
+                      >
+                        {rowBusy === c.id ? "Testing…" : "Test"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={rowBusy === c.id}
+                        onClick={() => void onToggle(c)}
+                      >
+                        {c.enabled ? "Disable" : "Enable"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={rowBusy === c.id}
+                        aria-expanded={isConfirmingDelete}
+                        onClick={() => {
+                          setEditingId((prev) => (prev === c.id ? null : prev));
+                          setConfirmDeleteId(isConfirmingDelete ? null : c.id);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      disabled={rowBusy === c.id}
-                      onClick={() => void onTest(c)}
+                  {isEditing ? (
+                    <form
+                      className="stack-lg"
+                      aria-label={`Edit ${c.name}`}
+                      style={{ marginTop: 12 }}
+                      onSubmit={(ev) => void onSaveEdit(ev, c)}
                     >
-                      {rowBusy === c.id ? "Testing…" : "Test"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      disabled={rowBusy === c.id}
-                      onClick={() => void onToggle(c)}
+                      <div className="form-grid">
+                        <label className="field-label">
+                          Display name
+                          <input
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            required
+                          />
+                        </label>
+                        {(rowSpec?.config_fields ?? []).map((field) => (
+                          <label key={`edit-cfg-${field.key}`} className="field-label">
+                            {field.label}
+                            <input
+                              type="text"
+                              required={field.required}
+                              placeholder={field.placeholder ?? ""}
+                              value={editConfig[field.key] ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditConfig((prev) => ({ ...prev, [field.key]: val }));
+                              }}
+                            />
+                          </label>
+                        ))}
+                        {(rowSpec?.secret_fields ?? []).map((field) => (
+                          <label key={`edit-sec-${field.key}`} className="field-label">
+                            {field.label} (secret)
+                            <input
+                              type="password"
+                              placeholder="Leave blank to keep existing secret"
+                              value={editSecrets[field.key] ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditSecrets((prev) => ({ ...prev, [field.key]: val }));
+                              }}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <button type="submit" className="btn-ink" disabled={rowBusy === c.id}>
+                          {rowBusy === c.id ? "Saving…" : "Save changes"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          disabled={rowBusy === c.id}
+                          onClick={() => setEditingId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+                  {isConfirmingDelete ? (
+                    <div
+                      role="group"
+                      aria-label={`Confirm removal of ${c.name}`}
+                      style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}
                     >
-                      {c.enabled ? "Disable" : "Enable"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      disabled={rowBusy === c.id}
-                      onClick={() => void onDelete(c)}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              </li>
-            ))}
+                      <span className="side-sub">
+                        Remove <strong>{c.name}</strong> and its encrypted credentials?
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-ink"
+                        disabled={rowBusy === c.id}
+                        onClick={() => void onDelete(c)}
+                      >
+                        Confirm remove
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={rowBusy === c.id}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
