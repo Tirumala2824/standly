@@ -5,11 +5,12 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use serde_json::{json, Value};
-use sqlx::Row;
+use serde_json::Value;
+use standly_domain::{AppError, ExtractRequest, WebhookResultResponse};
+use std::collections::HashMap;
 
 use crate::connectors::builtins::resolve_webhook_voice_providers;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::middleware::extract_client_ip;
 use crate::seed::redact_pii;
 use crate::state::AppState;
@@ -24,7 +25,7 @@ async fn bolna_webhook_alias(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<WebhookResultResponse>> {
     handle_voice_webhook(state, "bolna".to_string(), headers, body).await
 }
 
@@ -33,7 +34,7 @@ async fn voice_webhook(
     Path(provider): Path<String>,
     headers: HeaderMap,
     body: Bytes,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<WebhookResultResponse>> {
     handle_voice_webhook(state, provider, headers, body).await
 }
 
@@ -57,126 +58,61 @@ pub async fn ingest_call_execution(
 ) -> AppResult<&'static str> {
     let redacted = input.raw_transcript.map(redact_pii);
 
-    sqlx::query(
-        "UPDATE calls
-         SET status = ?,
-             provider_status = ?,
-             transcript = COALESCE(?, transcript),
-             duration_seconds = COALESCE(?, duration_seconds),
-             error = COALESCE(?, error),
-             updated_at = datetime('now')
-         WHERE id = ?",
+    standly_storage::webhooks::update_call_status(
+        &state.pool,
+        input.call_id,
+        input.status,
+        input.provider_status,
+        redacted.as_deref(),
+        input.duration_seconds,
+        input.error,
     )
-    .bind(input.status)
-    .bind(input.provider_status)
-    .bind(&redacted)
-    .bind(input.duration_seconds)
-    .bind(input.error)
-    .bind(input.call_id)
-    .execute(&state.pool)
     .await?;
 
     if input.status != "completed" || redacted.as_deref().unwrap_or("").trim().is_empty() {
         return Ok("ignored");
     }
 
-    let existing_updates: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
-            .bind(input.call_id)
-            .fetch_one(&state.pool)
-            .await?;
+    let existing_updates =
+        standly_storage::webhooks::count_updates_for_call(&state.pool, input.call_id).await?;
     if existing_updates > 0 {
-        sqlx::query(
-            "UPDATE calls SET processing_status = 'processed', processing_error = NULL WHERE id = ?",
-        )
-        .bind(input.call_id)
-        .execute(&state.pool)
-        .await?;
+        standly_storage::webhooks::mark_call_processed(&state.pool, input.call_id).await?;
         return Ok("duplicate");
     }
 
-    let emp_name: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
-        .bind(input.employee_id)
-        .fetch_one(&state.pool)
-        .await?;
-    let roster: Vec<String> = sqlx::query_scalar("SELECT name FROM employees")
-        .fetch_all(&state.pool)
-        .await?;
+    let (emp_name, roster) =
+        standly_storage::webhooks::load_employee_and_roster(&state.pool, input.employee_id).await?;
+    let extracted_data: Option<HashMap<String, Value>> = input
+        .extracted_data
+        .and_then(|v| v.as_object())
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
 
-    // Delegate structured extraction to Python AI service; fallback to storing redacted text if AI service is unavailable.
     let extracted = state
         .ai
-        .extract_standup(json!({
-            "transcript": redacted.as_deref().unwrap_or(""),
-            "employee_name": emp_name,
-            "known_names": roster,
-            "extracted_data": input.extracted_data,
-            "today": input.call_date,
-        }))
+        .extract_standup(&ExtractRequest {
+            transcript: redacted.as_deref().unwrap_or("").to_string(),
+            employee_name: emp_name,
+            known_names: roster,
+            roster: None,
+            aliases: None,
+            extracted_data,
+            today: Some(input.call_date.to_string()),
+        })
         .await
         .ok();
 
-    let (yesterday, status, plan, blockers, deps, uncertain, method) =
-        if let Some(ext_resp) = extracted {
-            let u = ext_resp.get("update").cloned().unwrap_or_else(|| json!({}));
-            (
-                u.get("yesterday_update")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                u.get("previous_commitment_status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown")
-                    .to_string(),
-                u.get("today_plan")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                serde_json::to_string(u.get("blockers").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("uncertain_dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                ext_resp
-                    .get("method")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("ai-service")
-                    .to_string(),
-            )
-        } else {
-            (
-                redacted.clone(),
-                "unknown".to_string(),
-                None,
-                "[]".to_string(),
-                "[]".to_string(),
-                "[]".to_string(),
-                "fallback".to_string(),
-            )
-        };
-
-    sqlx::query(
-        "INSERT INTO updates (employee_id, call_id, update_date, yesterday_update, previous_commitment_status, today_plan, blockers, dependencies, uncertain_dependencies, extraction_method)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    standly_storage::webhooks::insert_update_from_extraction(
+        &state.pool,
+        input.employee_id,
+        input.call_id,
+        input.call_date,
+        extracted.as_ref().map(|e| (&e.update, e.method.as_str())),
+        redacted.as_deref(),
+        "fallback",
     )
-    .bind(input.employee_id)
-    .bind(input.call_id)
-    .bind(input.call_date)
-    .bind(yesterday)
-    .bind(status)
-    .bind(plan)
-    .bind(blockers)
-    .bind(deps)
-    .bind(uncertain)
-    .bind(method)
-    .execute(&state.pool)
     .await?;
 
-    sqlx::query(
-        "UPDATE calls SET processing_status = 'processed', processing_error = NULL WHERE id = ?",
-    )
-    .bind(input.call_id)
-    .execute(&state.pool)
-    .await?;
+    standly_storage::webhooks::mark_call_processed(&state.pool, input.call_id).await?;
 
     Ok("processed")
 }
@@ -186,12 +122,11 @@ async fn handle_voice_webhook(
     provider_name: String,
     headers: HeaderMap,
     body: Bytes,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<WebhookResultResponse>> {
     let Some(candidates) = resolve_webhook_voice_providers(&state, &provider_name).await else {
-        return Err(AppError::NotFound(format!(
-            "unknown voice provider '{}'",
-            provider_name
-        )));
+        return Err(
+            AppError::NotFound(format!("unknown voice provider '{}'", provider_name)).into(),
+        );
     };
 
     let client_ip = extract_client_ip(&headers, state.config.proxy_hops);
@@ -200,59 +135,52 @@ async fn handle_voice_webhook(
         .find(|p| p.verify_webhook(&headers, &body, Some(client_ip.as_str())));
 
     let Some(voice_provider) = authed_provider else {
-        return Err(AppError::Unauthorized(
-            "invalid or missing webhook credentials".into(),
-        ));
+        return Err(AppError::Unauthorized("invalid or missing webhook credentials".into()).into());
     };
 
     let payload: Value = serde_json::from_slice(&body)
         .map_err(|_| AppError::Unauthorized("payload is not JSON".into()))?;
     let event = voice_provider.normalize_webhook(&payload, &body);
 
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO webhook_events (event_id, execution_id, provider_status) VALUES (?, ?, ?)",
+    let inserted = standly_storage::webhooks::record_webhook_event(
+        &state.pool,
+        &event.event_id,
+        event.execution_id.as_deref(),
+        &event.provider_status,
     )
-    .bind(&event.event_id)
-    .bind(&event.execution_id)
-    .bind(&event.provider_status)
-    .execute(&state.pool)
     .await?;
 
-    if inserted.rows_affected() == 0 {
-        return Ok(Json(json!({ "result": "duplicate" })));
+    if !inserted {
+        return Ok(Json(WebhookResultResponse {
+            result: "duplicate".into(),
+        }));
     }
 
     let Some(ref exec_id) = event.execution_id else {
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'unknown_call' WHERE event_id = ?")
-            .bind(&event.event_id)
-            .execute(&state.pool)
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event.event_id, "unknown_call")
             .await;
-        return Ok(Json(json!({ "result": "unknown_call" })));
+        return Ok(Json(WebhookResultResponse {
+            result: "unknown_call".into(),
+        }));
     };
 
-    let call = sqlx::query("SELECT id, employee_id, call_date FROM calls WHERE execution_id = ?")
-        .bind(exec_id)
-        .fetch_optional(&state.pool)
-        .await?;
-    let Some(call) = call else {
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'unknown_call' WHERE event_id = ?")
-            .bind(&event.event_id)
-            .execute(&state.pool)
+    let Some(call) =
+        standly_storage::webhooks::find_call_by_execution_id(&state.pool, exec_id).await?
+    else {
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event.event_id, "unknown_call")
             .await;
-        return Ok(Json(json!({ "result": "unknown_call" })));
+        return Ok(Json(WebhookResultResponse {
+            result: "unknown_call".into(),
+        }));
     };
 
-    let call_id: i64 = call.get("id");
-    let employee_id: i64 = call.get("employee_id");
-    let call_date: String = call
-        .get::<Option<String>, _>("call_date")
-        .unwrap_or_else(|| state.config.today_ist());
+    let call_date = call.call_date.unwrap_or_else(|| state.config.today_ist());
 
     let result = ingest_call_execution(
         &state,
         CallExecutionInput {
-            call_id,
-            employee_id,
+            call_id: call.id,
+            employee_id: call.employee_id,
             call_date: &call_date,
             status: &event.status,
             provider_status: &event.provider_status,
@@ -264,11 +192,9 @@ async fn handle_voice_webhook(
     )
     .await?;
 
-    let _ = sqlx::query("UPDATE webhook_events SET result = ? WHERE event_id = ?")
-        .bind(result)
-        .bind(&event.event_id)
-        .execute(&state.pool)
-        .await;
+    standly_storage::webhooks::set_webhook_result(&state.pool, &event.event_id, result).await;
 
-    Ok(Json(json!({ "result": result })))
+    Ok(Json(WebhookResultResponse {
+        result: result.into(),
+    }))
 }

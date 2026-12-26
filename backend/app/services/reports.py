@@ -85,6 +85,7 @@ def compute_insights(
         u = by_id.get(update_id, {})
         return {
             "update_id": update_id,
+            "call_id": u.get("call_id"),
             "employee": names.get(u.get("employee_id", -1), "unknown"),
             "update_date": u.get("update_date"),
             "quote": quote,
@@ -341,4 +342,51 @@ def build_daily_report(
         "recommended_actions": [i["recommended_action"] for i in insights],
         "insights": insights,
         "team": team_rows,
+    }
+
+
+def meta_summary(
+    conn: sqlite3.Connection,
+    *,
+    allowed_employee_ids: Collection[int],
+    visible_people_count: int,
+    can_read_all_calls: bool,
+    can_read_own_calls: bool,
+) -> dict[str, Any]:
+    """Lightweight RBAC-scoped counts and available update dates using aggregate SQL."""
+    ids = sorted(int(i) for i in allowed_employee_ids)
+    if (can_read_all_calls or can_read_own_calls) and ids:
+        placeholders = ",".join("?" for _ in ids)
+        calls_count = int(
+            conn.execute(
+                f"SELECT COUNT(*) FROM calls c JOIN employees e ON e.id = c.employee_id WHERE c.employee_id IN ({placeholders})",
+                ids,
+            ).fetchone()[0]
+        )
+    else:
+        calls_count = 0
+
+    if ids:
+        placeholders = ",".join("?" for _ in ids)
+        date_rows = conn.execute(
+            f"SELECT u.update_date, COUNT(*) AS cnt FROM updates u "
+            f"JOIN employees e ON e.id = u.employee_id "
+            f"WHERE u.employee_id IN ({placeholders}) "
+            f"GROUP BY u.update_date ORDER BY u.update_date ASC",
+            ids,
+        ).fetchall()
+        available_update_dates = [str(r["update_date"]) for r in date_rows]
+        total_updates_count = sum(int(r["cnt"]) for r in date_rows)
+        latest_update_date: str | None = available_update_dates[-1] if available_update_dates else None
+    else:
+        available_update_dates = []
+        total_updates_count = 0
+        latest_update_date = None
+
+    return {
+        "visible_people_count": visible_people_count,
+        "calls_count": calls_count,
+        "total_updates_count": total_updates_count,
+        "latest_update_date": latest_update_date,
+        "available_update_dates": available_update_dates,
     }

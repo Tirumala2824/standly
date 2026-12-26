@@ -354,6 +354,7 @@ export function useVoice({
     analyser.fftSize = 256;
     source.connect(analyser);
     const data = new Uint8Array(analyser.frequencyBinCount);
+    let lastPct = -1;
 
     const tick = () => {
       analyser.getByteTimeDomainData(data);
@@ -363,7 +364,12 @@ export function useVoice({
         sum += v * v;
       }
       const rms = Math.sqrt(sum / data.length);
-      setLevel(Math.min(1, rms * 3.8));
+      const nextLevel = Math.min(1, rms * 3.8);
+      const nextPct = Math.round(nextLevel * 100);
+      if (nextPct !== lastPct) {
+        lastPct = nextPct;
+        setLevel(nextLevel);
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     tick();
