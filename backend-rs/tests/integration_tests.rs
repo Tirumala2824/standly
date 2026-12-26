@@ -1017,17 +1017,35 @@ async fn test_connector_env_allowlist_and_never_reads_disallowed_vars() {
     use standly_api::connectors::crypto::{encrypt_secrets, resolve_secret_value};
     use std::collections::HashMap;
 
-    // Set a disallowed env var in-process to verify resolve_secret_value refuses to read it.
-    std::env::set_var("STANDLY_SESSION_SECRET", "do-not-expose-me");
+    // Set disallowed env vars in-process to verify resolve_secret_value refuses to read them.
+    std::env::set_var("STANDLY_SESSION_SECRET", "do-not-expose");
+    std::env::set_var("STANDLY_TEST_MARKER", "marker-val");
+    std::env::set_var("STANDLY_CONNECTOR_ENCRYPTION_KEY", "enc-key-val");
     assert_eq!(resolve_secret_value("env:STANDLY_SESSION_SECRET"), None);
     assert_eq!(resolve_secret_value("env:STANDLY_INTERNAL_TOKEN"), None);
+    assert_eq!(resolve_secret_value("env:STANDLY_TEST_MARKER"), None);
+    assert_eq!(
+        resolve_secret_value("env:STANDLY_CONNECTOR_ENCRYPTION_KEY"),
+        None
+    );
+    assert_eq!(resolve_secret_value("env:"), None);
+    assert_eq!(resolve_secret_value(" env:    "), None);
 
     let dir = TempDir::new().unwrap();
     let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
     let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
 
-    // Attempting to save a connector with env:STANDLY_SESSION_SECRET -> 422
-    for disallowed in ["env:STANDLY_SESSION_SECRET", "env:STANDLY_INTERNAL_TOKEN"] {
+    let disallowed_refs = [
+        "env:STANDLY_SESSION_SECRET",
+        "env:STANDLY_INTERNAL_TOKEN",
+        "env:STANDLY_TEST_MARKER",
+        "env:STANDLY_CONNECTOR_ENCRYPTION_KEY",
+        "env:",
+        " env:    ",
+    ];
+
+    // Attempting to create a connector with disallowed or empty env: references -> 422
+    for disallowed in disallowed_refs {
         let res = app
             .clone()
             .oneshot(
@@ -1049,11 +1067,99 @@ async fn test_connector_env_allowlist_and_never_reads_disallowed_vars() {
             )
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "POST /api/connectors must reject {disallowed:?}"
+        );
         let body = body_json(res).await;
         let detail = body["detail"].as_str().unwrap_or("");
-        assert!(!detail.contains("do-not-expose-me"));
+        assert!(!detail.contains("do-not-expose"));
+        assert!(!detail.contains("marker-val"));
+        assert!(!detail.contains("enc-key-val"));
     }
+
+    // Creating a connector with an allowlisted env: reference succeeds -> 201
+    let create_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "webhook",
+                        "name": "Allowed Env Ref",
+                        "config": { "url": "mock://ok" },
+                        "secrets": { "signing_secret": "env:OUTBOUND_WEBHOOK_SECRET" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_ok.status(), StatusCode::CREATED);
+    let created_body = body_json(create_ok).await;
+    let conn_id = created_body["connector"]["id"]
+        .as_str()
+        .expect("connector id")
+        .to_string();
+
+    // Attempting to update a connector with disallowed or empty env: references -> 422
+    for disallowed in disallowed_refs {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/connectors/{conn_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "secrets": { "signing_secret": disallowed }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "PATCH /api/connectors/:id must reject {disallowed:?}"
+        );
+        let body = body_json(res).await;
+        let detail = body["detail"].as_str().unwrap_or("");
+        assert!(!detail.contains("do-not-expose"));
+        assert!(!detail.contains("marker-val"));
+        assert!(!detail.contains("enc-key-val"));
+    }
+
+    // Updating a connector with an allowlisted env: reference succeeds -> 200
+    let update_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/connectors/{conn_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "secrets": { "signing_secret": "  env: OUTBOUND_WEBHOOK_SECRET  " }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(update_ok.status(), StatusCode::OK);
 
     // Even if a pre-existing DB row stores env:STANDLY_SESSION_SECRET, testing it returns 422
     let mut bad_secrets = HashMap::new();
@@ -1084,6 +1190,9 @@ async fn test_connector_env_allowlist_and_never_reads_disallowed_vars() {
         .await
         .unwrap();
     assert_eq!(test_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    std::env::remove_var("STANDLY_TEST_MARKER");
+    std::env::remove_var("STANDLY_CONNECTOR_ENCRYPTION_KEY");
 }
 
 #[tokio::test]

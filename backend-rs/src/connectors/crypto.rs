@@ -157,3 +157,109 @@ pub fn mask_secrets(secrets: &HashMap<String, String>) -> HashMap<String, String
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlist_accepts_documented_connector_vars_and_rejects_server_secrets() {
+        for allowed in [
+            "BOLNA_API_KEY",
+            "BOLNA_WEBHOOK_SECRET",
+            "SLACK_WEBHOOK_URL",
+            "SLACK_BOT_TOKEN",
+            "GITHUB_TOKEN",
+            "ISSUE_TRACKER_TOKEN",
+            "LINEAR_API_KEY",
+            "JIRA_API_TOKEN",
+            "OUTBOUND_WEBHOOK_SECRET",
+        ] {
+            assert!(
+                is_allowed_connector_env_var(allowed),
+                "expected {allowed} to be allowlisted"
+            );
+            assert!(validate_secret_reference(&format!("env:{allowed}")).is_ok());
+            assert!(validate_secret_reference(&format!("  env: {allowed}  ")).is_ok());
+        }
+
+        for disallowed in [
+            "",
+            "STANDLY_SESSION_SECRET",
+            "STANDLY_INTERNAL_TOKEN",
+            "STANDLY_CONNECTOR_ENCRYPTION_KEY",
+            "STANDLY_TEST_MARKER",
+            "PATH",
+        ] {
+            assert!(
+                !is_allowed_connector_env_var(disallowed),
+                "expected {disallowed} to be rejected"
+            );
+        }
+
+        for bad_ref in [
+            "env:",
+            " env:    ",
+            "env:STANDLY_SESSION_SECRET",
+            "env:STANDLY_INTERNAL_TOKEN",
+            "env:STANDLY_CONNECTOR_ENCRYPTION_KEY",
+            "env:STANDLY_TEST_MARKER",
+            "  env: STANDLY_TEST_MARKER  ",
+        ] {
+            assert!(
+                validate_secret_reference(bad_ref).is_err(),
+                "expected validate_secret_reference({bad_ref:?}) to fail"
+            );
+        }
+
+        // Literal values remain valid.
+        assert!(validate_secret_reference("literal-val").is_ok());
+        assert!(validate_secret_reference("mock://ok").is_ok());
+
+        let mut bad_map = HashMap::new();
+        bad_map.insert("a".into(), "env:OUTBOUND_WEBHOOK_SECRET".into());
+        bad_map.insert("b".into(), "env:STANDLY_TEST_MARKER".into());
+        assert!(validate_secret_map(&bad_map).is_err());
+
+        let mut ok_map = HashMap::new();
+        ok_map.insert("a".into(), "env:OUTBOUND_WEBHOOK_SECRET".into());
+        ok_map.insert("b".into(), "literal-val".into());
+        assert!(validate_secret_map(&ok_map).is_ok());
+    }
+
+    #[test]
+    fn resolve_secret_value_enforces_allowlist_and_resolves_literals() {
+        std::env::set_var("OUTBOUND_WEBHOOK_SECRET", "allowed-wh-val");
+        std::env::set_var("STANDLY_TEST_MARKER", "marker-val");
+        std::env::set_var("STANDLY_CONNECTOR_ENCRYPTION_KEY", "enc-key-val");
+
+        assert_eq!(
+            resolve_secret_value("env:OUTBOUND_WEBHOOK_SECRET"),
+            Some("allowed-wh-val".into())
+        );
+        assert_eq!(
+            resolve_secret_value("  env: OUTBOUND_WEBHOOK_SECRET  "),
+            Some("allowed-wh-val".into())
+        );
+        assert_eq!(
+            resolve_secret_value("  literal-val  "),
+            Some("literal-val".into())
+        );
+
+        assert_eq!(resolve_secret_value(""), None);
+        assert_eq!(resolve_secret_value("   "), None);
+        assert_eq!(resolve_secret_value("env:"), None);
+        assert_eq!(resolve_secret_value(" env:    "), None);
+        assert_eq!(resolve_secret_value("env:STANDLY_TEST_MARKER"), None);
+        assert_eq!(
+            resolve_secret_value("env:STANDLY_CONNECTOR_ENCRYPTION_KEY"),
+            None
+        );
+        assert_eq!(resolve_secret_value("env:STANDLY_SESSION_SECRET"), None);
+        assert_eq!(resolve_secret_value("env:STANDLY_INTERNAL_TOKEN"), None);
+
+        std::env::remove_var("OUTBOUND_WEBHOOK_SECRET");
+        std::env::remove_var("STANDLY_TEST_MARKER");
+        std::env::remove_var("STANDLY_CONNECTOR_ENCRYPTION_KEY");
+    }
+}
