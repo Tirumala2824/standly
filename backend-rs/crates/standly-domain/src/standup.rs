@@ -253,6 +253,15 @@ pub struct CommitmentStatusResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CommitmentCounts {
+    pub active: i64,
+    pub awaiting: i64,
+    pub all: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matching: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateRow {
     pub id: i64,
     pub employee_id: i64,
@@ -549,6 +558,15 @@ pub struct CallsSyncResponse {
     pub provider: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CallCounts {
+    pub all: i64,
+    pub live: i64,
+    pub simulated: i64,
+    pub seed: i64,
+    pub attention: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionKind {
@@ -618,6 +636,13 @@ pub struct ActionDecisionResponse {
     pub id: i64,
     pub state: String,
     pub decided_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ActionCounts {
+    pub all: i64,
+    pub proposed: i64,
+    pub decided: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

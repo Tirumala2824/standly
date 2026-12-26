@@ -10,8 +10,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 use standly_domain::{
-    AppError, CallContextPreviewResponse, CallDetail, CallInitiateRequest, CallInitiateResponse,
-    CallRecord, CallSource, CallsSyncResponse,
+    AppError, CallContextPreviewResponse, CallCounts, CallDetail, CallInitiateRequest,
+    CallInitiateResponse, CallRecord, CallSource, CallsSyncResponse,
 };
 
 use crate::auth::rbac::{self, ApiAuthUser};
@@ -25,6 +25,7 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/calls", get(history))
+        .route("/api/calls/counts", get(call_counts))
         .route("/api/calls/initiate", post(initiate))
         .route("/api/calls/sync", post(sync_calls))
         .route("/api/calls/context/:employee_id", get(context_preview))
@@ -173,6 +174,16 @@ async fn initiate(
 #[derive(Debug, Deserialize)]
 struct CallsQuery {
     date: Option<String>,
+    source: Option<String>,
+    status: Option<String>,
+    #[serde(default)]
+    attention_only: bool,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CallCountsQuery {
+    date: Option<String>,
 }
 
 async fn history(
@@ -181,9 +192,27 @@ async fn history(
     Query(q): Query<CallsQuery>,
 ) -> AppResult<Json<Vec<CallRecord>>> {
     let today = state.config.today_ist();
+    let filter = standly_storage::calls::CallListFilter {
+        date: q.date.as_deref(),
+        source: q.source.as_deref(),
+        status: q.status.as_deref(),
+        attention_only: q.attention_only,
+        limit: q.limit,
+    };
     let rows =
-        standly_storage::calls::list_calls(&state.pool, &user, q.date.as_deref(), &today).await?;
+        standly_storage::calls::list_calls_filtered(&state.pool, &user, &filter, &today).await?;
     Ok(Json(rows))
+}
+
+async fn call_counts(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Query(q): Query<CallCountsQuery>,
+) -> AppResult<Json<CallCounts>> {
+    let today = state.config.today_ist();
+    let counts =
+        standly_storage::calls::call_counts(&state.pool, &user, q.date.as_deref(), &today).await?;
+    Ok(Json(counts))
 }
 
 async fn sync_calls(

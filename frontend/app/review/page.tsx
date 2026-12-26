@@ -10,7 +10,7 @@ import { formatDayMonth } from "@/lib/brief";
 import { STATE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate } from "@/lib/server";
-import type { Action, Insight, InsightState } from "@/lib/types";
+import type { Action, ActionCounts, Insight, InsightState } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -31,9 +31,11 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const filter = (FILTERS as string[]).includes(sp.state ?? "") ? (sp.state as InsightState | "all") : "open";
   const canReview = hasPermission(session.permissions, "commitments:verify");
 
-  const [insights, actions, quality] = await Promise.all([
+  const [insights, proposed, decided, actionCounts, quality] = await Promise.all([
     getJSON<Insight[]>(`/api/insights?as_of=${date}`, cookieHeader),
-    getJSONOr<Action[]>("/api/actions", cookieHeader, []),
+    getJSONOr<Action[]>("/api/actions?state=proposed", cookieHeader, []),
+    getJSONOr<Action[]>("/api/actions?exclude_state=proposed&limit=8", cookieHeader, []),
+    getJSONOr<ActionCounts>("/api/actions/counts", cookieHeader, { all: 0, proposed: 0, decided: 0 }),
     canReview ? getJSONOr<Quality>("/api/quality", cookieHeader, { by_kind: [] }) : Promise.resolve({ by_kind: [] } as Quality),
   ]);
   const byKindRows: QualityByKindRow[] = Array.isArray(quality.by_kind)
@@ -48,7 +50,6 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const counts = new Map<string, number>();
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
-  const decided = actions.filter((a) => a.state !== "proposed");
 
   return (
     <>
@@ -94,16 +95,16 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           <section className="panel">
             <div className="panel-head">
               <h2>Approval queue</h2>
-              <span className="count">{actions.filter((a) => a.state === "proposed").length} proposed</span>
+              <span className="count">{actionCounts.proposed} proposed</span>
             </div>
-            <ActionQueue actions={actions.filter((a) => a.state === "proposed")} canDecide={canReview} date={date} />
+            <ActionQueue actions={proposed} canDecide={canReview} date={date} />
           </section>
           <section className="panel">
             <div className="panel-head">
               <h2>Decided</h2>
-              <span className="count">{decided.length}</span>
+              <span className="count">{actionCounts.decided}</span>
             </div>
-            <ActionQueue actions={decided.slice(0, 8)} canDecide={false} date={date} />
+            <ActionQueue actions={decided} canDecide={false} date={date} />
           </section>
           {canReview ? (
             <section className="panel">

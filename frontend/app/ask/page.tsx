@@ -39,11 +39,12 @@ export default async function BriefPage({ searchParams }: Props) {
   const latest = meta.latest_update_date;
   const date = isIsoDate(sp.date) ? sp.date : (latest ?? todayIST());
 
-  const [report, commitments, dayUpdates] = await Promise.all([
+  const [report, openCommitments, dayUpdates] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(date)}`, cookieHeader),
-    getJSON<Commitment[]>(`/api/commitments?as_of=${encodeURIComponent(date)}`, cookieHeader),
+    getJSON<Commitment[]>(`/api/commitments?as_of=${encodeURIComponent(date)}&status=open,delayed&limit=1`, cookieHeader),
     getJSON<UpdateRow[]>(`/api/updates?date=${encodeURIComponent(date)}`, cookieHeader),
   ]);
+  const hasOpenCommitments = openCommitments.length > 0;
   const teams = extractTeams(employees);
   const opening = buildOpeningParts(report, dayUpdates);
   const previewState = parsePreviewState(sp.previewState);
@@ -116,7 +117,7 @@ export default async function BriefPage({ searchParams }: Props) {
         employees={employees}
         totalUpdatesCount={meta.total_updates_count}
         dayUpdates={dayUpdates}
-        commitments={commitments}
+        hasOpenCommitments={hasOpenCommitments}
         previewState={previewState}
       />
     </>

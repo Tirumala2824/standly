@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use chrono::NaiveTime;
 use serde_json::{json, Value};
-use sqlx::{Row, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
 use standly_domain::{
     AppError, AppResult, AuthUser, CallCommitmentEvent, CallContext, CallContextCommitment,
-    CallCorrectionSummary, CallDetail, CallInitiateResponse, CallRecord, CallSource,
+    CallCorrectionSummary, CallCounts, CallDetail, CallInitiateResponse, CallRecord, CallSource,
     EffectivePromiseState, PromiseRow, PromiseState, WebhookEventRow,
 };
 use uuid::Uuid;
@@ -373,56 +373,129 @@ pub async fn initiate_call(
     })
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct CallListFilter<'a> {
+    pub date: Option<&'a str>,
+    pub source: Option<&'a str>,
+    pub status: Option<&'a str>,
+    pub attention_only: bool,
+    pub limit: Option<usize>,
+}
+
+fn push_allowed_employee_filter(qb: &mut QueryBuilder<'_, Sqlite>, allowed: &HashSet<i64>) {
+    qb.push(" AND c.employee_id IN (");
+    let mut separated = qb.separated(", ");
+    for id in allowed {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(")");
+}
+
 pub async fn list_calls(
     pool: &SqlitePool,
     user: &AuthUser,
     date: Option<&str>,
     today: &str,
 ) -> AppResult<Vec<CallRecord>> {
+    list_calls_filtered(
+        pool,
+        user,
+        &CallListFilter {
+            date,
+            ..Default::default()
+        },
+        today,
+    )
+    .await
+}
+
+pub async fn list_calls_filtered(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    filter: &CallListFilter<'_>,
+    today: &str,
+) -> AppResult<Vec<CallRecord>> {
     let can_all = require_call_read(user)?;
-    let rows = if let Some(day) = date {
-        sqlx::query(
-            "SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status,
-                    c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
-                    c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
-                    c.transcript IS NOT NULL AS has_transcript,
-                    (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
-             FROM calls c JOIN employees e ON e.id = c.employee_id
-             WHERE c.call_date = ? ORDER BY c.id DESC",
-        )
-        .bind(day)
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?
-    } else {
-        sqlx::query(
-            "SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status,
-                    c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
-                    c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
-                    c.transcript IS NOT NULL AS has_transcript,
-                    (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
-             FROM calls c JOIN employees e ON e.id = c.employee_id
-             ORDER BY c.id DESC",
-        )
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?
-    };
+    if filter.limit == Some(0) {
+        return Ok(Vec::new());
+    }
 
     let allowed = if can_all {
         None
     } else {
-        Some(rbac::build_directory(pool, user).await?.allowed_backend_ids)
+        let ids = rbac::build_directory(pool, user).await?.allowed_backend_ids;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Some(ids)
     };
 
-    let mut out = Vec::new();
-    for r in rows {
-        let eid: i64 = r.get("employee_id");
-        if let Some(ref set) = allowed {
-            if !set.contains(&eid) {
-                continue;
+    let mut qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
+        "SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status,
+                c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
+                c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
+                c.transcript IS NOT NULL AS has_transcript,
+                (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
+         FROM calls c JOIN employees e ON e.id = c.employee_id
+         WHERE 1=1",
+    );
+
+    if let Some(ref set) = allowed {
+        push_allowed_employee_filter(&mut qb, set);
+    }
+
+    if let Some(day) = filter.date.map(str::trim).filter(|s| !s.is_empty()) {
+        qb.push(" AND c.call_date = ").push_bind(day.to_string());
+    }
+
+    if let Some(src) = filter
+        .source
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
+        match src {
+            "live" => {
+                qb.push(" AND c.source = 'live'");
+            }
+            "seed" => {
+                qb.push(" AND c.source = 'seed'");
+            }
+            "simulated" => {
+                qb.push(" AND c.source NOT IN ('live', 'seed')");
+            }
+            other => {
+                qb.push(" AND c.source = ").push_bind(other.to_string());
             }
         }
+    }
+
+    if let Some(st) = filter.status.map(str::trim).filter(|s| !s.is_empty()) {
+        qb.push(" AND c.status = ").push_bind(st.to_string());
+    }
+
+    if filter.attention_only {
+        qb.push(
+            " AND (c.processing_status = 'failed'
+                   OR (c.status IN ('failed', 'no_answer', 'busy', 'no_response') AND c.call_date = ",
+        )
+        .push_bind(today.to_string())
+        .push(
+            ")
+                   OR c.status IN ('queued', 'ringing', 'in_progress', 'disconnected', 'dry_run'))",
+        );
+    }
+
+    qb.push(" ORDER BY c.id DESC");
+
+    if let Some(limit) = filter.limit {
+        qb.push(" LIMIT ").push_bind(limit as i64);
+    }
+
+    let rows = qb.build().fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let eid: i64 = r.get("employee_id");
         let status: String = r.get("status");
         let source_s: String = r.get("source");
         let call_date: Option<String> = r.get("call_date");
@@ -455,6 +528,64 @@ pub async fn list_calls(
         });
     }
     Ok(out)
+}
+
+pub async fn call_counts(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    date: Option<&str>,
+    today: &str,
+) -> AppResult<CallCounts> {
+    let can_all = require_call_read(user)?;
+    let allowed = if can_all {
+        None
+    } else {
+        let ids = rbac::build_directory(pool, user).await?.allowed_backend_ids;
+        if ids.is_empty() {
+            return Ok(CallCounts {
+                all: 0,
+                live: 0,
+                simulated: 0,
+                seed: 0,
+                attention: 0,
+            });
+        }
+        Some(ids)
+    };
+
+    let mut qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
+        "SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN c.source = 'live' THEN 1 ELSE 0 END), 0) AS live,
+                COALESCE(SUM(CASE WHEN c.source = 'seed' THEN 1 ELSE 0 END), 0) AS seed,
+                COALESCE(SUM(CASE WHEN c.source NOT IN ('live', 'seed') THEN 1 ELSE 0 END), 0) AS simulated,
+                COALESCE(SUM(CASE WHEN (
+                    c.processing_status = 'failed'
+                    OR (c.status IN ('failed', 'no_answer', 'busy', 'no_response') AND c.call_date = ",
+    );
+    qb.push_bind(today.to_string()).push(
+        ")
+                    OR c.status IN ('queued', 'ringing', 'in_progress', 'disconnected', 'dry_run')
+                ) THEN 1 ELSE 0 END), 0) AS attention
+         FROM calls c
+         WHERE 1=1",
+    );
+
+    if let Some(ref set) = allowed {
+        push_allowed_employee_filter(&mut qb, set);
+    }
+
+    if let Some(day) = date.map(str::trim).filter(|s| !s.is_empty()) {
+        qb.push(" AND c.call_date = ").push_bind(day.to_string());
+    }
+
+    let row = qb.build().fetch_one(pool).await.map_err(map_sqlx_err)?;
+    Ok(CallCounts {
+        all: row.get("total"),
+        live: row.get("live"),
+        simulated: row.get("simulated"),
+        seed: row.get("seed"),
+        attention: row.get("attention"),
+    })
 }
 
 pub async fn get_call_detail(

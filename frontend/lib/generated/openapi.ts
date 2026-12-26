@@ -53,6 +53,14 @@ export interface components {
             executes: string;
             created_date?: string | null;
         };
+        ActionCounts: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            proposed: number;
+            /** Format: int64 */
+            decided: number;
+        };
         ActionDecisionRequest: {
             decision: string;
             note?: string | null;
@@ -136,6 +144,18 @@ export interface components {
             new_value?: string | null;
             corrected_by: string;
             created_at: string;
+        };
+        CallCounts: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            live: number;
+            /** Format: int64 */
+            simulated: number;
+            /** Format: int64 */
+            seed: number;
+            /** Format: int64 */
+            attention: number;
         };
         CallDetail: {
             /** Format: int64 */
@@ -254,6 +274,16 @@ export interface components {
             source_update_id?: number | null;
             source_date?: string | null;
             events?: components["schemas"]["CommitmentEvent"][] | null;
+        };
+        CommitmentCounts: {
+            /** Format: int64 */
+            active: number;
+            /** Format: int64 */
+            awaiting: number;
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            matching?: number | null;
         };
         CommitmentEvent: {
             /** Format: int64 */

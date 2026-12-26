@@ -66,9 +66,15 @@ export default async function InsightPage({ params, searchParams }: { params: Pr
     }
     throw err;
   }
-  const commitments = await getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}`, cookieHeader, []);
+  const related =
+    item.employees.length > 0
+      ? await getJSONOr<Commitment[]>(
+          `/api/commitments?as_of=${date}&view=active&employee_names=${encodeURIComponent(item.employees.join(","))}&limit=8`,
+          cookieHeader,
+          [],
+        )
+      : [];
   const canReview = hasPermission(session.permissions, "commitments:verify");
-  const related = commitments.filter((c) => item.employees.includes(c.employee_name) && c.effective_status !== "reported_done").slice(0, 8);
 
   return (
     <article className="stack-lg">
