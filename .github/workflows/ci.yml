@@ -40,7 +40,10 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: ai-service/pyproject.toml
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev]" ruff mypy pip-audit
+      - run: pip-audit -r requirements.txt
+      - run: ruff check app
+      - run: mypy --ignore-missing-imports app
       - run: pytest -q
 
   contracts:
@@ -65,26 +68,6 @@ jobs:
       - run: npm ci --prefix frontend
       - run: pip install -e "ai-service[dev]"
       - run: bash scripts/verify-contracts.sh
-
-  backend-legacy:
-    name: Legacy Python Backend (backend)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: backend/requirements*.txt
-      - run: pip install -r requirements-dev.txt
-      - run: pip install pip-audit && pip-audit -r requirements.txt
-      - run: ruff check app
-      - run: mypy --ignore-missing-imports app
-      - run: pytest -q
-
   frontend:
     name: Next.js Frontend (frontend)
     runs-on: ubuntu-latest
@@ -105,13 +88,19 @@ jobs:
       - run: npm run build
 
   e2e:
-    needs: [backend-rs, ai-service, backend-legacy, frontend]
+    needs: [backend-rs, ai-service, frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rs
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ai-service/requirements.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -119,8 +108,9 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install
         run: |
-          python -m venv backend/.venv
-          backend/.venv/bin/pip install -r backend/requirements.txt
+          python -m venv ai-service/.venv
+          ai-service/.venv/bin/pip install -r ai-service/requirements.txt
+          cargo build --manifest-path backend-rs/Cargo.toml
           npm ci --prefix frontend
       - name: Start demo stack
         run: |
@@ -128,7 +118,7 @@ jobs:
           bash demo/run-demo.sh frontend > frontend.log 2>&1 &
           ready=0
           for i in $(seq 1 90); do
-            if curl -sf http://localhost:3010/login > /dev/null && curl -sf http://localhost:8010/api/health > /dev/null; then
+            if curl -sf http://localhost:3010/login > /dev/null && curl -sf http://localhost:8010/api/ready > /dev/null; then
               ready=1
               break
             fi

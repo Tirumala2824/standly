@@ -28,9 +28,9 @@ export function severityTone(severity: string): Tone {
 
 const CALL_WARN = new Set(["queued", "initiated", "ringing", "in-progress", "in_progress", "rescheduled", "no_response"]);
 
-/** Completed calls stay neutral so the ones that need a look stand out. */
+/** Completed and cancelled calls stay neutral so failed/pending ones stand out. */
 export function callTone(status: string): Tone {
-  if (status === "completed") return "quiet";
+  if (status === "completed" || status === "cancelled") return "quiet";
   if (CALL_WARN.has(status)) return "warn";
   return "neg";
 }

@@ -169,6 +169,7 @@ pub async fn initiate_call(
         execution_id: exec_id,
         status: status.to_string(),
         source,
+        provider: None,
         context,
     })
 }

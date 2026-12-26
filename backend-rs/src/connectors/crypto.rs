@@ -9,6 +9,46 @@ use std::collections::HashMap;
 
 pub const MASKED_SECRET: &str = "••••••••";
 
+/// Explicit allowlist of environment variable names that connectors may reference via `env:VAR`.
+pub const ALLOWED_CONNECTOR_ENV_VARS: &[&str] = &[
+    "BOLNA_API_KEY",
+    "BOLNA_WEBHOOK_SECRET",
+    "SLACK_WEBHOOK_URL",
+    "SLACK_BOT_TOKEN",
+    "GITHUB_TOKEN",
+    "ISSUE_TRACKER_TOKEN",
+    "LINEAR_API_KEY",
+    "JIRA_API_TOKEN",
+    "OUTBOUND_WEBHOOK_SECRET",
+];
+
+pub fn is_allowed_connector_env_var(var_name: &str) -> bool {
+    ALLOWED_CONNECTOR_ENV_VARS.contains(&var_name)
+}
+
+/// Validate a single secret value. Rejects any `env:` reference not in `ALLOWED_CONNECTOR_ENV_VARS`.
+/// Never reads or echoes environment variable values.
+pub fn validate_secret_reference(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if let Some(var_name) = trimmed.strip_prefix("env:") {
+        let var = var_name.trim();
+        if var.is_empty() || !is_allowed_connector_env_var(var) {
+            return Err(format!(
+                "Environment variable reference 'env:{var}' is not permitted for connector secrets"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validate all secret values in a connector secrets map.
+pub fn validate_secret_map(secrets: &HashMap<String, String>) -> Result<(), String> {
+    for raw in secrets.values() {
+        validate_secret_reference(raw)?;
+    }
+    Ok(())
+}
+
 fn derive_key(master_secret: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"standly-connector-secrets-v1:");
@@ -58,16 +98,44 @@ pub fn decrypt_secrets(
     serde_json::from_slice(&plaintext).map_err(|e| e.to_string())
 }
 
-/// Resolve `env:VAR_NAME` references at runtime while keeping literal values intact.
+/// Decrypt connector secrets with the dedicated primary key, falling back once to a legacy key
+/// (e.g., `STANDLY_SESSION_SECRET`) for pre-migration rows. Returns `(secrets, used_fallback)`.
+pub fn decrypt_secrets_with_fallback(
+    primary_secret: &str,
+    fallback_secret: Option<&str>,
+    encoded: &str,
+) -> Result<(HashMap<String, String>, bool), String> {
+    if encoded.trim().is_empty() {
+        return Ok((HashMap::new(), false));
+    }
+    match decrypt_secrets(primary_secret, encoded) {
+        Ok(secrets) => Ok((secrets, false)),
+        Err(primary_err) => {
+            if let Some(fb) = fallback_secret {
+                if !fb.is_empty() && fb != primary_secret {
+                    if let Ok(secrets) = decrypt_secrets(fb, encoded) {
+                        return Ok((secrets, true));
+                    }
+                }
+            }
+            Err(primary_err)
+        }
+    }
+}
+
+/// Resolve allowlisted `env:VAR_NAME` references at runtime while keeping literal values intact.
+/// Unlisted `env:` references are rejected and never read from the process environment.
 pub fn resolve_secret_value(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
     if let Some(var_name) = trimmed.strip_prefix("env:") {
-        std::env::var(var_name.trim())
-            .ok()
-            .filter(|v| !v.is_empty())
+        let var = var_name.trim();
+        if !is_allowed_connector_env_var(var) {
+            return None;
+        }
+        std::env::var(var).ok().filter(|v| !v.is_empty())
     } else {
         Some(trimmed.to_string())
     }

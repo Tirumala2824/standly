@@ -43,7 +43,9 @@ class SkillMetadata(BaseModel):
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
     config_schema: dict[str, Any] = Field(default_factory=dict)
+    required_permissions: list[str] = Field(default_factory=lambda: ["skills:run"])
     enabled: bool = True
+    timeout_seconds: float | None = Field(default=None, gt=0)
 
 
 class SkillExecuteRequest(BaseModel):

@@ -7,6 +7,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 const INIT_SQL: &str = include_str!("../../../migrations/001_init.sql");
+const CONNECTOR_SCOPING_SQL: &str = include_str!("../../../migrations/002_connector_scoping.sql");
 
 pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     if let Some(parent) = db_path.parent() {
@@ -59,6 +60,40 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     }
+
+    // Track and apply 002_connector_scoping.sql idempotently
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+    )
+    .execute(pool)
+    .await?;
+
+    let applied_002: Option<(String,)> = sqlx::query_as(
+        "SELECT version FROM schema_migrations WHERE version = '002_connector_scoping'",
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    if applied_002.is_none() {
+        let conn_cols: Vec<(String,)> =
+            sqlx::query_as("SELECT name FROM pragma_table_info('connectors')")
+                .fetch_all(pool)
+                .await?;
+        let conn_col_names: std::collections::HashSet<String> =
+            conn_cols.into_iter().map(|(c,)| c).collect();
+        if !conn_col_names.contains("team_id") {
+            sqlx::raw_sql(CONNECTOR_SCOPING_SQL).execute(pool).await?;
+        }
+        sqlx::query(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('002_connector_scoping')",
+        )
+        .execute(pool)
+        .await?;
+    }
+
     Ok(())
 }
 

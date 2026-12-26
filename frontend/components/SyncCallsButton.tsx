@@ -40,7 +40,7 @@ export default function SyncCallsButton() {
           }
         }}
       >
-        {busy ? "Syncing…" : "Sync calls from Bolna"}
+        {busy ? "Syncing…" : "Sync calls"}
       </button>
       <StatusMessage as="span" message={msg} />
     </div>

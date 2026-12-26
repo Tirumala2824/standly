@@ -8,10 +8,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from .config import load_settings, validate_production_config
-from .routes import intelligence, skills
-from .skills import registry
+from .routes import intelligence, mcp_server, skills
+from .skills import SkillRegistry, registry
 
 
 def _configure_logging() -> None:
@@ -21,20 +22,33 @@ def _configure_logging() -> None:
     )
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    cfg = load_settings()
-    validate_production_config(cfg)
-    registry.discover_builtins()
-    logging.getLogger("standly.ai").info(
-        "started mode=%s skills=%d", cfg.mode, len(registry.list_metadata())
-    )
-    yield
+def _make_lifespan(skill_registry: SkillRegistry):
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        cfg = load_settings()
+        validate_production_config(cfg)
+        skill_registry.configure(default_timeout_seconds=cfg.skill_timeout_seconds)
+        await skill_registry.startup()
+        logging.getLogger("standly.ai").info(
+            "started mode=%s skills=%d", cfg.mode, len(skill_registry.list_metadata())
+        )
+        try:
+            yield
+        finally:
+            await skill_registry.shutdown()
+
+    return lifespan
 
 
-def create_app() -> FastAPI:
+def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
     _configure_logging()
-    app = FastAPI(title="Standly AI & Skills Service", version="1.0.0", lifespan=lifespan)
+    active_registry = skill_registry if skill_registry is not None else registry
+    app = FastAPI(
+        title="Standly AI & Skills Service",
+        version="1.0.0",
+        lifespan=_make_lifespan(active_registry),
+    )
+    app.state.skill_registry = active_registry
 
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
@@ -56,14 +70,47 @@ def create_app() -> FastAPI:
 
     app.include_router(skills.router)
     app.include_router(intelligence.router)
+    app.include_router(mcp_server.router)
 
     @app.get("/health", tags=["meta"])
-    def health() -> dict:
-        return {"status": "ok", "service": "standly-ai", "skills_loaded": len(registry.list_metadata())}
+    async def health() -> dict:
+        skill_health = await active_registry.check_health()
+        unhealthy = [
+            sid for sid, info in skill_health.items() if info.get("enabled", True) and not info.get("healthy", False)
+        ]
+        return {
+            "status": "ok" if not unhealthy else "degraded",
+            "service": "standly-ai",
+            "skills_loaded": len(skill_health),
+            "skills": skill_health,
+        }
 
     @app.get("/ready", tags=["meta"])
-    def ready() -> dict:
-        return {"status": "ready", "skills_loaded": len(registry.list_metadata())}
+    async def ready() -> JSONResponse:
+        skill_health = await active_registry.check_health()
+        unhealthy = [
+            sid for sid, info in skill_health.items() if info.get("enabled", True) and not info.get("healthy", False)
+        ]
+        if unhealthy:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "service": "standly-ai",
+                    "skills_loaded": len(skill_health),
+                    "skills": skill_health,
+                    "unhealthy_skills": unhealthy,
+                },
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ready",
+                "service": "standly-ai",
+                "skills_loaded": len(skill_health),
+                "skills": skill_health,
+            },
+        )
 
     return app
 

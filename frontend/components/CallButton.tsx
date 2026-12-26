@@ -1,22 +1,32 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import RowActionButton from "@/components/RowActionButton";
 import { errorText, postJSON } from "@/lib/api";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
 type CallResponse = { status: string; execution_id: string };
 
-export default function CallButton({ employeeId, disabled }: { employeeId: number; disabled: boolean }) {
+export default function CallButton({
+  employeeId,
+  employeeName,
+  disabled,
+}: {
+  employeeId: number;
+  employeeName: string;
+  disabled: boolean;
+}) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<StatusMessageValue | null>(null);
 
   return (
     <div>
-      <button
-        type="button"
-        className="btn-ghost btn-sm"
-        disabled={disabled || pending}
-        title={disabled ? "Consent required" : "Initiate check-in call"}
+      <RowActionButton
+        entityContext={employeeName}
+        disabled={disabled}
+        pending={pending}
+        pendingLabel="Calling"
+        disabledReason={disabled ? "Consent required" : undefined}
         onClick={() =>
           start(async () => {
             setMsg(null);
@@ -30,8 +40,8 @@ export default function CallButton({ employeeId, disabled }: { employeeId: numbe
           })
         }
       >
-        {pending ? "Calling…" : "Call"}
-      </button>
+        Call
+      </RowActionButton>
       <StatusMessage message={msg} />
     </div>
   );

@@ -18,6 +18,7 @@ class BlockerClusteringSkill(Skill):
             version="1.0.0",
             description="Clusters recurring blockers per employee by topical overlap across multiple standup days.",
             category="blockers",
+            required_permissions=["skills:run", "insights:read"],
             input_schema={
                 "type": "object",
                 "required": ["updates", "names"],

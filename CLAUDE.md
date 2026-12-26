@@ -6,51 +6,53 @@ Source of truth for scope: `docs/PRD.md` (v2.0). Current state and gaps: `docs/I
 Architecture: `docs/ARCHITECTURE.md`. Work flow: `docs/WORKFLOW.md`. Demo: `docs/DEMO_SETUP.md`.
 
 ## Stack
-- Backend: Python 3.11+, FastAPI, SQLite (stdlib `sqlite3`), pydantic v2, httpx, pytest
-- Voice: Bolna AI (one configured agent, dynamic per-employee context via `services/bolna_client.py`)
-- Frontend: Next.js 14 (App Router, TypeScript), plain CSS modules (no UI kit for the prototype)
-- LLM: Bolna-configured LLM is reused for extraction when available; rule-based extraction is the fallback and always runs first
+- Primary API & Orchestration (`backend-rs/`): Rust (Axum 0.7, Tokio, SQLx, SQLite WAL / Postgres-ready), Argon2id, ChaCha20-Poly1305 connector secret encryption, `tracing`
+- AI & Skills Microservice (`ai-service/`): Python 3.12+, FastAPI, Pydantic v2, modular `Skill` runtime (`execute()` + `/internal/skills/{skill_id}/execute`), `ruff`, `mypy`, `pytest`
+- Voice: Bolna AI (one configured agent, dynamic per-employee context)
+- Frontend (`frontend/`): Next.js 16.5.3 (App Router, TypeScript), React 19, plain CSS modules, runtime `/api/[...path]` proxy reading `STANDLY_API_URL`
+- Legacy Backend (`backend/`): Preserved Python FastAPI prototype (`sqlite3`, 127 pytest tests) used by `demo/run-demo.sh`
+- Extraction: Bolna-configured extraction is used when available and validated against schema; deterministic rule-based extraction is the fallback
 
 ## Layout
 ```
-backend/app/main.py            FastAPI app factory, router wiring
-backend/app/db.py              SQLite connection + schema init
-backend/app/schemas.py         pydantic request/response models
-backend/app/config.py          env-driven settings (never hard-code keys)
-backend/app/routes/            HTTP routes (thin: validate, call services, return)
-backend/app/services/          business logic (no HTTP in here)
-  bolna_client.py              outbound call + context payload builder
-  webhooks.py                  auth (secret/HMAC + IP), dedupe on raw status, pull-verify, ingestion
-  extraction.py                transcript -> structured update (Bolna fields, LLM, rules fallback)
-  people.py                    entity resolution: full name > alias > unique first name, else ambiguous
-  commitments.py               commitment memory, per-clause matching, verification, corrections
-  dependencies.py              dependency edges, circular / one-way / ambiguous, graph
-  blockers.py                  recurring blocker detection across days
-  insights.py, reviews.py      persisted insights (stable ids, lifecycle) and lead decisions
-  actions.py                   approval queue; approved questions/relays join the next call context
-  broker.py                    teammates' asks in call context, promises
-  reports.py                   daily team intelligence, scoped by day/RBAC/team
-  privacy.py                   PII redaction, transcript retention, audit log
-  demo.py                      STANDLY_MODE=demo call simulation through the real webhook path
-backend/tests/                 pytest, one file per service
-frontend/                      Next.js dashboard (app/, components/, lib/api.ts), e2e/ Playwright
-seeds/seed.json                synthetic team + multi-day history (Rahul/Priya/Arjun scenario)
-seeds/demo_scenarios.json      illustrative scripted transcripts for simulated calls
-demo/run-demo.sh               reproducible demo stack (never reads .env, never calls Bolna)
+backend-rs/src/main.rs         Rust API entrypoint, tracing init, graceful shutdown
+backend-rs/src/lib.rs          Axum router assembly, middleware stack, state init
+backend-rs/src/config.rs       Env-driven settings + strict production startup validation
+backend-rs/src/db.rs           SQLx SQLite WAL pool, migrations, audit_log helper
+backend-rs/src/ai_client.rs    Internal HTTP client for ai-service (X-Standly-Internal-Token)
+backend-rs/src/auth/           Argon2id (+ legacy scrypt upgrade), DB sessions, RBAC
+backend-rs/src/connectors/     Trait-based ConnectorRegistry + ChaCha20-Poly1305 crypto
+backend-rs/src/routes/         HTTP routes (auth, accounts, rbac, connectors, skills, calls, webhooks, data, me, demo, health)
+backend-rs/tests/              Rust integration tests (cargo test)
+ai-service/app/main.py         Internal FastAPI AI & Skills microservice (:8001)
+ai-service/app/routes/         /health, /internal/extract-standup, /internal/skills/{skill_id}/execute
+ai-service/app/skills/         Skill base class (metadata + synchronous execute()) & 7 built-in skills
+ai-service/app/services/       Extraction, commitments, dependencies, blockers, broker, ask, daily brief
+ai-service/tests/              pytest suite for skills and internal routes
+backend/                       Preserved legacy Python FastAPI prototype (app/, tests/)
+frontend/                      Next.js 16.5.3 dashboard (app/, components/, lib/api.ts, app/api/[...path]/route.ts), e2e/ Playwright
+seeds/seed.json                Synthetic team + multi-day history (Rahul/Priya/Arjun scenario)
+seeds/demo_scenarios.json      Illustrative scripted transcripts for simulated calls
+demo/run-demo.sh               Reproducible demo stack (never reads .env, never calls Bolna)
 ```
 
 ## Commands
 ```bash
-# backend
-cd backend && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
-python -m app.seed --reset               # create db + load seeds/seed.json
-uvicorn app.main:app --reload --port 8000
-pytest -q
+# primary Rust API (:8000)
+cd backend-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd backend-rs && STANDLY_MODE=demo cargo run
 
-# frontend
-cd frontend && npm install && npm run dev   # next.config.mjs rewrites /api -> STANDLY_API_URL (build time)
+# Python AI & Skills microservice (:8001)
+cd ai-service && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8001
+ruff check app && mypy --ignore-missing-imports app && pip-audit -r requirements.txt && pytest -q
 
-# demo + browser tests
+# frontend (:3000; app/api/[...path]/route.ts reads STANDLY_API_URL at runtime)
+cd frontend && npm ci && npm run dev
+cd frontend && npm run lint && npm run typecheck && npm run build
+
+# legacy Python backend & demo walkthrough
+cd backend && pytest -q
 bash demo/run-demo.sh backend | frontend | test
 ```
 
@@ -69,18 +71,19 @@ bash demo/run-demo.sh backend | frontend | test
 8. API keys come from environment variables only. `.env` is git-ignored. Never log transcripts' PII beyond what the report needs.
 
 ## Coding conventions
-- Routes stay thin; logic lives in `services/`. Services are pure-ish and take a `sqlite3.Connection`.
-- Type hints everywhere in Python; pydantic models for all I/O.
-- Keep LLM output validated: parse JSON, validate against `schemas.ExtractedUpdate`, fall back to rules on failure.
+- Rust (`backend-rs/`): keep `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean; emit structured `tracing` events on fallback or decryption errors without logging raw transcripts or secrets.
+- Python (`ai-service/` & `backend/`): type hints everywhere (`mypy --ignore-missing-imports app`), `ruff check app` clean, pydantic models for all I/O.
+- Keep extraction output validated: parse JSON, validate against `ExtractedUpdate`, fall back to rules on failure.
 - Frontend: Server Components by default; client components only for forms and interactivity; one fetch helper in `lib/api.ts`; no global state library.
 - Commit style: `type(scope): summary` (feat, fix, test, docs, chore).
 
 ## Definition of done for any change
-- `pytest -q` green, new behaviour covered by a test written first.
-- `npm run typecheck && npm run build` succeed if frontend touched; run `bash demo/run-demo.sh test` for flow changes.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` green if `backend-rs/` touched.
+- `ruff check app`, `mypy --ignore-missing-imports app`, `pip-audit -r requirements.txt`, and `pytest -q` green if `ai-service/` touched.
+- `pytest -q` green if `backend/` touched.
+- `npm run lint && npm run typecheck && npm run build` succeed if `frontend/` touched; run `bash demo/run-demo.sh test` for flow changes.
 - PRD success criteria in §12 still hold after the change.
 - No secrets committed (`git diff --cached | grep -iE "api[_-]?key|secret|token"` is empty).
 
 ## Out of scope (PRD §9) and never
-Billing, multi-tenant, Jira/GitHub/Slack integrations and a scheduling engine are out of scope until
-`docs/MVP_PLAN.md` decisions are taken. Performance scoring, rankings and sentiment on employees are never built.
+Billing, multi-tenant, and an automated scheduling engine are out of scope until `docs/MVP_PLAN.md` decisions are taken (outbound connectors in `backend-rs/src/connectors/` remain explicitly human-triggered). Performance scoring, rankings and sentiment on employees are never built.

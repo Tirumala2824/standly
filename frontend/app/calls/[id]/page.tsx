@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
+import ActionLink from "@/components/ActionLink";
+import CancelCallButton from "@/components/CancelCallButton";
 import { Tag, callTone } from "@/components/Tags";
+import TextCheckInForm from "@/components/TextCheckInForm";
 import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
 import { ApiError, getJSON } from "@/lib/api";
 import { getCookieHeader, getSessionFromBackend, requireSession } from "@/lib/auth";
@@ -37,7 +40,11 @@ const METHOD: Record<string, string> = {
   llm: "LLM extraction, validated against the schema and rule 2",
   rules: "Deterministic rules (offline fallback)",
   seed: "Seeded demo history",
+  text_checkin: "Engineer text standup check-in",
 };
+
+const TERMINAL_STATUSES = new Set(["completed", "failed", "no_answer", "busy", "no_response", "cancelled"]);
+const FALLBACK_STATUSES = new Set(["failed", "no_answer", "busy", "no_response", "cancelled", "dry_run"]);
 
 function Turns({ transcript }: { transcript: string }) {
   const turns = transcript.split("\n").filter((l) => l.trim());
@@ -89,11 +96,17 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
   const u = call.update;
   const own = call.employee_name.toLowerCase() === session.name.toLowerCase();
   const canCorrect = own || hasPermission(session.permissions, "commitments:verify");
+  const canCancel =
+    !TERMINAL_STATUSES.has(call.status) &&
+    (own || hasPermission(session.permissions, "calls:initiate"));
+  const fallbackEligible = !u && FALLBACK_STATUSES.has(call.status);
 
   return (
     <div className="stack-lg">
       <div>
-        <Link href="/calls" className="back-pill">← All calls</Link>
+        <ActionLink href="/calls" variant="pill" arrow="left" selfDescribing>
+          All calls
+        </ActionLink>
       </div>
 
       <header className="page-head">
@@ -110,6 +123,11 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
               : "Live call placed through Bolna."}
           </p>
         </div>
+        {canCancel ? (
+          <div className="head-controls no-print">
+            <CancelCallButton callId={call.id} />
+          </div>
+        ) : null}
       </header>
 
       <section className="panel">
@@ -160,7 +178,28 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
             {u ? <span className="count">#{u.id}{u.corrected ? " · corrected" : ""}</span> : null}
           </div>
           {!u ? (
-            <div className="empty-box">No update: nobody spoke, or the call did not complete.</div>
+            <div id="text-fallback">
+              <div className="empty-box">
+                {call.status === "cancelled"
+                  ? "This call was cancelled before a voice standup was recorded."
+                  : "No update: nobody spoke, or the call did not complete."}
+              </div>
+              {fallbackEligible ? (
+                own ? (
+                  <div style={{ marginTop: 12 }}>
+                    <p className="cell-muted" style={{ margin: "0 0 8px", fontSize: 13 }}>
+                      Submit your standup in text so today&apos;s report stays up to date.
+                    </p>
+                    <TextCheckInForm callId={call.id} defaultOpen />
+                  </div>
+                ) : (
+                  <p className="cell-muted" style={{ marginTop: 12, fontSize: 13 }}>
+                    {call.employee_name} can submit a text standup fallback from{" "}
+                    <Link href="/me#text-checkin">My Standly</Link> or this call page.
+                  </p>
+                )
+              ) : null}
+            </div>
           ) : (
             <>
               <dl className="field-grid">

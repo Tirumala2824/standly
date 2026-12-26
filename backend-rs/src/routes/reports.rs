@@ -107,7 +107,7 @@ async fn daily_report_md(
         q.team.map(Value::String).unwrap_or(Value::Null),
     );
 
-    if let Ok(res) = state
+    match state
         .ai
         .execute_skill(
             "daily-brief-synthesis",
@@ -118,11 +118,22 @@ async fn daily_report_md(
         )
         .await
     {
-        if let Some(md) = res.output.get("markdown").and_then(|v| v.as_str()) {
-            return Ok((
-                [("content-type", "text/plain; charset=utf-8")],
-                md.to_string(),
-            ));
+        Ok(res) => {
+            if let Some(md) = res.output.get("markdown").and_then(|v| v.as_str()) {
+                return Ok((
+                    [("content-type", "text/plain; charset=utf-8")],
+                    md.to_string(),
+                ));
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/reports/daily.md",
+                skill = "daily-brief-synthesis",
+                date = %day,
+                error = %err,
+                "ai-service skill execution failed; returning fallback daily brief"
+            );
         }
     }
     let fallback = format!(

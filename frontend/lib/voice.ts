@@ -39,9 +39,163 @@ function getRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+export type VoiceRecognitionCallbacks = {
+  onInterim: (transcript: string) => void;
+  onFinal: (transcript: string) => void;
+  onError: (error: string, message?: string) => void;
+  onEnd: () => void;
+};
+
+export type VoiceRecognitionSession = {
+  stop: () => void;
+  abort: () => void;
+};
+
+export type VoiceSpeakOptions = {
+  locale?: string;
+  rate?: number;
+  pitch?: number;
+  onStart?: () => void;
+  onEnd?: () => void;
+};
+
+export interface VoiceSpeechAdapter {
+  readonly name: string;
+  isRecognitionSupported(): boolean;
+  isSynthesisSupported(): boolean;
+  startRecognition(
+    options: { locale: string },
+    callbacks: VoiceRecognitionCallbacks
+  ): VoiceRecognitionSession | null;
+  speak(text: string, options?: VoiceSpeakOptions): void;
+  cancelSpeech(): void;
+}
+
+export function resolveSpeechLocale(explicitLocale?: string): string {
+  const trimmed = explicitLocale?.trim();
+  if (trimmed) return trimmed;
+  if (typeof navigator !== "undefined" && navigator.language?.trim()) {
+    return navigator.language.trim();
+  }
+  return "en-US";
+}
+
+export class WebSpeechAdapter implements VoiceSpeechAdapter {
+  readonly name = "web-speech";
+
+  isRecognitionSupported(): boolean {
+    return getRecognitionCtor() !== null;
+  }
+
+  isSynthesisSupported(): boolean {
+    return typeof window !== "undefined" && "speechSynthesis" in window;
+  }
+
+  startRecognition(
+    options: { locale: string },
+    callbacks: VoiceRecognitionCallbacks
+  ): VoiceRecognitionSession | null {
+    const Ctor = getRecognitionCtor();
+    if (!Ctor) return null;
+
+    const rec = new Ctor();
+    rec.lang = resolveSpeechLocale(options.locale);
+    rec.interimResults = true;
+    rec.continuous = false;
+
+    let finalBuffer = "";
+    let ended = false;
+
+    rec.onresult = (ev) => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const chunk = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) {
+          finalBuffer += chunk + " ";
+        } else {
+          interim += chunk;
+        }
+      }
+      callbacks.onInterim((finalBuffer + interim).trim());
+    };
+
+    rec.onerror = (ev) => {
+      callbacks.onError(ev.error, ev.message);
+    };
+
+    rec.onend = () => {
+      if (ended) return;
+      ended = true;
+      const captured = finalBuffer.trim();
+      if (captured) {
+        callbacks.onFinal(captured);
+      }
+      callbacks.onEnd();
+    };
+
+    rec.start();
+
+    return {
+      stop: () => rec.stop(),
+      abort: () => rec.abort(),
+    };
+  }
+
+  speak(text: string, options?: VoiceSpeakOptions): void {
+    this.cancelSpeech();
+    if (!this.isSynthesisSupported()) {
+      options?.onStart?.();
+      globalThis.setTimeout(() => {
+        options?.onEnd?.();
+      }, 1800);
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = resolveSpeechLocale(options?.locale);
+    utterance.rate = options?.rate ?? 1.02;
+    utterance.pitch = options?.pitch ?? 1.0;
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      options?.onEnd?.();
+    };
+
+    utterance.onstart = () => options?.onStart?.();
+    utterance.onend = finish;
+    utterance.onerror = finish;
+
+    options?.onStart?.();
+    try {
+      window.speechSynthesis.speak(utterance);
+      // Safety fallback for headless / muted browsers that never fire onend.
+      const maxMs = Math.min(14000, Math.max(2600, text.length * 85));
+      window.setTimeout(finish, maxMs);
+    } catch {
+      finish();
+    }
+  }
+
+  cancelSpeech(): void {
+    if (this.isSynthesisSupported()) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser quirks when nothing is speaking.
+      }
+    }
+  }
+}
+
+export const defaultWebSpeechAdapter: VoiceSpeechAdapter = new WebSpeechAdapter();
+
 export type UseVoiceOptions = {
   initialState?: AgentState;
   onFinalTranscript: (text: string) => void;
+  adapter?: VoiceSpeechAdapter;
+  locale?: string;
 };
 
 export type UseVoiceReturn = {
@@ -64,7 +218,12 @@ export type UseVoiceReturn = {
 
 const emptySubscribe = () => () => {};
 
-export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceOptions): UseVoiceReturn {
+export function useVoice({
+  initialState = "idle",
+  onFinalTranscript,
+  adapter = defaultWebSpeechAdapter,
+  locale,
+}: UseVoiceOptions): UseVoiceReturn {
   const [state, setState] = useState<AgentState>(initialState);
   const stateRef = useRef<AgentState>(initialState);
   const setAgentState = useCallback((next: AgentState) => {
@@ -73,12 +232,12 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
   }, []);
   const recognitionSupported = useSyncExternalStore(
     emptySubscribe,
-    () => getRecognitionCtor() !== null,
+    () => adapter.isRecognitionSupported(),
     () => false
   );
   const synthesisSupported = useSyncExternalStore(
     emptySubscribe,
-    () => typeof window !== "undefined" && "speechSynthesis" in window,
+    () => adapter.isSynthesisSupported(),
     () => false
   );
   const [micDenied, setMicDenied] = useState(false);
@@ -107,13 +266,10 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
     onFinalRef.current = onFinalTranscript;
   }, [onFinalTranscript]);
 
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const recognitionRef = useRef<VoiceRecognitionSession | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
-  const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speechSeqRef = useRef(0);
-  const finalBufferRef = useRef("");
   const manualStopRef = useRef(false);
 
   const stopMeter = useCallback(() => {
@@ -132,24 +288,9 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
     setLevel(0);
   }, [setLevel]);
 
-  const clearSpeechTimer = useCallback(() => {
-    if (speechTimerRef.current !== null) {
-      globalThis.clearTimeout(speechTimerRef.current);
-      speechTimerRef.current = null;
-    }
-  }, []);
-
   const cancelSpeech = useCallback(() => {
-    speechSeqRef.current += 1;
-    clearSpeechTimer();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore browser quirks when nothing is speaking.
-      }
-    }
-  }, [clearSpeechTimer]);
+    adapter.cancelSpeech();
+  }, [adapter]);
 
   const interrupt = useCallback(() => {
     cancelSpeech();
@@ -217,11 +358,9 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
     cancelSpeech();
     setNotice(null);
     setInterimTranscript("");
-    finalBufferRef.current = "";
     manualStopRef.current = false;
 
-    const Ctor = getRecognitionCtor();
-    if (!Ctor) {
+    if (!adapter.isRecognitionSupported()) {
       setNotice("Speech recognition isn't supported in this browser. Type your question below.");
       setAgentState("idle");
       return;
@@ -244,65 +383,58 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
       return;
     }
 
-    const rec = new Ctor();
-    rec.lang = "en-IN";
-    rec.interimResults = true;
-    rec.continuous = false;
-
-    rec.onresult = (ev) => {
-      let interim = "";
-      let finals = finalBufferRef.current;
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const chunk = ev.results[i][0].transcript;
-        if (ev.results[i].isFinal) {
-          finals += chunk + " ";
-        } else {
-          interim += chunk;
-        }
-      }
-      finalBufferRef.current = finals;
-      setInterimTranscript((finals + interim).trim());
-    };
-
-    rec.onerror = (ev) => {
-      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-        setMicDenied(true);
-        setNotice("Microphone access blocked. Use the text input below instead.");
-      } else if (ev.error === "no-speech") {
-        setNotice("Didn't catch anything. Use Push to talk to try again, or type below.");
-      } else if (ev.error !== "aborted") {
-        setNotice(`Voice input stopped (${ev.error}). You can type below.`);
-      }
-      stopMeter();
-      recognitionRef.current = null;
-      setAgentState("idle");
-    };
-
-    rec.onend = () => {
-      stopMeter();
-      recognitionRef.current = null;
-      const captured = finalBufferRef.current.trim();
-      setInterimTranscript("");
-      if (captured) {
-        onFinalRef.current(captured);
-      } else if (!manualStopRef.current) {
-        setAgentState("idle");
-      } else {
-        setAgentState("idle");
-      }
-    };
-
-    recognitionRef.current = rec;
-    setAgentState("listening");
+    let deliveredFinal = false;
     try {
-      rec.start();
+      const session = adapter.startRecognition(
+        { locale: resolveSpeechLocale(locale) },
+        {
+          onInterim: (transcript) => {
+            setInterimTranscript(transcript);
+          },
+          onFinal: (captured) => {
+            deliveredFinal = true;
+            onFinalRef.current(captured);
+          },
+          onError: (error) => {
+            if (error === "not-allowed" || error === "service-not-allowed") {
+              setMicDenied(true);
+              setNotice("Microphone access blocked. Use the text input below instead.");
+            } else if (error === "no-speech") {
+              setNotice("Didn't catch anything. Use Push to talk to try again, or type below.");
+            } else if (error !== "aborted") {
+              setNotice(`Voice input stopped (${error}). You can type below.`);
+            }
+            stopMeter();
+            recognitionRef.current = null;
+            setState("idle");
+          },
+          onEnd: () => {
+            stopMeter();
+            recognitionRef.current = null;
+            setInterimTranscript("");
+            if (!deliveredFinal) {
+              setState("idle");
+            }
+          },
+        }
+      );
+
+      if (!session) {
+        stopMeter();
+        setNotice("Speech recognition isn't supported in this browser. Type your question below.");
+        setState("idle");
+        return;
+      }
+
+      recognitionRef.current = session;
+      setState("listening");
     } catch {
       stopMeter();
       recognitionRef.current = null;
       setNotice("Could not start voice capture. Type your question below.");
       setAgentState("idle");
     }
-  }, [cancelSpeech, setAgentState, startMeter, stopMeter]);
+  }, [adapter, cancelSpeech, locale, setAgentState, startMeter, stopMeter]);
 
   const toggleListening = useCallback(async () => {
     const current = stateRef.current;
@@ -322,53 +454,19 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
 
   const speak = useCallback(
     (text: string, onDone?: () => void) => {
-      cancelSpeech();
-      const seq = speechSeqRef.current;
       setNotice(null);
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        setAgentState("speaking");
-        speechTimerRef.current = globalThis.setTimeout(() => {
-          speechTimerRef.current = null;
-          if (speechSeqRef.current !== seq) return;
+      adapter.speak(text, {
+        locale: resolveSpeechLocale(locale),
+        rate: 1.02,
+        pitch: 1.0,
+        onStart: () => setAgentState("speaking"),
+        onEnd: () => {
           setAgentState("idle");
           onDone?.();
-        }, 1800);
-        return;
-      }
-
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.02;
-      utterance.pitch = 1.0;
-
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        clearSpeechTimer();
-        if (speechSeqRef.current !== seq) return;
-        setAgentState("idle");
-        onDone?.();
-      };
-
-      utterance.onstart = () => {
-        if (speechSeqRef.current === seq) {
-          setAgentState("speaking");
-        }
-      };
-      utterance.onend = finish;
-      utterance.onerror = finish;
-
-      setAgentState("speaking");
-      try {
-        window.speechSynthesis.speak(utterance);
-        // Safety fallback for headless / muted browsers that never fire onend.
-        const maxMs = Math.min(14000, Math.max(2600, text.length * 85));
-        speechTimerRef.current = globalThis.setTimeout(finish, maxMs);
-      } catch {
-        finish();
-      }
+        },
+      });
     },
-    [cancelSpeech, clearSpeechTimer, setAgentState]
+    [adapter, locale, setAgentState]
   );
 
   const clearNotice = useCallback(() => setNotice(null), []);

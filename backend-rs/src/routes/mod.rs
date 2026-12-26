@@ -8,6 +8,7 @@ pub mod demo;
 pub mod employees;
 pub mod health;
 pub mod insights;
+pub mod mcp;
 pub mod me;
 pub mod promises;
 pub mod rbac;
@@ -53,6 +54,7 @@ pub fn build_router(state: AppState) -> Router {
             header::ACCEPT,
             header::HeaderName::from_static("x-csrf-token"),
             header::HeaderName::from_static("x-request-id"),
+            header::HeaderName::from_static("mcp-session-id"),
         ]);
 
     Router::new()
@@ -61,6 +63,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(accounts::router())
         .merge(rbac::router())
         .merge(connectors::router())
+        .merge(mcp::router())
         .merge(skills::router())
         .merge(employees::router())
         .merge(calls::router())

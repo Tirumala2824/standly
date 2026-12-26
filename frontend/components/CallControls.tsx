@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import RowActionButton from "@/components/RowActionButton";
 import { errorText, postJSON } from "@/lib/api";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
@@ -10,24 +11,28 @@ type Result = { status: string; source: string; execution_id: string };
 /** Place a call (live or dry run, decided by the backend) or skip today. Guards run server-side. */
 export default function CallControls({
   employeeId,
+  employeeName,
   consent,
   canCall,
   skipping,
 }: {
   employeeId: number;
+  employeeName: string;
   consent: boolean;
   canCall: boolean;
   skipping?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
+  const [pendingAction, setPendingAction] = useState<"call" | "skip" | null>(null);
   const [msg, setMsg] = useState<StatusMessageValue | null>(null);
 
   if (!canCall) return null;
   if (!consent) return <span className="explain">No consent: Standly will not call</span>;
   if (skipping) return <span className="explain">Skipping today</span>;
 
-  const call = () =>
+  const call = () => {
+    setPendingAction("call");
     start(async () => {
       setMsg(null);
       const res = await postJSON<Result>("/api/calls/initiate", { employee_id: employeeId });
@@ -37,26 +42,43 @@ export default function CallControls({
       } else {
         setMsg({ kind: "err", text: errorText(res.data, "Call blocked") });
       }
+      setPendingAction(null);
       router.refresh();
     });
+  };
 
-  const skip = () =>
+  const skip = () => {
+    setPendingAction("skip");
     start(async () => {
       setMsg(null);
       const res = await postJSON(`/api/employees/${employeeId}/skip-today`);
       setMsg(res.ok ? { kind: "ok", text: "Skipping today" } : { kind: "err", text: errorText(res.data, "Failed") });
+      setPendingAction(null);
       router.refresh();
     });
+  };
 
   return (
     <div>
       <div className="side-actions" style={{ marginTop: 0 }}>
-        <button type="button" className="btn-ghost btn-sm" disabled={pending} onClick={call}>
-          {pending ? "…" : "Call"}
-        </button>
-        <button type="button" className="btn-ghost btn-sm" disabled={pending} onClick={skip}>
+        <RowActionButton
+          entityContext={employeeName}
+          pending={pending && pendingAction === "call"}
+          pendingLabel="Calling"
+          disabled={pending}
+          onClick={call}
+        >
+          Call
+        </RowActionButton>
+        <RowActionButton
+          entityContext={employeeName}
+          pending={pending && pendingAction === "skip"}
+          pendingLabel="Skipping"
+          disabled={pending}
+          onClick={skip}
+        >
           Skip today
-        </button>
+        </RowActionButton>
       </div>
       <StatusMessage message={msg} />
     </div>
