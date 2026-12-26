@@ -49,6 +49,9 @@ pub struct Config {
     pub calling_window: String,
     pub demo_now: Option<DateTime<FixedOffset>>,
     pub transcript_retention_days: i64,
+    pub webhook_retention_days: i64,
+    pub session_prune_grace_days: i64,
+    pub maintenance_interval_secs: u64,
     pub cors_origins: Vec<String>,
     pub proxy_hops: usize,
     pub session_ttl_seconds: i64,
@@ -65,6 +68,31 @@ pub struct Config {
 pub enum ConfigError {
     #[error("production startup check failed: {0}")]
     InsecureProductionConfig(String),
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
+}
+
+fn parse_positive_i64(var_name: &str, default: i64) -> Result<i64, ConfigError> {
+    match env::var(var_name) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Ok(default);
+            }
+            let val = trimmed.parse::<i64>().map_err(|_| {
+                ConfigError::InvalidConfig(format!(
+                    "{var_name} must be an integer >= 1, got '{trimmed}'"
+                ))
+            })?;
+            if val < 1 {
+                return Err(ConfigError::InvalidConfig(format!(
+                    "{var_name} must be >= 1, got {val}"
+                )));
+            }
+            Ok(val)
+        }
+        Err(_) => Ok(default),
+    }
 }
 
 impl Config {
@@ -133,6 +161,13 @@ impl Config {
             .map(|v| !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no"))
             .unwrap_or(true);
 
+        let transcript_retention_days =
+            parse_positive_i64("STANDLY_TRANSCRIPT_RETENTION_DAYS", 30)?;
+        let webhook_retention_days = parse_positive_i64("STANDLY_WEBHOOK_RETENTION_DAYS", 30)?;
+        let session_prune_grace_days = parse_positive_i64("STANDLY_SESSION_PRUNE_GRACE_DAYS", 7)?;
+        let maintenance_interval_secs =
+            parse_positive_i64("STANDLY_MAINTENANCE_INTERVAL_SECS", 3600)? as u64;
+
         let cfg = Self {
             mode: mode.clone(),
             bind_addr,
@@ -155,10 +190,10 @@ impl Config {
             bolna_from_number: env::var("BOLNA_FROM_NUMBER").ok().filter(|s| !s.is_empty()),
             calling_window: env::var("CALLING_WINDOW").unwrap_or_else(|_| "10:00-18:00".into()),
             demo_now,
-            transcript_retention_days: env::var("STANDLY_TRANSCRIPT_RETENTION_DAYS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(30),
+            transcript_retention_days,
+            webhook_retention_days,
+            session_prune_grace_days,
+            maintenance_interval_secs,
             cors_origins,
             proxy_hops: env::var("STANDLY_PROXY_HOPS")
                 .ok()
@@ -183,6 +218,7 @@ impl Config {
             mcp_require_approval_writes,
         };
 
+        cfg.validate_retention()?;
         cfg.validate_production(
             session_secret_env.as_deref(),
             bolna_webhook_secret.as_deref(),
@@ -190,6 +226,26 @@ impl Config {
             connector_encryption_key_env.as_deref(),
         )?;
         Ok(cfg)
+    }
+
+    pub fn validate_retention(&self) -> Result<(), ConfigError> {
+        let mut issues = Vec::new();
+        if self.transcript_retention_days < 1 {
+            issues.push("STANDLY_TRANSCRIPT_RETENTION_DAYS must be >= 1");
+        }
+        if self.webhook_retention_days < 1 {
+            issues.push("STANDLY_WEBHOOK_RETENTION_DAYS must be >= 1");
+        }
+        if self.session_prune_grace_days < 1 {
+            issues.push("STANDLY_SESSION_PRUNE_GRACE_DAYS must be >= 1");
+        }
+        if self.maintenance_interval_secs < 1 {
+            issues.push("STANDLY_MAINTENANCE_INTERVAL_SECS must be >= 1");
+        }
+        if !issues.is_empty() {
+            return Err(ConfigError::InvalidConfig(issues.join("; ")));
+        }
+        Ok(())
     }
 
     pub fn validate_production(
