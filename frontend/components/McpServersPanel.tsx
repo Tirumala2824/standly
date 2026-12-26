@@ -184,7 +184,7 @@ export default function McpServersPanel({
   }
 
   return (
-    <div className="stack-lg">
+    <div id="mcp-servers" tabIndex={-1} className="stack-lg health-anchor">
       {msg ? (
         <div role="status" aria-live="polite" className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>
           {msg.text}

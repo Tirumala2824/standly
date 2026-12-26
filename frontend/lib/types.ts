@@ -37,6 +37,8 @@ export type SessionView = Schemas["SessionView"];
 export type ConnectorCatalogField = Schemas["ConnectorCatalogField"];
 export type ConnectorCatalogEntry = Schemas["ConnectorCatalogEntry"];
 export type ConnectorView = Schemas["ConnectorView"];
+export type ReadinessChecks = Schemas["ReadinessChecks"];
+export type ReadyResponse = Schemas["ReadyResponse"];
 export type SkillMetadata = Schemas["SkillMetadata"];
 export type SkillRunResult = Schemas["SkillRunResult"];
 

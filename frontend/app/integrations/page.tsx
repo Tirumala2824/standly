@@ -4,6 +4,7 @@ import ConnectorsPanel from "@/components/ConnectorsPanel";
 import McpPanel from "@/components/McpPanel";
 import McpServersPanel from "@/components/McpServersPanel";
 import PluginsPanel from "@/components/PluginsPanel";
+import ServiceHealthGrid from "@/components/ServiceHealthGrid";
 import SkillsPanel from "@/components/SkillsPanel";
 import { getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
@@ -15,6 +16,7 @@ import type {
   McpPolicyInfo,
   McpServerView,
   PluginManifest,
+  ReadyResponse,
   SkillMetadata,
 } from "@/lib/types";
 
@@ -47,7 +49,8 @@ export default async function IntegrationsPage() {
     );
   }
 
-  const [connData, mcpServers, skillData, pluginData, mcpInfo] = await Promise.all([
+  const [readyData, connData, mcpServers, skillData, pluginData, mcpInfo] = await Promise.all([
+    getJSONOr<ReadyResponse | null>("/api/ready", cookieHeader, null),
     canConnectors
       ? getJSONOr<{ connectors: ConnectorView[]; catalog: ConnectorCatalogEntry[] }>(
           "/api/connectors",
@@ -96,6 +99,7 @@ export default async function IntegrationsPage() {
   const aiReachable = skillData.reachable ?? skillData.skills.length > 0;
   const pluginsReachable = pluginData.reachable ?? pluginData.plugins.length > 0;
   const mcpToolCount = mcpServers.servers.reduce((acc, s) => acc + s.tools.length, 0);
+  const initialCheckedAt = new Date().toISOString();
 
   return (
     <div className="stack-lg">
@@ -128,6 +132,20 @@ export default async function IntegrationsPage() {
           skills hosted by the Python AI microservice.
         </p>
       </header>
+
+      <ServiceHealthGrid
+        initialReady={readyData}
+        initialCheckedAt={initialCheckedAt}
+        connectors={connData.connectors}
+        mcpServers={mcpServers.servers}
+        mcpInfo={mcpInfo}
+        plugins={pluginData.plugins}
+        pluginsReachable={pluginsReachable}
+        skillsCount={skillData.skills.length}
+        aiReachable={aiReachable}
+        canConnectors={canConnectors}
+        canSkills={canSkills}
+      />
 
       {canConnectors ? (
         <McpServersPanel servers={mcpServers.servers} policy={mcpServers.policy} />
