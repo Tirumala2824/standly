@@ -480,13 +480,171 @@ test.describe("live regions and error identification", () => {
     await signInAs(page, "Meenakshi Rao");
   });
 
-  for (const path of ["/team", "/commitments", "/calls", "/access", "/ask"]) {
+  for (const path of ["/team", "/commitments", "/calls", "/access", "/ask", "/integrations"]) {
     test(`mounts persistent live region on ${path}`, async ({ page }) => {
       await page.goto(path);
       const regions = page.locator('[role="status"][aria-atomic="true"], [role="alert"][aria-atomic="true"]');
       await expect(regions.first()).toBeAttached();
     });
   }
+
+  test("renders WCAG AA .callout-warn alert with persistent live region and focus outline on /integrations", async ({
+    page,
+  }) => {
+    await page.goto("/integrations", { waitUntil: "networkidle" });
+
+    // Persistent live regions are mounted in the DOM before any error occurs.
+    const addConnectorPanel = page.locator("section.panel", {
+      has: page.getByRole("heading", { name: "Add connector" }),
+    });
+    await expect(addConnectorPanel).toBeVisible();
+    const connectorsWrapper = addConnectorPanel.locator("..");
+    const liveRegion = connectorsWrapper.locator('[role="status"][aria-atomic="true"], [role="alert"][aria-atomic="true"]').first();
+    await expect(liveRegion).toBeAttached();
+    await expect(liveRegion).toHaveAttribute("role", "status");
+    await expect(liveRegion).toHaveAttribute("aria-live", "polite");
+    await expect(liveRegion).toHaveClass(/\bsr-only\b/);
+
+    // Trigger an error state in ConnectorsPanel via a mocked 400 response.
+    await page.route("**/api/connectors", async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "Connector endpoint validation failed" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await addConnectorPanel.getByLabel("Display name").fill("Alert Verification Connector");
+    const requiredInputs = addConnectorPanel.locator("form input[required]");
+    const reqCount = await requiredInputs.count();
+    for (let i = 0; i < reqCount; i++) {
+      const input = requiredInputs.nth(i);
+      if (!(await input.inputValue())) {
+        await input.fill("https://hooks.example.com/standly-check");
+      }
+    }
+    await addConnectorPanel.getByRole("button", { name: "Save connector" }).click();
+
+    // The same persistent live region switches to role="alert" / aria-live="assertive" with .callout-warn.
+    await expect(liveRegion).toBeVisible();
+    await expect(liveRegion).toHaveAttribute("role", "alert");
+    await expect(liveRegion).toHaveAttribute("aria-live", "assertive");
+    await expect(liveRegion).toHaveAttribute("aria-atomic", "true");
+    await expect(liveRegion).toHaveClass(/\bcallout-warn\b/);
+    await expect(liveRegion).toHaveText("Connector endpoint validation failed");
+
+    // Verify computed .callout-warn styles and WCAG AA text (>= 4.5:1) and border (>= 3:1) contrast.
+    const alertMetrics = await liveRegion.evaluate((el) => {
+      type RGBA = [number, number, number, number];
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      function effectiveBackground(node: Element | null): [number, number, number] {
+        const chain: RGBA[] = [];
+        let cur: Element | null = node;
+        while (cur) {
+          const bg = parseColor(getComputedStyle(cur).backgroundColor);
+          if (bg && bg[3] > 0) chain.push(bg);
+          if (bg && bg[3] >= 1) break;
+          cur = cur.parentElement;
+        }
+        let rgb: [number, number, number] = [255, 255, 255];
+        for (let i = chain.length - 1; i >= 0; i--) {
+          rgb = composite(chain[i], rgb);
+        }
+        return rgb;
+      }
+
+      const style = getComputedStyle(el);
+      const fg = parseColor(style.color)!;
+      const bg = effectiveBackground(el);
+      const parentBg = effectiveBackground(el.parentElement);
+      const border = parseColor(style.borderTopColor)!;
+      const textRatio = contrastRatio(composite(fg, bg), bg);
+      const borderRatio = contrastRatio(composite(border, parentBg), parentBg);
+
+      return {
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        borderLeftWidth: style.borderLeftWidth,
+        borderLeftStyle: style.borderLeftStyle,
+        borderRadius: style.borderRadius,
+        animationName: style.animationName,
+        backgroundColor: style.backgroundColor,
+        color: style.color,
+        textRatio: Number(textRatio.toFixed(2)),
+        borderRatio: Number(borderRatio.toFixed(2)),
+      };
+    });
+
+    expect(alertMetrics.borderTopWidth).toBe("1px");
+    expect(alertMetrics.borderTopStyle).toBe("solid");
+    expect(alertMetrics.borderLeftWidth).toBe("3px");
+    expect(alertMetrics.borderLeftStyle).toBe("solid");
+    expect(alertMetrics.borderRadius).toBe("12px");
+    expect(alertMetrics.animationName).toBe("none");
+    expect(alertMetrics.color).toBe("rgb(161, 79, 5)");
+    expect(alertMetrics.textRatio).toBeGreaterThanOrEqual(4.5);
+    expect(alertMetrics.borderRatio).toBeGreaterThanOrEqual(3);
+
+    // If the Plugins runtime is online, verify the persistent approval banner and button :focus-visible outline.
+    const pluginsSection = page.locator('section.panel[aria-label="Plugins runtime"]');
+    const escalationRow = pluginsSection.locator("li", { hasText: "blocker-escalation-relay" });
+    if ((await escalationRow.count()) > 0) {
+      await escalationRow.getByRole("button", { name: /Inspect|Selected/ }).click();
+      await pluginsSection.getByRole("button", { name: /Run blocker-escalation-relay/ }).click();
+
+      const approveBtn = pluginsSection.locator(".callout-warn button", {
+        hasText: "Approve & execute as signed-in lead",
+      });
+      await expect(approveBtn).toBeVisible({ timeout: 10000 });
+      await approveBtn.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(approveBtn).toBeFocused();
+
+      const focusOutline = await approveBtn.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return {
+          outlineStyle: s.outlineStyle,
+          outlineWidth: s.outlineWidth,
+          outlineOffset: s.outlineOffset,
+        };
+      });
+      expect(focusOutline.outlineStyle).toBe("solid");
+      expect(focusOutline.outlineWidth).toBe("2px");
+      expect(focusOutline.outlineOffset).toBe("2px");
+    }
+
+    // Verify clean axe-core scan on /integrations with .callout-warn visible.
+    const axeResult = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    const serious = axeResult.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+  });
 
   test("VoiceDeck accessible name, focus outline, and live region on /ask", async ({ page }) => {
     await page.goto("/ask");

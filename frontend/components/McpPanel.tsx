@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { McpInfo } from "@/lib/types";
+import StatusMessage from "./StatusMessage";
 import { Tag } from "./Tags";
 
 export default function McpPanel({ info }: { info: McpInfo }) {
@@ -101,7 +102,10 @@ export default function McpPanel({ info }: { info: McpInfo }) {
             </ul>
           ) : null}
 
-          {err ? <div className="callout-warn" role="alert">{err}</div> : null}
+          <StatusMessage
+            message={err ? { kind: "err", text: err } : null}
+            className="callout-warn"
+          />
 
           {rpcOutput ? (
             <div className="callout-dashed">
