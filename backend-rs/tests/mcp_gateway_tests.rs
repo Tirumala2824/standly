@@ -28,6 +28,7 @@ fn test_config(dir: &TempDir, ai_url: String, allowlist: Vec<String>) -> Config 
         ai_service_url: ai_url,
         internal_token: "test-int".into(),
         session_secret: "a".repeat(64),
+        connector_encryption_key: "c".repeat(64),
         bolna_webhook_secret: Some("wh-check-val-12345".into()),
         bolna_webhook_allowed_ips: vec![],
         bolna_api_key: None,

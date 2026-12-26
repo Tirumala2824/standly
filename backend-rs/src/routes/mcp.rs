@@ -13,8 +13,10 @@ use std::collections::HashMap;
 use std::time::Instant;
 use uuid::Uuid;
 
-use crate::auth::rbac::AuthUser;
-use crate::connectors::crypto::{decrypt_secrets, encrypt_secrets, mask_secrets, MASKED_SECRET};
+use crate::auth::rbac::ApiAuthUser;
+use crate::connectors::crypto::{
+    decrypt_secrets_with_fallback, encrypt_secrets, mask_secrets, MASKED_SECRET,
+};
 use crate::db::audit_log;
 use crate::error::{AppError, AppResult};
 use crate::mcp::protocol::DiscoverySnapshot;
@@ -126,7 +128,13 @@ async fn load_server_row(
     let args: Vec<String> = serde_json::from_str(&args_s).unwrap_or_default();
     let env_keys: Vec<String> = serde_json::from_str(&env_keys_s).unwrap_or_default();
     let headers: HashMap<String, String> = serde_json::from_str(&headers_s).unwrap_or_default();
-    let secrets = decrypt_secrets(&state.config.session_secret, &enc_s).unwrap_or_default();
+    let secrets = decrypt_secrets_with_fallback(
+        &state.config.connector_encryption_key,
+        Some(&state.config.session_secret),
+        &enc_s,
+    )
+    .map(|(s, _)| s)
+    .unwrap_or_default();
     let masked = mask_secrets(&secrets);
     let last_test_ok: Option<i64> = r.get("last_test_ok");
     let timeout_ms: i64 = r.get("timeout_ms");
@@ -370,7 +378,7 @@ async fn persist_discovery(
     Ok(())
 }
 
-async fn list_servers(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_servers(State(state): State<AppState>, ApiAuthUser(user): ApiAuthUser) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
     let rows = sqlx::query("SELECT id FROM mcp_servers ORDER BY created_at DESC")
         .fetch_all(&state.pool)
@@ -395,7 +403,7 @@ async fn list_servers(State(state): State<AppState>, user: AuthUser) -> AppResul
 
 async fn get_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
@@ -440,7 +448,8 @@ fn validate_server_fields(
             if !(u.starts_with("http://") || u.starts_with("https://")) {
                 return Err(AppError::Unprocessable(
                     "Streamable HTTP MCP server requires an http:// or https:// url".into(),
-                ));
+                )
+                .into());
             }
             Ok(())
         }
@@ -451,13 +460,14 @@ fn validate_server_fields(
         }
         other => Err(AppError::Unprocessable(format!(
             "Unsupported transport '{other}' (expected 'streamable_http' or 'stdio')"
-        ))),
+        ))
+        .into()),
     }
 }
 
 async fn create_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Json(body): Json<CreateServerIn>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
     user.require_permission("connectors:manage")?;
@@ -465,7 +475,8 @@ async fn create_server(
     if name.is_empty() {
         return Err(AppError::Unprocessable(
             "MCP server name is required".into(),
-        ));
+        )
+        .into());
     }
     let transport = body.transport.trim().to_lowercase();
     validate_server_fields(
@@ -490,7 +501,7 @@ async fn create_server(
         .require_approval_for_writes
         .unwrap_or(state.config.mcp_require_approval_writes);
 
-    let encrypted = encrypt_secrets(&state.config.session_secret, &body.secrets)
+    let encrypted = encrypt_secrets(&state.config.connector_encryption_key, &body.secrets)
         .map_err(|e| AppError::Internal(format!("secret encryption failed: {e}")))?;
     let id = format!("mcp-{}", &Uuid::new_v4().to_string()[..8]);
 
@@ -547,7 +558,7 @@ struct UpdateServerIn {
 
 async fn update_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
     Json(body): Json<UpdateServerIn>,
 ) -> AppResult<Json<Value>> {
@@ -599,7 +610,7 @@ async fn update_server(
         }
     }
 
-    let encrypted = encrypt_secrets(&state.config.session_secret, &existing_secrets)
+    let encrypted = encrypt_secrets(&state.config.connector_encryption_key, &existing_secrets)
         .map_err(|e| AppError::Internal(format!("secret encryption failed: {e}")))?;
 
     sqlx::query(
@@ -640,7 +651,7 @@ async fn update_server(
 
 async fn delete_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
@@ -649,7 +660,7 @@ async fn delete_server(
         .execute(&state.pool)
         .await?;
     if res.rows_affected() == 0 {
-        return Err(AppError::NotFound("MCP server not found".into()));
+        return Err(AppError::NotFound("MCP server not found".into()).into());
     }
     audit_log(
         &state.pool,
@@ -665,7 +676,7 @@ async fn delete_server(
 
 async fn test_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -739,7 +750,7 @@ async fn test_server(
 
 async fn refresh_server(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -790,7 +801,7 @@ struct UpdateToolPolicyIn {
 
 async fn update_tool_policy(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path((id, tool_name)): Path<(String, String)>,
     Json(body): Json<UpdateToolPolicyIn>,
 ) -> AppResult<Json<Value>> {
@@ -864,14 +875,14 @@ fn hash_arguments(args: &Value) -> String {
 
 async fn call_server_tool(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     headers: HeaderMap,
     Path((id, tool_name)): Path<(String, String)>,
     Json(body): Json<CallToolIn>,
 ) -> AppResult<Response> {
     let (server, runtime, _) = load_server_row(&state, &id).await?;
     if !server.enabled {
-        return Err(AppError::Conflict("MCP server is disabled".into()));
+        return Err(AppError::Conflict("MCP server is disabled".into()).into());
     }
     let tool = server
         .tools
@@ -896,7 +907,8 @@ async fn call_server_tool(
         return Err(AppError::Unprocessable(format!(
             "Tool argument schema validation failed: {}",
             errs.join("; ")
-        )));
+        ))
+        .into());
     }
 
     let invocation_id = body
@@ -989,12 +1001,14 @@ async fn call_server_tool(
                 {
                     return Err(AppError::Unprocessable(
                         "Approval action does not match this MCP tool call".into(),
-                    ));
+                    )
+                    .into());
                 }
                 if st != "approved" {
                     return Err(AppError::Conflict(format!(
                         "Approval action {action_id} is '{st}', not 'approved'"
-                    )));
+                    ))
+                    .into());
                 }
             }
         }
@@ -1097,7 +1111,7 @@ async fn call_server_tool(
 
 async fn cancel_invocation(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(invocation_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let signalled = state.mcp.cancel_invocation(&invocation_id);
@@ -1131,7 +1145,7 @@ async fn cancel_invocation(
 /// Standly session/Bearer auth, RBAC (`skills:run`), `X-Request-Id` propagation, and `audit_log`.
 async fn external_mcp_endpoint(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> AppResult<Response> {
