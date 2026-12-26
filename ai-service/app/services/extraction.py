@@ -134,8 +134,9 @@ def extract_rules(
     deps: list[str] = []
     uncertain: list[str] = []
 
+    matcher = people.PersonMatcher(names, aliases) if parts else None
     for s in parts:
-        mentions = people.resolve(s, names, speaker, aliases)
+        mentions = matcher.resolve(s, speaker) if matcher is not None else []
         blocking = is_blocker(s)
         past = bool(COMPLETE.search(s) or NOT_DONE.search(s) or PARTIAL.search(s))
         future = bool(PLAN.search(s))
@@ -257,13 +258,17 @@ def _enforce_dependency_rule(
     aliases: list[tuple[str, int, int | None]] | None = None,
 ) -> ExtractedUpdate:
     names, speaker = _people(known_names, ext.employee_name, roster)
+    matcher = people.PersonMatcher(names, aliases) if (ext.blockers or ext.dependencies) else None
     blocked_ids = {
-        m.employee_id for b in ext.blockers for m in people.resolve(b, names, speaker, aliases) if not m.ambiguous
+        m.employee_id
+        for b in ext.blockers
+        for m in (matcher.resolve(b, speaker) if matcher is not None else [])
+        if not m.ambiguous
     }
     kept: list[str] = []
     uncertain = list(ext.uncertain_dependencies)
     for dep in ext.dependencies:
-        mentions = people.resolve(dep, names, speaker, aliases)
+        mentions = matcher.resolve(dep, speaker) if matcher is not None else []
         resolved = [m for m in mentions if not m.ambiguous]
         if any(m.ambiguous for m in mentions):
             uncertain.append(f"{dep} (person is ambiguous)")
