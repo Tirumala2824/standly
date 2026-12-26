@@ -2852,3 +2852,299 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_employee_region_code_validation_self_service_and_regional_aggregation() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+
+    // 1. Default 34-employee IST seed has region_code = null everywhere and distinct_regions = 0.
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+    let emps_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(emps_res.status(), StatusCode::OK);
+    let emps_json = body_json(emps_res).await;
+    let emps = emps_json.as_array().expect("employees array");
+    assert!(!emps.is_empty());
+    assert!(
+        emps.iter().all(|e| e["region_code"].is_null()),
+        "seeded employees must default to null region_code (never inferred from timezone or phone)"
+    );
+
+    let report_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/reports/daily")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report_res.status(), StatusCode::OK);
+    let report_json = body_json(report_res).await;
+    assert_eq!(report_json["regional_activity"]["distinct_regions"], 0);
+    assert_eq!(
+        report_json["regional_activity"]["regions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        report_json["regional_activity"]["unassigned_employees"],
+        emps.len()
+    );
+
+    // 2. POST /api/employees accepts omitted region_code (null), valid ISO2/office codes, and rejects invalid codes.
+    let create_no_region = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "No Region Dev",
+                        "phone": "+919900001111",
+                        "role": "Backend Engineer (Core)"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_no_region.status(), StatusCode::CREATED);
+    let no_region_emp = body_json(create_no_region).await;
+    assert!(no_region_emp["region_code"].is_null());
+
+    let create_invalid = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Bad Region Dev",
+                        "phone": "+919900001112",
+                        "region_code": "Asia/Kolkata"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let create_us = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/employees")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Alice US",
+                        "phone": "+14155550101",
+                        "role": "Staff Engineer (Platform)",
+                        "consent": true,
+                        "region_code": "us-sfo"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_us.status(), StatusCode::CREATED);
+    let alice_emp = body_json(create_us).await;
+    assert_eq!(alice_emp["region_code"], "US-SFO");
+    let alice_id = alice_emp["id"].as_i64().unwrap();
+
+    // Only 1 distinct region so far -> distinct_regions == 1 (still gated off in UI).
+    let one_region_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/reports/daily")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let one_region_json = body_json(one_region_res).await;
+    assert_eq!(one_region_json["regional_activity"]["distinct_regions"], 1);
+
+    // 3. PATCH /api/employees/:id sets a second region on an existing seeded employee and rejects invalid codes.
+    let first_emp_id = emps[0]["id"].as_i64().unwrap();
+    let bad_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{first_emp_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "region_code": "ZZ" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_patch.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let good_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{first_emp_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "region_code": "in-blr" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(good_patch.status(), StatusCode::OK);
+    let patched_emp = body_json(good_patch).await;
+    assert_eq!(patched_emp["region_code"], "IN-BLR");
+
+    // Now 2 distinct regions exist -> distinct_regions == 2 with exact counts.
+    let two_regions_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/reports/daily")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let two_regions_json = body_json(two_regions_res).await;
+    assert_eq!(two_regions_json["regional_activity"]["distinct_regions"], 2);
+    let buckets = two_regions_json["regional_activity"]["regions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(buckets.len(), 2);
+    let codes: Vec<&str> = buckets
+        .iter()
+        .map(|b| b["region_code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"US-SFO"));
+    assert!(codes.contains(&"IN-BLR"));
+
+    // Clearing region_code via PATCH null works.
+    let clear_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{alice_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "region_code": null }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(clear_patch.status(), StatusCode::OK);
+    assert!(body_json(clear_patch).await["region_code"].is_null());
+
+    // 4. Engineer self-service /api/me and PATCH /api/me/region.
+    let (eng_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+    let me_before = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/me")
+                .header(header::AUTHORIZATION, format!("Bearer {eng_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_before.status(), StatusCode::OK);
+    assert!(body_json(me_before).await["employee"]["region_code"].is_null());
+
+    let me_set = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/me/region")
+                .header(header::AUTHORIZATION, format!("Bearer {eng_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "region_code": "gb" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_set.status(), StatusCode::OK);
+    assert_eq!(body_json(me_set).await["region_code"], "GB");
+
+    let me_after = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/me")
+                .header(header::AUTHORIZATION, format!("Bearer {eng_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(body_json(me_after).await["employee"]["region_code"], "GB");
+
+    // RBAC check: engineer only sees themselves in /api/reports/daily, so distinct_regions == 1 (never leaks other regions).
+    let eng_report = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/reports/daily")
+                .header(header::AUTHORIZATION, format!("Bearer {eng_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(eng_report.status(), StatusCode::OK);
+    let eng_report_json = body_json(eng_report).await;
+    assert_eq!(eng_report_json["regional_activity"]["distinct_regions"], 1);
+    assert_eq!(
+        eng_report_json["regional_activity"]["regions"][0]["region_code"],
+        "GB"
+    );
+
+    // 5. Re-running run_migrations is idempotent and preserves existing rows.
+    standly_storage::db::run_migrations(&state.pool)
+        .await
+        .expect("idempotent migrations");
+}

@@ -404,6 +404,7 @@ export interface components {
             calling_window_end?: string;
             timezone?: string;
             language?: string;
+            region_code?: string | null;
         };
         CreateRoleRequest: {
             id: string;
@@ -430,6 +431,7 @@ export interface components {
             recommended_actions: string[];
             insights: components["schemas"]["Insight"][];
             team: components["schemas"]["ReportTeamMember"][];
+            regional_activity: components["schemas"]["RegionalActivitySummary"];
         };
         DeletionRequestResponse: {
             status: string;
@@ -553,6 +555,7 @@ export interface components {
             calling_window_end: string;
             timezone: string;
             language: string;
+            region_code?: string | null;
             skip_date?: string | null;
             skipping_today: boolean;
             consent_updated_at?: string | null;
@@ -799,6 +802,25 @@ export interface components {
         RedactResponse: {
             redacted: string;
         };
+        RegionUpdateRequest: {
+            region_code?: string | null;
+        };
+        RegionUpdateResponse: {
+            region_code?: string | null;
+        };
+        RegionalActivityBucket: {
+            region_code: string;
+            employee_count: number;
+            eligible_count: number;
+            updates_today: number;
+            active_blockers: number;
+            blockers_today: number;
+        };
+        RegionalActivitySummary: {
+            distinct_regions: number;
+            unassigned_employees: number;
+            regions: components["schemas"]["RegionalActivityBucket"][];
+        };
         ReportEmployeeRef: {
             /** Format: int64 */
             employee_id: number;
@@ -909,6 +931,7 @@ export interface components {
             calling_window_end: string;
             timezone: string;
             language: string;
+            region_code?: string | null;
             skip_date?: string | null;
             skipping_today: boolean;
         };
@@ -1099,6 +1122,7 @@ export interface components {
             calling_window_end?: string | null;
             timezone?: string | null;
             language?: string | null;
+            region_code?: string | null;
             skip_date?: string | null;
         };
         UpdateRow: {

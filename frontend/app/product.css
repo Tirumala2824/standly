@@ -430,3 +430,232 @@ tbody td > a {
 
 /* Count badge on the active (raised) nav tab: keep 4.5:1. */
 .nav-tab.active .nav-count { color: var(--ink-2); }
+
+/* ---- Engineer self-service region preference ---------------------- */
+.region-pref-form {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.region-pref-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.region-pref-controls input {
+  width: 220px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 13px/18px var(--f-mono);
+}
+
+/* ---- Regional choropleth (dark-slate WCAG AA, five-step viridis) --- */
+.regional-choropleth {
+  margin-top: var(--sp-5);
+  padding: 20px 22px;
+  border-radius: var(--r-panel);
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.choropleth-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-4);
+}
+.choropleth-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+.choropleth-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: #cbd5e1;
+}
+.choropleth-metrics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.choropleth-metric-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--r-control);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: #1e293b;
+  color: #e2e8f0;
+  font: 500 12px/18px var(--f-body);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.choropleth-metric-btn:hover {
+  background: #334155;
+  border-color: rgba(248, 250, 252, 0.5);
+}
+.choropleth-metric-btn.active {
+  background: #fde725;
+  color: #0f172a;
+  border-color: #fde725;
+  font-weight: 600;
+}
+.choropleth-metric-btn:focus-visible {
+  outline: 2px solid #fde725;
+  outline-offset: 2px;
+}
+.choropleth-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 10px;
+}
+.choropleth-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 86px;
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+  border: 1px solid transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.choropleth-cell:hover {
+  transform: translateY(-1px);
+}
+.choropleth-cell.is-active {
+  box-shadow: 0 0 0 2px #0f172a, 0 0 0 4px #f8fafc;
+}
+.choropleth-cell:focus-visible {
+  outline: 2px solid #fde725;
+  outline-offset: 3px;
+}
+.choropleth-cell-code {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.choropleth-cell-val {
+  font-size: 24px;
+  line-height: 28px;
+  font-weight: 600;
+}
+.choropleth-cell-name {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+.choropleth-footer {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid rgba(148, 163, 184, 0.24);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+.choropleth-tooltip {
+  flex: 1 1 320px;
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+  background: #1e293b;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.choropleth-tooltip-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.choropleth-tooltip-code {
+  padding: 2px 6px;
+  border-radius: var(--r-tag);
+  background: #0f172a;
+  color: #fde725;
+  font-size: 12px;
+  font-weight: 600;
+}
+.choropleth-tooltip-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+.choropleth-tooltip-stats {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+}
+.choropleth-tooltip-stats dt {
+  font-size: 11px;
+  line-height: 16px;
+  color: #cbd5e1;
+}
+.choropleth-tooltip-stats dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: #f8fafc;
+  font-weight: 500;
+}
+.choropleth-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.choropleth-legend-label {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.choropleth-legend-swatches {
+  display: inline-flex;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid rgba(248, 250, 252, 0.24);
+}
+.choropleth-legend-swatch {
+  width: 24px;
+  height: 12px;
+  display: block;
+}
+.choropleth-footnote {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: #cbd5e1;
+}
+.choropleth-footnote code {
+  background: #1e293b;
+  color: #f8fafc;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choropleth-cell,
+  .choropleth-metric-btn {
+    transition: none;
+  }
+  .choropleth-cell:hover {
+    transform: none;
+  }
+}
+

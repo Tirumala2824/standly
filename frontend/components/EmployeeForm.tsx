@@ -3,9 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
+import { COMMON_REGION_OPTIONS } from "@/lib/regions";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
-type EmployeeField = "name" | "phone" | "role" | "start" | "end";
+type EmployeeField = "name" | "phone" | "role" | "region_code" | "start" | "end";
 
 function inferEmployeeErrorFields(text: string): Set<EmployeeField> {
   const lower = text.toLowerCase();
@@ -13,6 +14,7 @@ function inferEmployeeErrorFields(text: string): Set<EmployeeField> {
   if (lower.includes("name")) fields.add("name");
   if (lower.includes("phone")) fields.add("phone");
   if (lower.includes("role")) fields.add("role");
+  if (lower.includes("region")) fields.add("region_code");
   if (lower.includes("window") || lower.includes("start") || lower.includes("end") || lower.includes("time")) {
     fields.add("start");
     fields.add("end");
@@ -27,6 +29,7 @@ function inferEmployeeErrorFields(text: string): Set<EmployeeField> {
 export default function EmployeeForm() {
   const router = useRouter();
   const statusId = useId();
+  const regionListId = useId();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<StatusMessageValue | null>(null);
   const [invalidFields, setInvalidFields] = useState<Set<EmployeeField>>(() => new Set());
@@ -44,10 +47,12 @@ export default function EmployeeForm() {
     e.preventDefault();
     const form = e.currentTarget;
     const f = new FormData(form);
+    const regionRaw = String(f.get("region_code") ?? "").trim().toUpperCase();
     const body = {
       name: String(f.get("name") ?? "").trim(),
       phone: String(f.get("phone") ?? "").trim(),
       role: String(f.get("role") ?? "").trim() || null,
+      region_code: regionRaw || null,
       consent: f.get("consent") === "on",
       calling_window_start: String(f.get("start") || "10:00"),
       calling_window_end: String(f.get("end") || "18:00"),
@@ -113,6 +118,24 @@ export default function EmployeeForm() {
           onChange={() => clearFieldError("role")}
           {...fieldErrorProps("role")}
         />
+      </label>
+      <label className="field-label">
+        Region code (optional)
+        <input
+          name="region_code"
+          list={regionListId}
+          placeholder="e.g. IN, US, GB-LON"
+          autoComplete="off"
+          onChange={() => clearFieldError("region_code")}
+          {...fieldErrorProps("region_code")}
+        />
+        <datalist id={regionListId}>
+          {COMMON_REGION_OPTIONS.map((opt) => (
+            <option key={opt.code} value={opt.code}>
+              {opt.label}
+            </option>
+          ))}
+        </datalist>
       </label>
       <label className="field-label">
         Window start

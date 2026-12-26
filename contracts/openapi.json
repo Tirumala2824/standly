@@ -1656,6 +1656,12 @@
           },
           "language": {
             "type": "string"
+          },
+          "region_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1716,7 +1722,8 @@
           "key_insights",
           "recommended_actions",
           "insights",
-          "team"
+          "team",
+          "regional_activity"
         ],
         "properties": {
           "date": {
@@ -1775,6 +1782,9 @@
             "items": {
               "$ref": "#/components/schemas/ReportTeamMember"
             }
+          },
+          "regional_activity": {
+            "$ref": "#/components/schemas/RegionalActivitySummary"
           }
         }
       },
@@ -2307,6 +2317,12 @@
           },
           "language": {
             "type": "string"
+          },
+          "region_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "skip_date": {
             "type": [
@@ -3368,6 +3384,88 @@
           }
         }
       },
+      "RegionUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "region_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RegionUpdateResponse": {
+        "type": "object",
+        "properties": {
+          "region_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RegionalActivityBucket": {
+        "type": "object",
+        "required": [
+          "region_code",
+          "employee_count",
+          "eligible_count",
+          "updates_today",
+          "active_blockers",
+          "blockers_today"
+        ],
+        "properties": {
+          "region_code": {
+            "type": "string"
+          },
+          "employee_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eligible_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updates_today": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_blockers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blockers_today": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RegionalActivitySummary": {
+        "type": "object",
+        "required": [
+          "distinct_regions",
+          "unassigned_employees",
+          "regions"
+        ],
+        "properties": {
+          "distinct_regions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unassigned_employees": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegionalActivityBucket"
+            }
+          }
+        }
+      },
       "ReportEmployeeRef": {
         "type": "object",
         "required": [
@@ -3842,6 +3940,12 @@
           },
           "language": {
             "type": "string"
+          },
+          "region_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "skip_date": {
             "type": [
@@ -4618,6 +4722,12 @@
             ]
           },
           "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region_code": {
             "type": [
               "string",
               "null"
