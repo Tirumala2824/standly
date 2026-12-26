@@ -14,3 +14,23 @@ updates:
     directory: "/backend-rs"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/backend-rs"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/ai-service"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

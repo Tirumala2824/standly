@@ -2,11 +2,11 @@
 
 FROM rust:1-bookworm AS builder
 WORKDIR /build
-COPY backend-rs/Cargo.toml backend-rs/Cargo.lock* ./
+COPY backend-rs/Cargo.toml backend-rs/Cargo.lock ./
 COPY backend-rs/crates ./crates
 COPY backend-rs/migrations ./migrations
 COPY backend-rs/src ./src
-RUN cargo build --release --bin standly-api --locked 2>/dev/null || cargo build --release --bin standly-api
+RUN cargo build --release --bin standly-api --locked
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \

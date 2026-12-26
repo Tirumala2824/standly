@@ -1,5 +1,6 @@
 services:
   ai-service:
+    image: standly-ai-service:local
     build:
       context: .
       dockerfile: ai-service/Dockerfile
@@ -17,6 +18,18 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     expose:
       - "8001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health"]
       interval: 15s
@@ -25,11 +38,14 @@ services:
     restart: unless-stopped
 
   backend-rs:
+    image: standly-backend-rs:local
     build:
       context: .
       dockerfile: backend-rs/Dockerfile
     environment:
       STANDLY_MODE: ${STANDLY_MODE:-demo}
+      STANDLY_DEMO_NOW: ${STANDLY_DEMO_NOW:-}
+      STANDLY_LOGIN_RATE_LIMIT: ${STANDLY_LOGIN_RATE_LIMIT:-20}
       STANDLY_BIND_ADDR: 0.0.0.0:8000
       STANDLY_DB_PATH: /app/data/standly.db
       STANDLY_SEEDS_DIR: /app/seeds
@@ -43,10 +59,22 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       STANDLY_PROXY_HOPS: ${STANDLY_PROXY_HOPS:-0}
       RUST_LOG: ${RUST_LOG:-info,standly_api=info}
-    ports:
-      - "${API_PORT:-8000}:8000"
+    expose:
+      - "8000"
     volumes:
       - standly_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     depends_on:
       ai-service:
         condition: service_healthy
@@ -58,6 +86,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    image: standly-frontend:local
     build:
       context: .
       dockerfile: frontend/Dockerfile
@@ -65,6 +94,18 @@ services:
       STANDLY_API_URL: ${STANDLY_API_URL:-http://backend-rs:8000}
     ports:
       - "${WEB_PORT:-3000}:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     depends_on:
       backend-rs:
         condition: service_healthy
