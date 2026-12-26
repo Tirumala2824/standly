@@ -253,14 +253,18 @@
 .g-node[data-hot="true"] rect { stroke: var(--neg); stroke-width: 1.5; }
 .g-col-label { font: 500 11px var(--f-mono); fill: var(--muted); }
 .g-edge { fill: none; stroke: var(--ink-2); stroke-width: 1.25; cursor: pointer; }
-.g-edge[data-mutual="true"] { stroke: var(--neg); stroke-width: 2; opacity: 0.95; }
+.g-edge[data-mutual="true"] { stroke: var(--neg); stroke-width: 2; stroke-dasharray: 6 3; opacity: 0.95; }
 .g-edge[data-active="true"] { opacity: 1; stroke-width: 2.5; }
-.g-edge-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
+.g-edge-hit { fill: none; stroke: transparent; stroke-width: 24; cursor: pointer; }
+.g-edge-group:focus-visible { outline: none; }
+.g-edge-group:focus-visible .g-edge { stroke: var(--ink); stroke-width: 3.5; opacity: 1; filter: drop-shadow(0 0 3px var(--ink)); }
+.g-edge-group:focus-visible .g-edge[data-mutual="true"] { stroke: var(--neg); filter: drop-shadow(0 0 3px var(--neg)); }
 .graph-side { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); padding: 16px; font-size: 13px; }
 .graph-side h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
 .edge-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; }
 .edge-list button {
   width: 100%;
+  min-height: 24px;
   text-align: left;
   padding: 6px 8px;
   border: 1px solid transparent;
@@ -274,7 +278,7 @@
 .edge-list button:hover, .edge-list button[aria-pressed="true"] { background: var(--raised); border-color: var(--line); }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
 .legend i { display: inline-block; width: 18px; height: 2px; vertical-align: middle; margin-right: 6px; background: var(--ink-2); }
-.legend i.mutual { background: var(--neg); height: 3px; }
+.legend i.mutual { background: transparent; height: 0; border-top: 3px dashed var(--neg); }
 
 /* ---- Call ops ----------------------------------------------------- */
 .source-badge {
