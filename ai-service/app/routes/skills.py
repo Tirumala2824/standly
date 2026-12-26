@@ -57,7 +57,7 @@ def _enforce_skill_permissions(actor: ActorContext | None, required_permissions:
 
 
 @router.get("", response_model=list[SkillMetadata])
-def list_skills(
+async def list_skills(
     _actor: ActorContext | None = Depends(verify_actor_context),  # noqa: B008
     skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
 ) -> list[SkillMetadata]:
@@ -65,7 +65,7 @@ def list_skills(
 
 
 @router.get("/{skill_id}", response_model=SkillMetadata)
-def describe_skill(
+async def describe_skill(
     skill_id: str,
     _actor: ActorContext | None = Depends(verify_actor_context),  # noqa: B008
     skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
@@ -90,7 +90,7 @@ async def skill_health(
 
 
 @router.post("/{skill_id}/enable", response_model=SkillMetadata)
-def enable_skill(
+async def enable_skill(
     skill_id: str,
     skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
 ) -> SkillMetadata:
@@ -102,7 +102,7 @@ def enable_skill(
 
 
 @router.post("/{skill_id}/disable", response_model=SkillMetadata)
-def disable_skill(
+async def disable_skill(
     skill_id: str,
     skill_registry: SkillRegistry = Depends(_get_registry),  # noqa: B008
 ) -> SkillMetadata:

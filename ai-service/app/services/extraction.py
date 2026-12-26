@@ -5,10 +5,11 @@ Enforces rule 2: a dependency on a teammate must be backed by a blocker naming t
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 
 from pydantic import ValidationError
@@ -60,6 +61,7 @@ SUBJECT_TAIL = re.compile(
 )
 
 LLMFn = Callable[[str, str], str]
+AsyncLLMFn = Callable[[str, str], Awaitable[str]]
 
 
 def user_text(transcript: str) -> str:
@@ -298,6 +300,43 @@ def extract_update(
     if llm is not None:
         try:
             raw = llm(transcript, employee_name)
+            ext = ExtractedUpdate.model_validate(json.loads(raw))
+            return _enforce_dependency_rule(ext, known_names, roster, aliases), "llm"
+        except ProviderError as exc:
+            logger.warning("llm extraction failed, falling back to rules reason=%s", str(exc))
+        except json.JSONDecodeError:
+            logger.warning("llm extraction failed, falling back to rules reason=invalid_json")
+        except ValidationError:
+            logger.warning("llm extraction failed, falling back to rules reason=schema_validation_failed")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "llm extraction failed, falling back to rules reason=%s",
+                type(exc).__name__,
+            )
+    return extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today), "rules"
+
+
+async def extract_update_async(
+    transcript: str,
+    employee_name: str,
+    known_names: list[str],
+    llm: AsyncLLMFn | LLMFn | None = None,
+    structured: dict | None = None,
+    *,
+    roster: dict[int, str] | None = None,
+    aliases: list[tuple[str, int, int | None]] | None = None,
+    today: str | None = None,
+) -> tuple[ExtractedUpdate, str]:
+    if structured:
+        try:
+            ext = ExtractedUpdate.model_validate({**structured, "employee_name": employee_name})
+            return _enforce_dependency_rule(ext, known_names, roster, aliases), "bolna"
+        except ValueError:
+            pass
+    if llm is not None:
+        try:
+            raw_or_awaitable = llm(transcript, employee_name)
+            raw = await raw_or_awaitable if inspect.isawaitable(raw_or_awaitable) else raw_or_awaitable
             ext = ExtractedUpdate.model_validate(json.loads(raw))
             return _enforce_dependency_rule(ext, known_names, roster, aliases), "llm"
         except ProviderError as exc:

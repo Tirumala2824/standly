@@ -65,7 +65,7 @@ class StandupExtractionSkill(Skill):
             },
         )
 
-    def execute(self, payload: dict[str, Any], config: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def execute(self, payload: dict[str, Any], config: dict[str, Any] | None = None) -> dict[str, Any]:
         transcript = payload.get("transcript")
         employee_name = payload.get("employee_name")
         if not isinstance(transcript, str) or not isinstance(employee_name, str) or not employee_name.strip():
@@ -85,7 +85,7 @@ class StandupExtractionSkill(Skill):
         structured = extraction.from_bolna(payload.get("extracted_data"), category=category)
         today = payload.get("today")
         llm = build_llm_fn(settings, known_names=known_names, today=today)
-        ext, method = extraction.extract_update(
+        ext, method = await extraction.extract_update_async(
             redacted,
             employee_name.strip(),
             known_names,

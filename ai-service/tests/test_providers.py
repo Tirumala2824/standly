@@ -1,8 +1,10 @@
 """Unit and integration tests for ModelProvider protocol, ProviderRegistry, and adapters."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -18,6 +20,7 @@ from app.providers import (
     ProviderRegistry,
     build_llm_fn,
     build_system_prompt,
+    get_shared_http_client,
     registry,
 )
 from app.services import extraction
@@ -192,7 +195,14 @@ def test_system_prompt_has_no_performance_or_discipline_language() -> None:
 def test_openai_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
 
-    def fake_post(url: str, *, headers: dict[str, str], json: dict[str, Any], timeout: float) -> httpx.Response:
+    async def fake_post(
+        self: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json
@@ -203,7 +213,7 @@ def test_openai_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytes
             url=url,
         )
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     settings = Settings(
         mode="local",
@@ -216,12 +226,14 @@ def test_openai_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytes
     llm = build_llm_fn(settings, known_names=["Priya Nair", "Arjun Verma"], today="2026-12-18")
     assert llm is not None
 
-    ext, method = extraction.extract_update(
-        "I finished the login page. Waiting on Priya Nair for frontend API requirements.",
-        "Rahul Mehta",
-        ["Priya Nair", "Arjun Verma"],
-        llm=llm,
-        today="2026-12-18",
+    ext, method = asyncio.run(
+        extraction.extract_update_async(
+            "I finished the login page. Waiting on Priya Nair for frontend API requirements.",
+            "Rahul Mehta",
+            ["Priya Nair", "Arjun Verma"],
+            llm=llm,
+            today="2026-12-18",
+        )
     )
     assert method == "llm"
     assert captured["url"] == "https://proxy.example/v1/chat/completions"
@@ -239,7 +251,14 @@ def test_openai_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytes
 def test_gemini_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
 
-    def fake_post(url: str, *, headers: dict[str, str], json: dict[str, Any], timeout: float) -> httpx.Response:
+    async def fake_post(
+        self: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json
@@ -250,7 +269,7 @@ def test_gemini_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytes
             url=url,
         )
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     settings = Settings(
         mode="local",
@@ -262,12 +281,14 @@ def test_gemini_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytes
     llm = build_llm_fn(settings, known_names=["Priya Nair", "Arjun Verma"], today="2026-12-18")
     assert llm is not None
 
-    ext, method = extraction.extract_update(
-        "I finished the login page. Waiting on Priya Nair for frontend API requirements.",
-        "Rahul Mehta",
-        ["Priya Nair", "Arjun Verma"],
-        llm=llm,
-        today="2026-12-18",
+    ext, method = asyncio.run(
+        extraction.extract_update_async(
+            "I finished the login page. Waiting on Priya Nair for frontend API requirements.",
+            "Rahul Mehta",
+            ["Priya Nair", "Arjun Verma"],
+            llm=llm,
+            today="2026-12-18",
+        )
     )
     assert method == "llm"
     assert captured["url"].endswith("/models/gemini-2.0-flash:generateContent")
@@ -281,7 +302,14 @@ def test_gemini_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytes
 def test_anthropic_adapter_extracts_and_enforces_dependency_rule(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
 
-    def fake_post(url: str, *, headers: dict[str, str], json: dict[str, Any], timeout: float) -> httpx.Response:
+    async def fake_post(
+        self: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json
@@ -292,7 +320,7 @@ def test_anthropic_adapter_extracts_and_enforces_dependency_rule(monkeypatch: py
             url=url,
         )
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     settings = Settings(
         mode="local",
@@ -304,12 +332,14 @@ def test_anthropic_adapter_extracts_and_enforces_dependency_rule(monkeypatch: py
     llm = build_llm_fn(settings, known_names=["Priya Nair", "Arjun Verma"], today="2026-12-18")
     assert llm is not None
 
-    ext, method = extraction.extract_update(
-        "I finished the login page. Waiting on Priya Nair for frontend API requirements.",
-        "Rahul Mehta",
-        ["Priya Nair", "Arjun Verma"],
-        llm=llm,
-        today="2026-12-18",
+    ext, method = asyncio.run(
+        extraction.extract_update_async(
+            "I finished the login page. Waiting on Priya Nair for frontend API requirements.",
+            "Rahul Mehta",
+            ["Priya Nair", "Arjun Verma"],
+            llm=llm,
+            today="2026-12-18",
+        )
     )
     assert method == "llm"
     assert captured["url"].endswith("/messages")
@@ -345,7 +375,7 @@ def test_provider_failures_fall_back_to_rules_with_sanitized_logs(
     secret_key = "k-secret"
     secret_phrase = "CONFIDENTIAL_TRANSCRIPT_SNIPPET"
 
-    def fake_post(url: str, **kwargs: Any) -> httpx.Response:
+    async def fake_post(self: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
         if failure_mode == "timeout":
             raise httpx.ReadTimeout("timed out")
         if failure_mode == "http_429":
@@ -378,18 +408,20 @@ def test_provider_failures_fall_back_to_rules_with_sanitized_logs(
             url=url,
         )
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     settings = Settings(mode="local", llm_provider="openai", llm_api_key=secret_key)
     llm = build_llm_fn(settings, known_names=["Priya Nair"])
     assert llm is not None
 
     with caplog.at_level(logging.WARNING, logger="standly.ai.extraction"):
-        ext, method = extraction.extract_update(
-            f"I finished the login page. {secret_phrase}. Blocked waiting on Priya Nair.",
-            "Rahul Mehta",
-            ["Priya Nair"],
-            llm=llm,
+        ext, method = asyncio.run(
+            extraction.extract_update_async(
+                f"I finished the login page. {secret_phrase}. Blocked waiting on Priya Nair.",
+                "Rahul Mehta",
+                ["Priya Nair"],
+                llm=llm,
+            )
         )
 
     assert method == "rules"
@@ -410,7 +442,14 @@ def test_intelligence_extract_and_skill_use_configured_provider_with_redacted_tr
 ) -> None:
     seen_bodies: list[str] = []
 
-    def fake_post(url: str, *, headers: dict[str, str], json: dict[str, Any], timeout: float) -> httpx.Response:
+    async def fake_post(
+        self: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
         seen_bodies.append(str(json))
         return _mock_response(
             200,
@@ -418,7 +457,7 @@ def test_intelligence_extract_and_skill_use_configured_provider_with_redacted_tr
             url=url,
         )
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
 
@@ -475,10 +514,10 @@ def test_intelligence_extract_and_skill_use_configured_provider_with_redacted_tr
 
 
 def test_demo_mode_routes_never_make_outbound_http_calls(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail_if_called(*args: Any, **kwargs: Any) -> httpx.Response:
+    async def fail_if_called(*args: Any, **kwargs: Any) -> httpx.Response:
         raise AssertionError("demo mode must never make outbound HTTP requests")
 
-    monkeypatch.setattr(httpx, "post", fail_if_called)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fail_if_called)
     monkeypatch.setenv("STANDLY_MODE", "demo")
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
@@ -511,10 +550,10 @@ def test_demo_mode_routes_never_make_outbound_http_calls(monkeypatch: pytest.Mon
 
 
 def test_route_returns_200_and_rules_fallback_on_provider_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(*args: Any, **kwargs: Any) -> httpx.Response:
+    async def boom(*args: Any, **kwargs: Any) -> httpx.Response:
         raise httpx.ConnectError("upstream unreachable")
 
-    monkeypatch.setattr(httpx, "post", boom)
+    monkeypatch.setattr(httpx.AsyncClient, "post", boom)
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
 
@@ -531,3 +570,236 @@ def test_route_returns_200_and_rules_fallback_on_provider_error(monkeypatch: pyt
     body = resp.json()
     assert body["method"] == "rules"
     assert any("Priya Nair" in d for d in body["update"]["dependencies"])
+
+
+# ---------------------------------------------------------------------------
+# AsyncClient pooling, lifespan lifecycle, and non-blocking concurrency tests
+# ---------------------------------------------------------------------------
+
+
+def test_lifespan_shares_pooled_async_client_and_closes_on_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen_clients: list[httpx.AsyncClient] = []
+
+    async def fake_post(
+        self: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
+        seen_clients.append(self)
+        return _mock_response(
+            200,
+            {"choices": [{"message": {"content": _valid_extracted_json()}}]},
+            url=url,
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
+
+    app = create_app()
+    assert app.state.llm_http_client is None
+
+    with TestClient(app) as tc:
+        lifespan_client = app.state.llm_http_client
+        assert isinstance(lifespan_client, httpx.AsyncClient)
+        assert not lifespan_client.is_closed
+        assert get_shared_http_client() is lifespan_client
+
+        for _ in range(3):
+            r = tc.post(
+                "/internal/intelligence/extract",
+                headers=_headers(),
+                json={
+                    "transcript": "I finished the login page. Waiting on Priya Nair.",
+                    "employee_name": "Rahul Mehta",
+                    "known_names": ["Priya Nair"],
+                },
+            )
+            assert r.status_code == 200
+            assert r.json()["method"] == "llm"
+
+        r_skill = tc.post(
+            "/internal/skills/standup-extraction/execute",
+            headers=_headers(),
+            json={
+                "input": {
+                    "transcript": "I finished the login page. Waiting on Priya Nair.",
+                    "employee_name": "Rahul Mehta",
+                    "known_names": ["Priya Nair"],
+                }
+            },
+        )
+        assert r_skill.status_code == 200
+        assert r_skill.json()["output"]["method"] == "llm"
+
+    assert len(seen_clients) == 4
+    assert all(c is lifespan_client for c in seen_clients)
+    assert lifespan_client.is_closed
+    assert app.state.llm_http_client is None
+    assert get_shared_http_client() is None
+
+
+def test_provider_without_lifespan_uses_transient_client_and_closes_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_clients: list[httpx.AsyncClient] = []
+
+    async def fake_post(
+        self: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
+        seen_clients.append(self)
+        return _mock_response(
+            200,
+            {"choices": [{"message": {"content": _valid_extracted_json()}}]},
+            url=url,
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    assert get_shared_http_client() is None
+
+    settings = Settings(mode="local", llm_provider="openai", llm_api_key="oa-key")
+    provider = registry.get("openai")
+    result = asyncio.run(provider.extract_json("Finished login page.", "Rahul Mehta", settings))
+    assert result is not None
+    assert len(seen_clients) == 1
+    assert seen_clients[0].is_closed
+
+
+def test_pooled_async_client_reuses_single_tcp_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    response_body = json.dumps(
+        {"choices": [{"message": {"content": _valid_extracted_json()}}]}
+    ).encode("utf-8")
+    http_reply = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: application/json\r\n"
+        b"Connection: keep-alive\r\n"
+        + f"Content-Length: {len(response_body)}\r\n\r\n".encode("ascii")
+        + response_body
+    )
+
+    async def _run() -> int:
+        connections_opened = 0
+
+        async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            nonlocal connections_opened
+            connections_opened += 1
+            try:
+                while True:
+                    header_bytes = await reader.readuntil(b"\r\n\r\n")
+                    content_length = 0
+                    for line in header_bytes.decode("latin1").split("\r\n"):
+                        if line.lower().startswith("content-length:"):
+                            content_length = int(line.split(":", 1)[1].strip())
+                    if content_length:
+                        await reader.readexactly(content_length)
+                    writer.write(http_reply)
+                    await writer.drain()
+            except (asyncio.IncompleteReadError, ConnectionResetError):
+                pass
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(handle_client, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("LLM_PROVIDER", "openai")
+        monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
+        monkeypatch.setenv("LLM_BASE_URL", f"http://127.0.0.1:{port}/v1")
+
+        app = create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as api_client:
+                for _ in range(20):
+                    resp = await api_client.post(
+                        "/internal/intelligence/extract",
+                        headers=_headers(),
+                        json={
+                            "transcript": "I finished the login page. Waiting on Priya Nair.",
+                            "employee_name": "Rahul Mehta",
+                            "known_names": ["Priya Nair"],
+                        },
+                    )
+                    assert resp.status_code == 200
+                    assert resp.json()["method"] == "llm"
+
+        server.close()
+        await server.wait_closed()
+        return connections_opened
+
+    assert asyncio.run(_run()) == 1
+
+
+def test_health_does_not_stall_during_concurrent_llm_extractions(monkeypatch: pytest.MonkeyPatch) -> None:
+    in_flight = 0
+    max_in_flight = 0
+
+    async def slow_post(
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            await asyncio.sleep(0.3)
+            return _mock_response(
+                200,
+                {"choices": [{"message": {"content": _valid_extracted_json()}}]},
+                url=url,
+            )
+        finally:
+            in_flight -= 1
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
+
+    async def _run() -> tuple[list[int], list[float], int]:
+        app = create_app()
+        async with app.router.lifespan_context(app):
+            monkeypatch.setattr(app.state.llm_http_client, "post", slow_post)
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as api_client:
+                extract_tasks = [
+                    asyncio.create_task(
+                        api_client.post(
+                            "/internal/intelligence/extract",
+                            headers=_headers(),
+                            json={
+                                "transcript": "I finished the login page. Waiting on Priya Nair.",
+                                "employee_name": "Rahul Mehta",
+                                "known_names": ["Priya Nair"],
+                            },
+                        )
+                    )
+                    for _ in range(45)
+                ]
+                # Wait briefly so all 45 extractions are actively in flight.
+                await asyncio.sleep(0.05)
+                health_latencies_ms: list[float] = []
+                for _ in range(5):
+                    t0 = time.perf_counter()
+                    h = await api_client.get("/health")
+                    health_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+                    assert h.status_code == 200
+                    assert h.json()["status"] == "ok"
+
+                responses = await asyncio.gather(*extract_tasks)
+                assert all(r.status_code == 200 and r.json()["method"] == "llm" for r in responses)
+                return [r.status_code for r in responses], health_latencies_ms, max_in_flight
+
+    statuses, health_ms, peak_concurrency = asyncio.run(_run())
+    assert len(statuses) == 45
+    assert peak_concurrency == 45
+    assert max(health_ms) < 50.0
