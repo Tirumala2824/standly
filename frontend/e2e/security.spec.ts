@@ -1,11 +1,24 @@
 import { expect, test } from "@playwright/test";
 
-const CORE_ROUTES = ["/", "/brief", "/review", "/dependencies", "/commitments", "/calls", "/team"];
+const VERDO_ROUTES = [
+  "/",
+  "/inventories",
+  "/batches",
+  "/orders",
+  "/retirements",
+  "/mrv",
+  "/partners",
+  "/approvals",
+  "/evidence/EV-101",
+  "/audit",
+  "/ask",
+];
 
-test.describe("security headers, redirect validation, and CSP", () => {
-  test("home and login responses include security headers and omit X-Powered-By", async ({ request }) => {
-    for (const path of ["/", "/login"]) {
+test.describe("security headers and CSP", () => {
+  test("Verdo routes include security headers and omit X-Powered-By", async ({ request }) => {
+    for (const path of ["/", "/approvals", "/evidence/EV-101"]) {
       const res = await request.get(path, { maxRedirects: 0 });
+      expect(res.status(), `expected 200 on ${path}`).toBe(200);
       const headers = res.headers();
       expect(headers["x-frame-options"]).toBe("DENY");
       expect(headers["x-content-type-options"]).toBe("nosniff");
@@ -22,40 +35,7 @@ test.describe("security headers, redirect validation, and CSP", () => {
     }
   });
 
-  test("unauthenticated login rejects unsafe next targets and preserves safe internal paths", async ({ page }) => {
-    await page.goto("/login?next=//example.com");
-    await page.getByRole("button", { name: /Vikramaditya Bose/ }).click();
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.waitForURL((u) => !u.pathname.startsWith("/login"));
-    expect(new URL(page.url()).pathname).toBe("/");
-
-    await page.context().clearCookies();
-
-    await page.goto("/login?next=%2Fbrief%3Fdate%3D2026-12-18");
-    await page.getByRole("button", { name: /Vikramaditya Bose/ }).click();
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.waitForURL((u) => u.pathname === "/brief");
-    const dest = new URL(page.url());
-    expect(dest.pathname).toBe("/brief");
-    expect(dest.searchParams.get("date")).toBe("2026-12-18");
-  });
-
-  test("authenticated user requesting /login with unsafe next redirects to /", async ({ page, baseURL }) => {
-    await page.goto("/login");
-    await page.getByRole("button", { name: /Vikramaditya Bose/ }).click();
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.waitForURL((u) => !u.pathname.startsWith("/login"));
-
-    const expectedOrigin = new URL(baseURL ?? "http://localhost:3010").origin;
-    for (const unsafe of ["//example.com", "/\\example.com", "https://example.com"]) {
-      await page.goto(`/login?next=${encodeURIComponent(unsafe)}`);
-      await page.waitForURL((u) => !u.pathname.startsWith("/login"));
-      expect(new URL(page.url()).origin).toBe(expectedOrigin);
-      expect(new URL(page.url()).pathname).toBe("/");
-    }
-  });
-
-  test("core routes load with zero CSP console violations", async ({ page }) => {
+  test("all Verdo routes load with zero CSP console violations", async ({ page }) => {
     const cspErrors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error" && /content security policy/i.test(msg.text())) {
@@ -68,12 +48,7 @@ test.describe("security headers, redirect validation, and CSP", () => {
       }
     });
 
-    await page.goto("/login");
-    await page.getByRole("button", { name: /Vikramaditya Bose/ }).click();
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.waitForURL((u) => !u.pathname.startsWith("/login"));
-
-    for (const route of CORE_ROUTES) {
+    for (const route of VERDO_ROUTES) {
       await page.goto(route);
       await page.waitForLoadState("networkidle");
     }

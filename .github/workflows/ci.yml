@@ -120,7 +120,7 @@ jobs:
           bash demo/run-demo.sh frontend > frontend.log 2>&1 &
           ready=0
           for i in $(seq 1 90); do
-            if curl -sf http://localhost:3010/login > /dev/null && curl -sf http://localhost:8010/api/ready > /dev/null; then
+            if curl -sf http://localhost:3010/ > /dev/null && curl -sf http://localhost:8010/api/ready > /dev/null; then
               ready=1
               break
             fi

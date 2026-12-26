@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
-import "./product.css";
-import { getJSON } from "@/lib/api";
-import { getCookieHeader, getSessionFromBackend } from "@/lib/auth";
+import "./verdo.css";
 import SiteHeader from "@/components/SiteHeader";
-import type { MetaSummary } from "@/lib/types";
+import { DESK_OPERATOR, getShellCounts } from "@/lib/data";
 
 const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
@@ -23,27 +21,15 @@ const plexMono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Standly",
-    template: "%s | Standly",
+    default: "Verdo",
+    template: "%s | Verdo",
   },
-  description: "AI voice standups that remember commitments, detect blockers and dependencies, and tell Tech Leads what needs attention, with the quote that proves it.",
+  description:
+    "Daily carbon desk workspace for emissions inventories, credit batches, B2B orders, retirements, MRV rounds, partner accounts, approvals, and source-evidence audit trails.",
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const session = await getSessionFromBackend();
-  let visiblePeopleCount = 0;
-  let callsCount = 0;
-
-  if (session) {
-    const cookieHeader = await getCookieHeader();
-    try {
-      const meta = await getJSON<MetaSummary>("/api/meta/summary", cookieHeader);
-      visiblePeopleCount = meta.visible_people_count;
-      callsCount = meta.calls_count;
-    } catch {
-      // Keep shell resilient if backend is temporarily unreachable.
-    }
-  }
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const counts = getShellCounts();
 
   return (
     <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>
@@ -51,20 +37,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>
-        <SiteHeader
-          user={
-            session
-              ? {
-                  name: session.name,
-                  roleLabel: session.roleLabel,
-                  roleTone: session.roleTone,
-                  permissions: session.permissions,
-                }
-              : null
-          }
-          visiblePeopleCount={visiblePeopleCount}
-          callsCount={callsCount}
-        />
+        <SiteHeader counts={counts} operator={DESK_OPERATOR} />
         <main id="main-content" tabIndex={-1} className="shell">
           {children}
         </main>
