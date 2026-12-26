@@ -63,7 +63,9 @@ test.describe("accessibility", () => {
     for (const path of PAGES) {
       test(`no serious violations on ${path}`, async ({ page }) => {
         await page.goto(path);
-        const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+        const result = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+          .analyze();
         const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
         expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
       });
@@ -436,6 +438,52 @@ test.describe("live regions and error identification", () => {
       await expect(regions.first()).toBeAttached();
     });
   }
+
+  test("VoiceDeck accessible name, focus outline, and live region on /ask", async ({ page }) => {
+    await page.goto("/ask");
+
+    const readBtn = page.locator(".deck-read-btn");
+    await expect(readBtn).toBeVisible();
+    await expect(readBtn).toHaveAccessibleName("Read aloud brief");
+    await expect(readBtn.locator("kbd")).toHaveAttribute("aria-hidden", "true");
+
+    await readBtn.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(readBtn).toBeFocused();
+    const outline = await readBtn.evaluate((el) => {
+      const style = window.getComputedStyle(el);
+      return {
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        outlineColor: style.outlineColor,
+        outlineOffset: style.outlineOffset,
+      };
+    });
+    expect(outline.outlineStyle).toBe("solid");
+    expect(outline.outlineWidth).toBe("2px");
+    expect(outline.outlineColor).toBe("rgb(200, 255, 62)");
+    expect(outline.outlineOffset).toBe("2px");
+
+    const status = page.locator(".deck-status");
+    await expect(status).toHaveAttribute("role", "status");
+    await expect(status).toHaveAttribute("aria-live", "polite");
+    await expect(status).toHaveAttribute("aria-atomic", "true");
+    await expect(status).toHaveText("Standby");
+
+    await page.goto("/ask?previewState=listening");
+    await expect(status).toHaveText("Listening");
+    await expect(status).not.toContainText("%");
+    const levelReadout = page.locator(".deck-level");
+    await expect(levelReadout).toHaveAttribute("aria-hidden", "true");
+    await expect(levelReadout).toContainText("%");
+    await expect(page.locator(".eq-stage")).toHaveAttribute("aria-label", "Voice line: Listening");
+
+    await page.goto("/ask?previewState=speaking");
+    await expect(readBtn).toHaveAccessibleName("Stop audio");
+    await expect(readBtn).toContainText("Stop");
+    await expect(status).toHaveText("Speaking");
+  });
 
   test("announces correction validation error and binds aria-invalid on /calls/[id]", async ({ page }) => {
     await page.goto("/calls");

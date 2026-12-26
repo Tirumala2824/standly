@@ -12,7 +12,7 @@ import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Action, DailyReport, DependencyGraphData, Employee, TimelineEvent, UpdateRow } from "@/lib/types";
+import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -34,20 +34,18 @@ export default async function DashboardPage({ searchParams }: Props) {
   const team = sp.team?.trim() || "";
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, updates, employees] = await Promise.all([
+  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
-    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
+    getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);
 
   const canReview = hasPermission(session.permissions, "commitments:verify");
   const canCall = hasPermission(session.permissions, "calls:initiate");
   const s = report.summary;
-  const callByUpdate = new Map(updates.map((u) => [u.id, u.call_id]));
-  const callByUpdateObj = Object.fromEntries(updates.map((u) => [u.id, u.call_id ?? null]));
   const empById = new Map(employees.map((e) => [e.id, e]));
   const employeeIds = Object.fromEntries(employees.map((e) => [e.name, e.id]));
   const teams = Array.from(new Set(employees.map((e) => e.team).filter(Boolean))).sort() as string[];
@@ -58,7 +56,7 @@ export default async function DashboardPage({ searchParams }: Props) {
   const proposed = actions.filter((a) => a.state === "proposed");
   const dayDates = [-2, -1, 0, 1].map((d) => shiftDate(today, d)).filter((d) => d <= today);
   const hasData = s.updates_today > 0 || s.calls_pending > 0 || report.insights.length > 0;
-  const latestData = updates[0]?.update_date;
+  const latestData = meta?.latest_update_date ?? undefined;
   const graphForTeam = team
     ? { ...graph, edges: graph.edges.filter((e) => [e.from_id, e.to_id].some((id) => empById.get(id)?.team === team)) }
     : graph;
@@ -180,7 +178,7 @@ export default async function DashboardPage({ searchParams }: Props) {
             ) : (
               <div className="insight-list">
                 {attention.slice(0, 5).map((i) => (
-                  <InsightCard key={i.id} insight={i} date={date} canReview={canReview} callByUpdate={callByUpdate} />
+                  <InsightCard key={i.id} insight={i} date={date} canReview={canReview} />
                 ))}
               </div>
             )}
@@ -317,7 +315,7 @@ export default async function DashboardPage({ searchParams }: Props) {
           </ActionLink>
         </div>
         <p className="panel-sub">Only stated waits from blocker updates. A name mentioned in passing is never an edge.</p>
-        <DependencyGraph graph={graphForTeam} callByUpdate={callByUpdateObj} />
+        <DependencyGraph graph={graphForTeam} />
       </section>
 
       {recurring.length > 0 ? (

@@ -4,7 +4,7 @@ import AccessRestricted from "@/components/AccessRestricted";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
-import type { DailyReport, UpdateRow } from "@/lib/types";
+import type { DailyReport, MetaSummary } from "@/lib/types";
 import { RoleTag, Tag, severityTone } from "@/components/Tags";
 import { capitalize, cleanTitle, formatLabel, formatShortDate, humanizeDates } from "@/lib/brief";
 
@@ -26,21 +26,22 @@ export default async function ExecutivePage() {
     );
   }
 
-  const [dir, updates] = await Promise.all([
+  const [dir, meta] = await Promise.all([
     getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
-    getJSON<UpdateRow[]>("/api/updates", cookieHeader),
+    getJSON<MetaSummary>("/api/meta/summary", cookieHeader),
   ]);
 
-  const latestDate = updates.reduce<string>((m, u) => (!m || u.update_date > m ? u.update_date : m), "");
+  const latestDate = meta.latest_update_date ?? "";
   const report = await getJSON<DailyReport>(
-    `/api/reports/daily?date=${encodeURIComponent(latestDate)}`,
+    latestDate ? `/api/reports/daily?date=${encodeURIComponent(latestDate)}` : "/api/reports/daily",
     cookieHeader
   );
 
   const missingRoles = dir.roleCoverage.filter((r) => !r.visible);
   const highBlockers = report.insights.filter((i) => i.severity === "high");
 
-  const dateLabel = formatShortDate(latestDate);
+  const effectiveDate = latestDate || report.date;
+  const dateLabel = formatShortDate(effectiveDate);
 
   return (
     <div className="stack-lg">
@@ -117,7 +118,7 @@ export default async function ExecutivePage() {
                     <span>{formatLabel(item.kind)}</span>
                   </div>
                   <h3 className="brief-card-title">
-                    <Link href={`/items/${item.id}?date=${encodeURIComponent(latestDate)}`}>{cleanTitle(item.title)}</Link>
+                    <Link href={`/items/${item.id}?date=${encodeURIComponent(effectiveDate)}`}>{cleanTitle(item.title)}</Link>
                   </h3>
                   <p className="brief-card-quote">
                     <span>{item.evidence[0]?.quote ? `“${item.evidence[0].quote}”` : humanizeDates(item.body)}</span>
