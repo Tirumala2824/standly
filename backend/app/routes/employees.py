@@ -12,6 +12,7 @@ from ..services import privacy, rbac, reports
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
 EDITABLE = {"name", "phone", "role", "consent", "calling_window_start", "calling_window_end", "timezone", "language", "skip_date"}
+_SQLITE_IN_CHUNK_SIZE = 450
 
 
 def _row(conn: sqlite3.Connection, emp_id: int) -> dict:
@@ -55,9 +56,52 @@ def list_employees(
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    allowed_ids = scope["allowedBackendIds"]
-    rows = conn.execute("SELECT id FROM employees ORDER BY id").fetchall()
-    return [_row(conn, int(r["id"])) for r in rows if int(r["id"]) in allowed_ids]
+    allowed_ids = sorted(int(i) for i in scope["allowedBackendIds"])
+    if not allowed_ids:
+        return []
+    today = today_ist()
+    out: list[dict] = []
+    for start in range(0, len(allowed_ids), _SQLITE_IN_CHUNK_SIZE):
+        chunk = allowed_ids[start : start + _SQLITE_IN_CHUNK_SIZE]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""SELECT e.*,
+                       lc.id AS _last_call_id,
+                       lc.status AS _last_call_status,
+                       lc.call_date AS _last_call_date,
+                       lc.source AS _last_call_source
+                FROM employees e
+                LEFT JOIN (
+                    SELECT employee_id, MAX(id) AS max_id
+                    FROM calls
+                    WHERE employee_id IN ({placeholders})
+                    GROUP BY employee_id
+                ) latest ON latest.employee_id = e.id
+                LEFT JOIN calls lc ON lc.id = latest.max_id
+                WHERE e.id IN ({placeholders})
+                ORDER BY e.id""",
+            (*chunk, *chunk),
+        ).fetchall()
+        for row in rows:
+            d = dict(row)
+            last_call_id = d.pop("_last_call_id")
+            last_call_status = d.pop("_last_call_status")
+            last_call_date = d.pop("_last_call_date")
+            last_call_source = d.pop("_last_call_source")
+            d["consent"] = bool(d["consent"])
+            d["team"] = reports.team_of(d["role"])
+            d["skipping_today"] = d["skip_date"] == today
+            d["last_call"] = (
+                {
+                    "status": last_call_status,
+                    "call_date": last_call_date,
+                    "source": last_call_source,
+                }
+                if last_call_id is not None
+                else None
+            )
+            out.append(d)
+    return out
 
 
 @router.get("/{emp_id}/calls")

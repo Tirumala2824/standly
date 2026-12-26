@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import ActionQueue from "@/components/ActionQueue";
+import DataTableContainer from "@/components/DataTableContainer";
 import InsightCard from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import { getJSON, getJSONOr } from "@/lib/api";
@@ -9,7 +10,7 @@ import { formatDayMonth } from "@/lib/brief";
 import { STATE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate } from "@/lib/server";
-import type { Action, Insight, InsightState, UpdateRow } from "@/lib/types";
+import type { Action, Insight, InsightState } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -29,13 +30,11 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const filter = (FILTERS as string[]).includes(sp.state ?? "") ? (sp.state as InsightState | "all") : "open";
   const canReview = hasPermission(session.permissions, "commitments:verify");
 
-  const [insights, actions, updates, quality] = await Promise.all([
+  const [insights, actions, quality] = await Promise.all([
     getJSON<Insight[]>(`/api/insights?as_of=${date}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
-    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
     canReview ? getJSONOr<Quality>("/api/quality", cookieHeader, { by_kind: [] }) : Promise.resolve({ by_kind: [] } as Quality),
   ]);
-  const callByUpdate = new Map(updates.map((u) => [u.id, u.call_id]));
   const counts = new Map<string, number>();
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
@@ -64,17 +63,20 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
       </nav>
 
       <div className="dash-grid">
-        <div className="dash-col">
+        <section className="dash-col" aria-labelledby="review-insights-h">
+          <h2 id="review-insights-h" className="sr-only">
+            Insights ({filter === "all" ? "All" : STATE_LABEL[filter]})
+          </h2>
           {shown.length === 0 ? (
             <div className="empty-box">Nothing in “{filter === "all" ? "All" : STATE_LABEL[filter]}” for this day.</div>
           ) : (
             <div className="insight-list">
               {shown.map((i) => (
-                <InsightCard key={i.id} insight={i} date={date} canReview={canReview} callByUpdate={callByUpdate} quoteLimit={3} />
+                <InsightCard key={i.id} insight={i} date={date} canReview={canReview} quoteLimit={3} />
               ))}
             </div>
           )}
-        </div>
+        </section>
         <div className="dash-col">
           <section className="panel">
             <div className="panel-head">
@@ -93,27 +95,30 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           {canReview ? (
             <section className="panel">
               <div className="panel-head">
-                <h2>Review outcomes</h2>
+                <h2 id="review-outcomes-h">Review outcomes</h2>
               </div>
               <p className="panel-sub">From your team&apos;s labelled decisions only. Small samples are shown as small samples.</p>
               {quality.by_kind.length === 0 ? (
                 <div className="empty-box">No reviewed insights yet.</div>
               ) : (
-                <table>
-                  <thead>
-                    <tr><th>Insight type</th><th>Reviewed</th><th>Accepted</th><th>Dismissed</th></tr>
-                  </thead>
-                  <tbody>
-                    {quality.by_kind.map((k) => (
-                      <tr key={k.kind}>
-                        <td>{k.kind.replace(/_/g, " ")}</td>
-                        <td className="mono">{k.reviewed}</td>
-                        <td className="mono">{k.accepted}</td>
-                        <td className="mono">{k.dismissed}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <DataTableContainer
+                  labelledBy="review-outcomes-h"
+                  columns={[
+                    { label: "Insight type" },
+                    { label: "Reviewed" },
+                    { label: "Accepted" },
+                    { label: "Dismissed" },
+                  ]}
+                >
+                  {quality.by_kind.map((k) => (
+                    <tr key={k.kind}>
+                      <td>{k.kind.replace(/_/g, " ")}</td>
+                      <td className="mono">{k.reviewed}</td>
+                      <td className="mono">{k.accepted}</td>
+                      <td className="mono">{k.dismissed}</td>
+                    </tr>
+                  ))}
+                </DataTableContainer>
               )}
             </section>
           ) : null}
