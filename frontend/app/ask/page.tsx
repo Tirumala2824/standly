@@ -1,6 +1,6 @@
 import Link from "next/link";
 import AgentStage from "@/components/AgentStage";
-import { getJSON, todayIST } from "@/lib/api";
+import { getJSON, getJSONOr, todayIST } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { Tag } from "@/components/Tags";
 import { buildOpeningParts, extractTeams, formatDayMonth } from "@/lib/brief";
@@ -26,7 +26,7 @@ export default async function BriefPage({ searchParams }: Props) {
   const [directory, updates, employees, voiceStatus] = await Promise.all([
     getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
     getJSON<UpdateRow[]>("/api/updates", cookieHeader),
-    getJSON<Employee[]>("/api/employees", cookieHeader),
+    getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
     getJSON<VoiceStatus>("/api/voice/status", cookieHeader),
   ]);
 

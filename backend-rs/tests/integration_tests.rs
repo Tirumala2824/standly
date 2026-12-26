@@ -623,6 +623,187 @@ async fn test_bolna_webhook_auth_and_idempotency() {
 }
 
 #[tokio::test]
+async fn test_promise_state_enforces_rbac_scope() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let be_lead: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Rahul Sharma', '+91-91000-0001', 1, 'Tech Lead · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let be_dev: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Kiran Patel', '+91-91000-0002', 1, 'Backend Engineer · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let fe_dev_1: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Divya Rao', '+91-91000-0003', 1, 'Frontend Developer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let fe_dev_2: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Sneha Iyer', '+91-91000-0004', 1, 'Senior React Developer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let fe_promise_id: i64 = sqlx::query(
+        "INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, quote, state, created_date)
+         VALUES (?, ?, 'design tokens', '2026-12-18', '17:00', 'Will share tokens', 'open', '2026-12-18')",
+    )
+    .bind(fe_dev_1)
+    .bind(fe_dev_2)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let be_promise_id: i64 = sqlx::query(
+        "INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, quote, state, created_date)
+         VALUES (?, ?, 'payments API', '2026-12-18', '16:00', 'Will share API', 'open', '2026-12-18')",
+    )
+    .bind(be_dev)
+    .bind(be_lead)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let cross_team_promise_id: i64 = sqlx::query(
+        "INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, quote, state, created_date)
+         VALUES (?, ?, 'API contract', '2026-12-18', '18:00', 'Will send contract', 'open', '2026-12-18')",
+    )
+    .bind(fe_dev_1)
+    .bind(be_dev)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let (mgr_token, _, _, _) = login_as(&app, "em.platform@technova.example", "mgr-eng").await;
+
+    // Backend team_lead cannot cancel out-of-scope Frontend promise -> 404 and DB unchanged
+    let out_of_scope_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/promises/{fe_promise_id}/state"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "state": "cancelled" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out_of_scope_res.status(), StatusCode::NOT_FOUND);
+    let out_body = body_json(out_of_scope_res).await;
+    assert_eq!(out_body["detail"], "promise not found");
+
+    // Nonexistent promise ID returns identical 404 to prevent ID enumeration
+    let missing_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/promises/999999/state")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "state": "cancelled" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_res.status(), StatusCode::NOT_FOUND);
+    let missing_body = body_json(missing_res).await;
+    assert_eq!(missing_body["detail"], "promise not found");
+
+    let fe_state: String = sqlx::query_scalar("SELECT state FROM promises WHERE id = ?")
+        .bind(fe_promise_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(fe_state, "open");
+
+    // In-scope Backend promise succeeds with 200
+    let in_scope_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/promises/{be_promise_id}/state"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "state": "delivered" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(in_scope_res.status(), StatusCode::OK);
+    let in_scope_body = body_json(in_scope_res).await;
+    assert_eq!(
+        in_scope_body,
+        json!({ "id": be_promise_id, "state": "delivered" })
+    );
+
+    // Cross-team promise (beneficiary in Backend) succeeds with 200
+    let cross_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/promises/{cross_team_promise_id}/state"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "state": "delivered" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross_res.status(), StatusCode::OK);
+    let cross_body = body_json(cross_res).await;
+    assert_eq!(
+        cross_body,
+        json!({ "id": cross_team_promise_id, "state": "delivered" })
+    );
+
+    // Org-wide manager can update Frontend promise with 200
+    let mgr_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/promises/{fe_promise_id}/state"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "state": "cancelled" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mgr_res.status(), StatusCode::OK);
+    let mgr_body = body_json(mgr_res).await;
+    assert_eq!(
+        mgr_body,
+        json!({ "id": fe_promise_id, "state": "cancelled" })
+    );
+}
+
+#[tokio::test]
 async fn test_voice_providers_transcribe_and_synthesize_fallback_with_pii_redaction() {
     let dir = TempDir::new().unwrap();
     let (app, _state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
