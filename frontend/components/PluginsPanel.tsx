@@ -139,9 +139,9 @@ export default function PluginsPanel({
   }
 
   return (
-    <section className="panel" aria-label="Plugins runtime">
+    <section className="panel" aria-labelledby="plugins-h">
       <div className="panel-head">
-        <h2>Plugins runtime</h2>
+        <h2 id="plugins-h">Plugins runtime</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <span className="count">{plugins.length} plugins</span>
           {reachable ? <Tag tone="pos">Runtime online</Tag> : <Tag tone="neg">Runtime offline</Tag>}

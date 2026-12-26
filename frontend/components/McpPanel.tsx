@@ -29,9 +29,9 @@ export default function McpPanel({ info }: { info: McpInfo }) {
   }
 
   return (
-    <section className="panel" aria-label="Model Context Protocol server">
+    <section className="panel" aria-labelledby="mcp-h">
       <div className="panel-head">
-        <h2>MCP server (Model Context Protocol)</h2>
+        <h2 id="mcp-h">MCP server (Model Context Protocol)</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <span className="count">{info.tools_count} tools · {info.resources_count} resources</span>
           {info.reachable ? <Tag tone="pos">MCP online</Tag> : <Tag tone="neg">MCP offline</Tag>}

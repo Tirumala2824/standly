@@ -5,6 +5,7 @@ import ActionQueue from "@/components/ActionQueue";
 import CallControls from "@/components/CallControls";
 import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
+import IncidentBanner, { type IncidentItem } from "@/components/IncidentBanner";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
@@ -52,9 +53,36 @@ export default async function DashboardPage({ searchParams }: Props) {
   const teams = Array.from(new Set(employees.map((e) => e.team).filter(Boolean))).sort() as string[];
 
   const attention = report.insights.filter((i) => i.needs_review);
+  const highAttention = attention.filter((i) => i.severity === "high");
   const circular = report.insights.filter((i) => i.kind === "circular_dependency");
   const recurring = report.insights.filter((i) => i.kind === "recurring_blocker");
   const proposed = actions.filter((a) => a.state === "proposed");
+  const incidentItems: IncidentItem[] = [
+    {
+      id: "today-high-attention",
+      count: highAttention.length,
+      summary: `${highAttention.length} high-severity ${highAttention.length === 1 ? "item needs" : "items need"} review`,
+      href: "#attention-h",
+      actionLabel: "Jump to Needs attention ↓",
+      severity: "critical",
+    },
+    {
+      id: "today-circular",
+      count: circular.length,
+      summary: `${circular.length} circular ${circular.length === 1 ? "dependency" : "dependencies"}`,
+      href: "#graph-h",
+      actionLabel: "View dependency map →",
+      severity: "critical",
+    },
+    {
+      id: "today-failed-calls",
+      count: s.calls_failed,
+      summary: `${s.calls_failed} failed ${s.calls_failed === 1 ? "call" : "calls"} today`,
+      href: "/calls?status=failed",
+      actionLabel: "Inspect failed calls →",
+      severity: "critical",
+    },
+  ];
   const dayDates = [-2, -1, 0, 1].map((d) => shiftDate(today, d)).filter((d) => d <= today);
   const hasData = s.updates_today > 0 || s.calls_pending > 0 || report.insights.length > 0;
   const latestData = meta?.latest_update_date ?? undefined;
@@ -66,6 +94,7 @@ export default async function DashboardPage({ searchParams }: Props) {
 
   return (
     <>
+      <IncidentBanner routeKey="today" items={incidentItems} />
       <ModeBanner status={status} canReset={canReview} />
 
       <header className="page-head">

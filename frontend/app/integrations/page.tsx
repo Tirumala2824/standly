@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import AccessRestricted from "@/components/AccessRestricted";
 import ConnectorsPanel from "@/components/ConnectorsPanel";
+import IncidentBanner, { type IncidentItem } from "@/components/IncidentBanner";
 import McpPanel from "@/components/McpPanel";
 import McpServersPanel from "@/components/McpServersPanel";
 import PluginsPanel from "@/components/PluginsPanel";
@@ -96,9 +97,48 @@ export default async function IntegrationsPage() {
   const aiReachable = skillData.reachable ?? skillData.skills.length > 0;
   const pluginsReachable = pluginData.reachable ?? pluginData.plugins.length > 0;
   const mcpToolCount = mcpServers.servers.reduce((acc, s) => acc + s.tools.length, 0);
+  const failedMcpServers = canConnectors
+    ? mcpServers.servers.filter((s) => s.enabled && s.last_test_ok === false)
+    : [];
+  const incidentItems: IncidentItem[] = [
+    {
+      id: "integrations-mcp-servers-failed",
+      count: failedMcpServers.length,
+      summary: `${failedMcpServers.length} MCP ${failedMcpServers.length === 1 ? "server test" : "server tests"} failed`,
+      href: "#mcp-servers-h",
+      actionLabel: "Inspect MCP servers ↓",
+      severity: "critical",
+    },
+    {
+      id: "integrations-plugins-offline",
+      count: (canConnectors || canSkills) && !pluginsReachable ? 1 : 0,
+      summary: "Plugins runtime unreachable",
+      href: "#plugins-h",
+      actionLabel: "Check Plugins runtime ↓",
+      severity: "critical",
+    },
+    {
+      id: "integrations-ai-offline",
+      count: canSkills && !aiReachable ? 1 : 0,
+      summary: "AI skills service unreachable",
+      href: "#skills-h",
+      actionLabel: "Check AI skills ↓",
+      severity: "critical",
+    },
+    {
+      id: "integrations-mcp-offline",
+      count: canSkills && !mcpInfo.reachable ? 1 : 0,
+      summary: "MCP server unreachable",
+      href: "#mcp-h",
+      actionLabel: "Check MCP server ↓",
+      severity: "critical",
+    },
+  ];
 
   return (
-    <div className="stack-lg">
+    <>
+      <IncidentBanner routeKey="integrations" items={incidentItems} />
+      <div className="stack-lg">
       <header className="hero-panel">
         <div className="page-meta">
           <span>
@@ -150,6 +190,7 @@ export default async function IntegrationsPage() {
       ) : null}
 
       {canSkills ? <McpPanel info={mcpInfo} /> : null}
-    </div>
+      </div>
+    </>
   );
 }
