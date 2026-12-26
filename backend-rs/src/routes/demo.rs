@@ -5,12 +5,17 @@ use axum::{
     Json, Router,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use standly_domain::{
+    AppError, AppMode, CallSource, DemoResetResponse, DemoScenario, DemoScenarioDetail, DemoStatus,
+    ExtractRequest, SimulateCallRequest, SimulationResult, SimulationTraceStep,
+};
+use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::auth::rbac::{self, AuthUser};
+use crate::auth::rbac::{self, ApiAuthUser};
+use crate::config::RunMode;
 use crate::db::audit_log;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::seed::{redact_pii, reset_and_seed};
 use crate::state::AppState;
 
@@ -22,112 +27,101 @@ pub fn router() -> Router<AppState> {
         .route("/api/demo/reset", post(reset))
 }
 
-fn load_scenarios(state: &AppState) -> Vec<Value> {
+#[derive(Debug, Deserialize)]
+struct ScenariosFile {
+    #[serde(default)]
+    scenarios: Vec<DemoScenarioDetail>,
+}
+
+fn load_scenarios(state: &AppState) -> Vec<DemoScenarioDetail> {
     let path = state.config.seeds_dir.join("demo_scenarios.json");
     let Ok(raw) = std::fs::read_to_string(path) else {
         return vec![];
     };
-    let parsed: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-    parsed
-        .get("scenarios")
-        .and_then(|v| v.as_array())
-        .cloned()
+    serde_json::from_str::<ScenariosFile>(&raw)
+        .map(|f| f.scenarios)
         .unwrap_or_default()
 }
 
-async fn demo_status(State(state): State<AppState>, _user: AuthUser) -> Json<Value> {
+fn app_mode(mode: &RunMode) -> AppMode {
+    match mode {
+        RunMode::Local => AppMode::Local,
+        RunMode::Demo => AppMode::Demo,
+        RunMode::Production => AppMode::Production,
+    }
+}
+
+async fn demo_status(State(state): State<AppState>, _user: ApiAuthUser) -> Json<DemoStatus> {
     let is_demo = state.config.is_demo();
     let scenarios = if is_demo {
         load_scenarios(&state)
             .into_iter()
-            .map(|mut sc| {
-                let lines = sc
-                    .get("transcript")
-                    .and_then(|v| v.as_array())
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-                if let Some(obj) = sc.as_object_mut() {
-                    obj.remove("transcript");
-                    obj.insert("lines".into(), json!(lines));
-                }
-                sc
+            .map(|sc| DemoScenario {
+                id: sc.id,
+                employee: sc.employee,
+                title: sc.title,
+                shows: sc.shows,
+                duration_seconds: sc.duration_seconds,
+                lines: sc.transcript.len(),
             })
-            .collect::<Vec<_>>()
+            .collect()
     } else {
         vec![]
     };
 
-    Json(json!({
-        "mode": state.config.mode.as_str(),
-        "is_demo": is_demo,
-        "clock": state.config.now_ist().to_rfc3339(),
-        "clock_pinned": is_demo && state.config.demo_now.is_some(),
-        "bolna_live": state.config.bolna_live(),
-        "scenarios": scenarios,
-    }))
+    Json(DemoStatus {
+        mode: app_mode(&state.config.mode),
+        is_demo,
+        clock: state.config.now_ist().to_rfc3339(),
+        clock_pinned: is_demo && state.config.demo_now.is_some(),
+        bolna_live: state.config.bolna_live(),
+        scenarios,
+    })
 }
 
 async fn demo_scenario(
     State(state): State<AppState>,
-    _user: AuthUser,
+    _user: ApiAuthUser,
     Path(scenario_id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<DemoScenarioDetail>> {
     if !state.config.is_demo() {
-        return Err(AppError::NotFound(
-            "demo endpoints require STANDLY_MODE=demo".into(),
-        ));
+        return Err(AppError::NotFound("demo endpoints require STANDLY_MODE=demo".into()).into());
     }
     load_scenarios(&state)
         .into_iter()
-        .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(scenario_id.as_str()))
+        .find(|s| s.id == scenario_id)
         .map(Json)
-        .ok_or_else(|| AppError::NotFound("scenario not found".into()))
-}
-
-#[derive(Debug, Deserialize)]
-struct SimulateCallIn {
-    employee_id: i64,
-    scenario_id: Option<String>,
-    transcript: Option<Vec<String>>,
+        .ok_or_else(|| AppError::NotFound("scenario not found".into()).into())
 }
 
 async fn simulate_call(
     State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<SimulateCallIn>,
-) -> AppResult<(StatusCode, Json<Value>)> {
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<SimulateCallRequest>,
+) -> AppResult<(StatusCode, Json<SimulationResult>)> {
     user.require_permission("calls:initiate")?;
     if !state.config.is_demo() {
-        return Err(AppError::NotFound(
-            "demo endpoints require STANDLY_MODE=demo".into(),
-        ));
+        return Err(AppError::NotFound("demo endpoints require STANDLY_MODE=demo".into()).into());
     }
     let dir = rbac::build_directory(&state.pool, &user).await?;
     if !dir.allowed_backend_ids.contains(&body.employee_id) {
-        return Err(AppError::NotFound("employee not found".into()));
+        return Err(AppError::NotFound("employee not found".into()).into());
     }
 
     let lines = if let Some(ref sc_id) = body.scenario_id {
         let sc = load_scenarios(&state)
             .into_iter()
-            .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(sc_id.as_str()))
+            .find(|s| s.id == *sc_id)
             .ok_or_else(|| AppError::NotFound("scenario not found".into()))?;
-        sc.get("transcript")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
+        sc.transcript
     } else {
         body.transcript.unwrap_or_default()
     };
 
     if lines.is_empty() {
-        return Err(AppError::Unprocessable(
-            "give a scenario_id or transcript lines".into(),
-        ));
+        return Err(
+            AppError::Unprocessable("give a scenario_id or transcript lines".into()).into(),
+        );
     }
 
     let today = state.config.today_ist();
@@ -146,22 +140,20 @@ async fn simulate_call(
     .await?;
     let call_id = call_res.last_insert_rowid();
 
-    let emp_name: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
-        .bind(body.employee_id)
-        .fetch_one(&state.pool)
-        .await?;
-    let roster: Vec<String> = sqlx::query_scalar("SELECT name FROM employees")
-        .fetch_all(&state.pool)
-        .await?;
+    let (emp_name, roster) =
+        standly_storage::webhooks::load_employee_and_roster(&state.pool, body.employee_id).await?;
 
     let extracted = match state
         .ai
-        .extract_standup(json!({
-            "transcript": redacted,
-            "employee_name": emp_name,
-            "known_names": roster,
-            "today": today,
-        }))
+        .extract_standup(&ExtractRequest {
+            transcript: redacted.clone(),
+            employee_name: emp_name,
+            known_names: roster,
+            roster: None,
+            aliases: None,
+            extracted_data: None,
+            today: Some(today.clone()),
+        })
         .await
     {
         Ok(resp) => Some(resp),
@@ -177,59 +169,15 @@ async fn simulate_call(
         }
     };
 
-    let (yesterday, status, plan, blockers, deps, uncertain, method) =
-        if let Some(ext_resp) = extracted {
-            let u = ext_resp.get("update").cloned().unwrap_or_else(|| json!({}));
-            (
-                u.get("yesterday_update")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                u.get("previous_commitment_status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown")
-                    .to_string(),
-                u.get("today_plan")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                serde_json::to_string(u.get("blockers").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("uncertain_dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                ext_resp
-                    .get("method")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("ai-service")
-                    .to_string(),
-            )
-        } else {
-            (
-                Some(redacted.clone()),
-                "unknown".into(),
-                None,
-                "[]".into(),
-                "[]".into(),
-                "[]".into(),
-                "simulated".into(),
-            )
-        };
-
-    let upd_res = sqlx::query(
-        "INSERT INTO updates (employee_id, call_id, update_date, yesterday_update, previous_commitment_status, today_plan, blockers, dependencies, uncertain_dependencies, extraction_method)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    let update_id = standly_storage::webhooks::insert_update_from_extraction(
+        &state.pool,
+        body.employee_id,
+        call_id,
+        &today,
+        extracted.as_ref().map(|e| (&e.update, e.method.as_str())),
+        Some(&redacted),
+        "simulated",
     )
-    .bind(body.employee_id)
-    .bind(call_id)
-    .bind(&today)
-    .bind(yesterday)
-    .bind(status)
-    .bind(plan)
-    .bind(blockers)
-    .bind(deps)
-    .bind(uncertain)
-    .bind(method)
-    .execute(&state.pool)
     .await?;
 
     let cid_str = call_id.to_string();
@@ -245,22 +193,31 @@ async fn simulate_call(
 
     Ok((
         StatusCode::CREATED,
-        Json(json!({
-            "call_id": call_id,
-            "execution_id": exec_id,
-            "update_id": upd_res.last_insert_rowid(),
-            "source": "simulated",
-            "status": "completed",
-        })),
+        Json(SimulationResult {
+            call_id,
+            execution_id: exec_id,
+            update_id,
+            source: CallSource::Simulated,
+            status: "completed".into(),
+            context_sent: HashMap::new(),
+            trace: vec![SimulationTraceStep {
+                step: "simulated_call".into(),
+                status: Some("completed".into()),
+                result: Some("processed".into()),
+                detail: "Simulated standup transcript ingested".into(),
+            }],
+            update: None,
+        }),
     ))
 }
 
-async fn reset(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn reset(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<DemoResetResponse>> {
     user.require_permission("commitments:verify")?;
     if !state.config.is_demo() {
-        return Err(AppError::NotFound(
-            "demo endpoints require STANDLY_MODE=demo".into(),
-        ));
+        return Err(AppError::NotFound("demo endpoints require STANDLY_MODE=demo".into()).into());
     }
     let (employees, updates) = reset_and_seed(
         &state.pool,
@@ -268,10 +225,10 @@ async fn reset(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<
         state.config.is_production(),
     )
     .await?;
-    Ok(Json(json!({
-        "reset": true,
-        "employees": employees,
-        "updates": updates,
-        "clock": state.config.now_ist().to_rfc3339(),
-    })))
+    Ok(Json(DemoResetResponse {
+        reset: true,
+        employees,
+        updates,
+        clock: state.config.now_ist().to_rfc3339(),
+    }))
 }

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import TeamRoster from "@/components/TeamRoster";
 import EmployeeForm from "@/components/EmployeeForm";
 import { getJSON } from "@/lib/api";
@@ -6,6 +7,10 @@ import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
 import { RoleTag } from "@/components/Tags";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Team",
+};
 
 export default async function TeamPage() {
   const { session, cookieHeader } = await requireSession("/team");

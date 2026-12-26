@@ -112,8 +112,28 @@ async fn spawn_mock_ai_server() -> String {
                 (
                     StatusCode::OK,
                     Json(json!([
-                        { "id": "standup-extraction", "name": "Standup Extraction", "version": "1.0.0" },
-                        { "id": "ask-standly", "name": "Ask Standly", "version": "1.0.0" }
+                        {
+                            "id": "standup-extraction",
+                            "name": "Standup Extraction",
+                            "version": "1.0.0",
+                            "description": "Extract structured standup fields",
+                            "category": "standup",
+                            "input_schema": {},
+                            "output_schema": {},
+                            "config_schema": {},
+                            "enabled": true
+                        },
+                        {
+                            "id": "ask-standly",
+                            "name": "Ask Standly",
+                            "version": "1.0.0",
+                            "description": "Answer standup questions",
+                            "category": "standup",
+                            "input_schema": {},
+                            "output_schema": {},
+                            "config_schema": {},
+                            "enabled": true
+                        }
                     ])),
                 )
             }),
@@ -129,7 +149,17 @@ async fn spawn_mock_ai_server() -> String {
                 }
                 (
                     StatusCode::OK,
-                    Json(json!({ "id": id, "name": "Mock Skill", "version": "1.0.0" })),
+                    Json(json!({
+                        "id": id,
+                        "name": "Mock Skill",
+                        "version": "1.0.0",
+                        "description": "Mock skill description",
+                        "category": "standup",
+                        "input_schema": {},
+                        "output_schema": {},
+                        "config_schema": {},
+                        "enabled": true
+                    })),
                 )
             }),
         )
@@ -141,7 +171,10 @@ async fn spawn_mock_ai_server() -> String {
                         StatusCode::OK,
                         Json(json!({
                             "skill_id": "dependency-detection",
+                            "version": "1.0.0",
                             "ok": true,
+                            "duration_ms": 1.0,
+                            "warnings": [],
                             "output": {
                                 "insights": [{
                                     "kind": "circular_dependency",
@@ -162,8 +195,17 @@ async fn spawn_mock_ai_server() -> String {
                                         { "id": 2, "name": "Priya Nair", "team": "Frontend" }
                                     ],
                                     "edges": [
-                                        { "from_id": 1, "to_id": 2, "subject": "API schema", "status": "confirmed" }
-                                    ]
+                                        {
+                                            "from_id": 1,
+                                            "to_id": 2,
+                                            "from": "Rahul Sharma",
+                                            "to": "Priya Nair",
+                                            "subject": "API schema",
+                                            "mutual": true,
+                                            "evidence": []
+                                        }
+                                    ],
+                                    "promises": []
                                 }
                             }
                         })),
@@ -172,7 +214,10 @@ async fn spawn_mock_ai_server() -> String {
                         StatusCode::OK,
                         Json(json!({
                             "skill_id": "blocker-clustering",
+                            "version": "1.0.0",
                             "ok": true,
+                            "duration_ms": 1.0,
+                            "warnings": [],
                             "output": {
                                 "clusters": [{
                                     "unresolved": true,
@@ -193,7 +238,10 @@ async fn spawn_mock_ai_server() -> String {
                         StatusCode::OK,
                         Json(json!({
                             "skill_id": "daily-brief-synthesis",
+                            "version": "1.0.0",
                             "ok": true,
+                            "duration_ms": 1.0,
+                            "warnings": [],
                             "output": {
                                 "markdown": "# Mock AI Daily Brief\n\n- Circular dependency flagged.\n"
                             }
@@ -203,13 +251,21 @@ async fn spawn_mock_ai_server() -> String {
                         StatusCode::OK,
                         Json(json!({
                             "skill_id": "ask-standly",
+                            "version": "1.0.0",
                             "ok": true,
+                            "duration_ms": 1.0,
+                            "warnings": [],
                             "output": {
                                 "question": body["input"]["question"],
                                 "lead": "1 recurring blocker found",
                                 "spoken": "Rahul Sharma has a recurring blocker on staging credentials.",
                                 "items": ["staging credentials pending"],
-                                "sources": [{ "update_id": 1, "employee": "Rahul Sharma" }],
+                                "sources": [{
+                                    "update_id": 1,
+                                    "employee": "Rahul Sharma",
+                                    "date": "2026-04-15",
+                                    "quote": "still waiting on staging credentials"
+                                }],
                                 "matchedInsightId": null,
                                 "handledBy": "ai-service",
                                 "intent": "blockers",
@@ -222,7 +278,10 @@ async fn spawn_mock_ai_server() -> String {
                         StatusCode::OK,
                         Json(json!({
                             "skill_id": "standup-extraction",
+                            "version": "1.0.0",
                             "ok": true,
+                            "duration_ms": 1.0,
+                            "warnings": [],
                             "output": { "method": "rules", "update": { "today_plan": "Ship tests" } }
                         })),
                     ),
@@ -235,12 +294,14 @@ async fn spawn_mock_ai_server() -> String {
         )
         .route(
             "/internal/intelligence/extract",
-            post(|Json(_body): Json<Value>| async move {
+            post(|Json(body): Json<Value>| async move {
                 (
                     StatusCode::OK,
                     Json(json!({
                         "method": "mock-ai",
+                        "redacted_transcript": body["transcript"].as_str().unwrap_or(""),
                         "update": {
+                            "employee_name": body["employee_name"].as_str().unwrap_or("Unknown"),
                             "yesterday_update": "Completed OAuth callback refactor",
                             "previous_commitment_status": "completed",
                             "today_plan": "Wire integration tests",

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import AgentStage from "@/components/AgentStage";
 import { getJSON, getJSONOr, todayIST } from "@/lib/api";
@@ -6,9 +7,13 @@ import { Tag } from "@/components/Tags";
 import { buildOpeningParts, extractTeams, formatDayMonth } from "@/lib/brief";
 import { isIsoDate } from "@/lib/server";
 import type { DirectoryResponse, VoiceStatus } from "@/lib/rbac";
-import type { AgentState, Commitment, DailyReport, Employee, UpdateRow } from "@/lib/types";
+import type { AgentState, Commitment, DailyReport, Employee, MetaSummary, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Ask",
+};
 
 type Props = { searchParams: Promise<{ date?: string; previewState?: string }> };
 
@@ -23,23 +28,22 @@ export default async function BriefPage({ searchParams }: Props) {
   const sp = await searchParams;
   const { cookieHeader } = await requireSession("/ask");
 
-  const [directory, updates, employees, voiceStatus] = await Promise.all([
+  const [directory, meta, employees, voiceStatus] = await Promise.all([
     getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
-    getJSON<UpdateRow[]>("/api/updates", cookieHeader),
+    getJSON<MetaSummary>("/api/meta/summary", cookieHeader),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
     getJSON<VoiceStatus>("/api/voice/status", cookieHeader),
   ]);
 
-  const availableDates = Array.from(new Set(updates.map((u) => u.update_date))).sort();
-  const latest = availableDates[availableDates.length - 1] ?? null;
+  const availableDates = meta.available_update_dates;
+  const latest = meta.latest_update_date;
   const date = isIsoDate(sp.date) ? sp.date : (latest ?? todayIST());
 
-  const [report, commitments] = await Promise.all([
+  const [report, commitments, dayUpdates] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?date=${encodeURIComponent(date)}`, cookieHeader),
     getJSON<Commitment[]>(`/api/commitments?as_of=${encodeURIComponent(date)}`, cookieHeader),
+    getJSON<UpdateRow[]>(`/api/updates?date=${encodeURIComponent(date)}`, cookieHeader),
   ]);
-
-  const dayUpdates = updates.filter((u) => u.update_date === date);
   const teams = extractTeams(employees);
   const opening = buildOpeningParts(report, dayUpdates);
   const previewState = parsePreviewState(sp.previewState);
@@ -110,7 +114,7 @@ export default async function BriefPage({ searchParams }: Props) {
         voiceLine={voiceLine}
         report={report}
         employees={employees}
-        allUpdates={updates}
+        totalUpdatesCount={meta.total_updates_count}
         dayUpdates={dayUpdates}
         commitments={commitments}
         previewState={previewState}
