@@ -1003,7 +1003,10 @@ export interface components {
             config_schema?: {
                 [key: string]: unknown;
             };
+            required_permissions?: string[];
             enabled?: boolean;
+            /** Format: double */
+            timeout_seconds?: number | null;
         };
         SkillRunResult: {
             skill: string;

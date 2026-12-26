@@ -352,7 +352,7 @@ pub async fn list_scoped_updates_for_voice(
         .collect())
 }
 
-pub(crate) fn row_to_update(r: &sqlx::sqlite::SqliteRow) -> UpdateRow {
+pub fn row_to_update(r: &sqlx::sqlite::SqliteRow) -> UpdateRow {
     let b: String = r.get("blockers");
     let d: String = r.get("dependencies");
     let ud: String = r.get("uncertain_dependencies");
