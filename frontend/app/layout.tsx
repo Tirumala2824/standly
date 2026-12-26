@@ -23,7 +23,10 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Standly",
+  title: {
+    default: "Standly",
+    template: "%s | Standly",
+  },
   description: "AI voice standups that remember commitments, detect blockers and dependencies, and tell Tech Leads what needs attention, with the quote that proves it.",
 };
 
@@ -49,6 +52,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>
       <body>
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
         <SiteHeader
           user={
             session
@@ -63,7 +69,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           visiblePeopleCount={visiblePeopleCount}
           callsCount={callsCount}
         />
-        <main className="shell">{children}</main>
+        <main id="main-content" tabIndex={-1} className="shell">
+          {children}
+        </main>
       </body>
     </html>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentState } from "./types";
 
 type SpeechRecognitionEventLike = {
@@ -52,7 +52,8 @@ export type UseVoiceReturn = {
   micDenied: boolean;
   notice: string | null;
   interimTranscript: string;
-  level: number;
+  getLevel: () => number;
+  subscribeLevel: (listener: () => void) => () => void;
   startListening: () => Promise<void>;
   stopListening: () => void;
   toggleListening: () => Promise<void>;
@@ -65,6 +66,11 @@ const emptySubscribe = () => () => {};
 
 export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceOptions): UseVoiceReturn {
   const [state, setState] = useState<AgentState>(initialState);
+  const stateRef = useRef<AgentState>(initialState);
+  const setAgentState = useCallback((next: AgentState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
   const recognitionSupported = useSyncExternalStore(
     emptySubscribe,
     () => getRecognitionCtor() !== null,
@@ -78,7 +84,23 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
   const [micDenied, setMicDenied] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [interimTranscript, setInterimTranscript] = useState("");
-  const [level, setLevel] = useState(initialState === "listening" ? 0.58 : 0);
+  const levelRef = useRef<number>(initialState === "listening" ? 0.58 : 0);
+  const levelListenersRef = useRef<Set<() => void>>(new Set());
+
+  const setLevel = useCallback((next: number) => {
+    if (levelRef.current === next) return;
+    levelRef.current = next;
+    levelListenersRef.current.forEach((listener) => listener());
+  }, []);
+
+  const getLevel = useCallback(() => levelRef.current, []);
+
+  const subscribeLevel = useCallback((listener: () => void) => {
+    levelListenersRef.current.add(listener);
+    return () => {
+      levelListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const onFinalRef = useRef(onFinalTranscript);
   useEffect(() => {
@@ -89,6 +111,8 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechSeqRef = useRef(0);
   const finalBufferRef = useRef("");
   const manualStopRef = useRef(false);
 
@@ -106,9 +130,18 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
       audioCtxRef.current = null;
     }
     setLevel(0);
+  }, [setLevel]);
+
+  const clearSpeechTimer = useCallback(() => {
+    if (speechTimerRef.current !== null) {
+      globalThis.clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
   }, []);
 
   const cancelSpeech = useCallback(() => {
+    speechSeqRef.current += 1;
+    clearSpeechTimer();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -116,7 +149,7 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
         // Ignore browser quirks when nothing is speaking.
       }
     }
-  }, []);
+  }, [clearSpeechTimer]);
 
   const interrupt = useCallback(() => {
     cancelSpeech();
@@ -129,8 +162,8 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
     recognitionRef.current = null;
     stopMeter();
     setInterimTranscript("");
-    setState("idle");
-  }, [cancelSpeech, stopMeter]);
+    setAgentState("idle");
+  }, [cancelSpeech, setAgentState, stopMeter]);
 
   const stopListening = useCallback(() => {
     manualStopRef.current = true;
@@ -177,7 +210,7 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
       rafRef.current = requestAnimationFrame(tick);
     };
     tick();
-  }, []);
+  }, [setLevel]);
 
   const startListening = useCallback(async () => {
     // Interrupt any active speech immediately when the Tech Lead starts talking.
@@ -190,7 +223,7 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
       setNotice("Speech recognition isn't supported in this browser. Type your question below.");
-      setState("idle");
+      setAgentState("idle");
       return;
     }
 
@@ -207,7 +240,7 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
         setNotice("No microphone available. Type your question below — everything still works.");
       }
       stopMeter();
-      setState("idle");
+      setAgentState("idle");
       return;
     }
 
@@ -242,7 +275,7 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
       }
       stopMeter();
       recognitionRef.current = null;
-      setState("idle");
+      setAgentState("idle");
     };
 
     rec.onend = () => {
@@ -253,47 +286,51 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
       if (captured) {
         onFinalRef.current(captured);
       } else if (!manualStopRef.current) {
-        setState("idle");
+        setAgentState("idle");
       } else {
-        setState("idle");
+        setAgentState("idle");
       }
     };
 
     recognitionRef.current = rec;
-    setState("listening");
+    setAgentState("listening");
     try {
       rec.start();
     } catch {
       stopMeter();
       recognitionRef.current = null;
       setNotice("Could not start voice capture. Type your question below.");
-      setState("idle");
+      setAgentState("idle");
     }
-  }, [cancelSpeech, startMeter, stopMeter]);
+  }, [cancelSpeech, setAgentState, startMeter, stopMeter]);
 
   const toggleListening = useCallback(async () => {
-    if (state === "speaking") {
+    const current = stateRef.current;
+    if (current === "speaking") {
       interrupt();
       return;
     }
-    if (state === "listening") {
+    if (current === "listening") {
       stopListening();
       return;
     }
-    if (state === "thinking") {
+    if (current === "thinking") {
       return;
     }
     await startListening();
-  }, [state, interrupt, stopListening, startListening]);
+  }, [interrupt, stopListening, startListening]);
 
   const speak = useCallback(
     (text: string, onDone?: () => void) => {
       cancelSpeech();
+      const seq = speechSeqRef.current;
       setNotice(null);
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        setState("speaking");
-        globalThis.setTimeout(() => {
-          setState("idle");
+        setAgentState("speaking");
+        speechTimerRef.current = globalThis.setTimeout(() => {
+          speechTimerRef.current = null;
+          if (speechSeqRef.current !== seq) return;
+          setAgentState("idle");
           onDone?.();
         }, 1800);
         return;
@@ -307,26 +344,34 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
       const finish = () => {
         if (settled) return;
         settled = true;
-        setState("idle");
+        clearSpeechTimer();
+        if (speechSeqRef.current !== seq) return;
+        setAgentState("idle");
         onDone?.();
       };
 
-      utterance.onstart = () => setState("speaking");
+      utterance.onstart = () => {
+        if (speechSeqRef.current === seq) {
+          setAgentState("speaking");
+        }
+      };
       utterance.onend = finish;
       utterance.onerror = finish;
 
-      setState("speaking");
+      setAgentState("speaking");
       try {
         window.speechSynthesis.speak(utterance);
         // Safety fallback for headless / muted browsers that never fire onend.
         const maxMs = Math.min(14000, Math.max(2600, text.length * 85));
-        window.setTimeout(finish, maxMs);
+        speechTimerRef.current = globalThis.setTimeout(finish, maxMs);
       } catch {
         finish();
       }
     },
-    [cancelSpeech]
+    [cancelSpeech, clearSpeechTimer, setAgentState]
   );
+
+  const clearNotice = useCallback(() => setNotice(null), []);
 
   useEffect(() => {
     return () => {
@@ -340,20 +385,40 @@ export function useVoice({ initialState = "idle", onFinalTranscript }: UseVoiceO
     };
   }, [cancelSpeech, stopMeter]);
 
-  return {
-    state,
-    setState,
-    recognitionSupported,
-    synthesisSupported,
-    micDenied,
-    notice,
-    interimTranscript,
-    level,
-    startListening,
-    stopListening,
-    toggleListening,
-    speak,
-    interrupt,
-    clearNotice: () => setNotice(null),
-  };
+  return useMemo(
+    () => ({
+      state,
+      setState: setAgentState,
+      recognitionSupported,
+      synthesisSupported,
+      micDenied,
+      notice,
+      interimTranscript,
+      getLevel,
+      subscribeLevel,
+      startListening,
+      stopListening,
+      toggleListening,
+      speak,
+      interrupt,
+      clearNotice,
+    }),
+    [
+      state,
+      setAgentState,
+      recognitionSupported,
+      synthesisSupported,
+      micDenied,
+      notice,
+      interimTranscript,
+      getLevel,
+      subscribeLevel,
+      startListening,
+      stopListening,
+      toggleListening,
+      speak,
+      interrupt,
+      clearNotice,
+    ]
+  );
 }
