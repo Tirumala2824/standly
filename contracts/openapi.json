@@ -1778,6 +1778,15 @@
           }
         }
       },
+      "DataProvenance": {
+        "type": "string",
+        "enum": [
+          "live",
+          "simulated",
+          "seed",
+          "mixed"
+        ]
+      },
       "DeletionRequestResponse": {
         "type": "object",
         "required": [
@@ -2682,6 +2691,172 @@
           },
           "mode": {
             "type": "string"
+          }
+        }
+      },
+      "HeatmapDailyTotal": {
+        "type": "object",
+        "required": [
+          "date",
+          "count"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "HeatmapDateBounds": {
+        "type": "object",
+        "properties": {
+          "earliest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "HeatmapDayRow": {
+        "type": "object",
+        "required": [
+          "day_of_week",
+          "day_label",
+          "hours",
+          "total"
+        ],
+        "properties": {
+          "day_of_week": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "day_label": {
+            "type": "string"
+          },
+          "hours": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "HeatmapGranularity": {
+        "type": "string",
+        "enum": [
+          "hourly",
+          "date_only_seed"
+        ]
+      },
+      "HeatmapMetric": {
+        "type": "string",
+        "enum": [
+          "calls",
+          "updates",
+          "blockers",
+          "calling_windows"
+        ]
+      },
+      "HeatmapRange": {
+        "type": "string",
+        "enum": [
+          "today",
+          "week",
+          "month"
+        ]
+      },
+      "HeatmapResponse": {
+        "type": "object",
+        "required": [
+          "range",
+          "metric",
+          "as_of",
+          "start_date",
+          "end_date",
+          "timezone",
+          "granularity",
+          "data_provenance",
+          "total_count",
+          "max_bucket",
+          "matrix",
+          "daily_totals",
+          "available_date_bounds"
+        ],
+        "properties": {
+          "range": {
+            "$ref": "#/components/schemas/HeatmapRange"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/HeatmapMetric"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "start_date": {
+            "type": "string"
+          },
+          "end_date": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "team_filter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "granularity": {
+            "$ref": "#/components/schemas/HeatmapGranularity"
+          },
+          "data_provenance": {
+            "$ref": "#/components/schemas/DataProvenance"
+          },
+          "total_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_bucket": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "matrix": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeatmapDayRow"
+            }
+          },
+          "daily_totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeatmapDailyTotal"
+            }
+          },
+          "available_date_bounds": {
+            "$ref": "#/components/schemas/HeatmapDateBounds"
+          },
+          "provenance_notice": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

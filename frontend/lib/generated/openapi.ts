@@ -431,6 +431,8 @@ export interface components {
             insights: components["schemas"]["Insight"][];
             team: components["schemas"]["ReportTeamMember"][];
         };
+        /** @enum {string} */
+        DataProvenance: "live" | "simulated" | "seed" | "mixed";
         DeletionRequestResponse: {
             status: string;
             detail: string;
@@ -643,6 +645,48 @@ export interface components {
             status: string;
             service: string;
             mode: string;
+        };
+        HeatmapDailyTotal: {
+            date: string;
+            /** Format: int64 */
+            count: number;
+        };
+        HeatmapDateBounds: {
+            earliest?: string | null;
+            latest?: string | null;
+        };
+        HeatmapDayRow: {
+            /** Format: int32 */
+            day_of_week: number;
+            day_label: string;
+            hours: number[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @enum {string} */
+        HeatmapGranularity: "hourly" | "date_only_seed";
+        /** @enum {string} */
+        HeatmapMetric: "calls" | "updates" | "blockers" | "calling_windows";
+        /** @enum {string} */
+        HeatmapRange: "today" | "week" | "month";
+        HeatmapResponse: {
+            range: components["schemas"]["HeatmapRange"];
+            metric: components["schemas"]["HeatmapMetric"];
+            as_of: string;
+            start_date: string;
+            end_date: string;
+            timezone: string;
+            team_filter?: string | null;
+            granularity: components["schemas"]["HeatmapGranularity"];
+            data_provenance: components["schemas"]["DataProvenance"];
+            /** Format: int64 */
+            total_count: number;
+            /** Format: int64 */
+            max_bucket: number;
+            matrix: components["schemas"]["HeatmapDayRow"][];
+            daily_totals: components["schemas"]["HeatmapDailyTotal"][];
+            available_date_bounds: components["schemas"]["HeatmapDateBounds"];
+            provenance_notice?: string | null;
         };
         HiddenRoleSummary: {
             roleId: string;

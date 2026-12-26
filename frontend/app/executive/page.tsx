@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
 import DataTableContainer from "@/components/DataTableContainer";
-import { getJSON } from "@/lib/api";
+import TimeRangeToggle from "@/components/TimeRangeToggle";
+import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
-import type { DailyReport, MetaSummary } from "@/lib/types";
+import { TIME_RANGE_LABELS, isIsoDate, parseTimeRange } from "@/lib/server";
+import type { DailyReport, HeatmapResponse, MetaSummary } from "@/lib/types";
 import { RoleTag, Tag, severityTone } from "@/components/Tags";
 import { capitalize, cleanTitle, formatLabel, formatShortDate, humanizeDates } from "@/lib/brief";
 
@@ -15,7 +17,12 @@ export const metadata: Metadata = {
   title: "Executive Overview",
 };
 
-export default async function ExecutivePage() {
+export default async function ExecutivePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string; date?: string; team?: string }>;
+}) {
+  const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/executive");
   if (!hasPermission(session.permissions, "executive:view")) {
     return (
@@ -27,21 +34,38 @@ export default async function ExecutivePage() {
     );
   }
 
+  const range = parseTimeRange(sp.range, "today");
+  const team = sp.team?.trim() || "";
+
   const [dir, meta] = await Promise.all([
     getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
     getJSON<MetaSummary>("/api/meta/summary", cookieHeader),
   ]);
 
-  const latestDate = meta.latest_update_date ?? "";
+  const latestDate = isIsoDate(sp.date) ? sp.date : (meta.latest_update_date ?? "");
+  const reportQs = [
+    latestDate ? `date=${encodeURIComponent(latestDate)}` : "",
+    team ? `team=${encodeURIComponent(team)}` : "",
+  ]
+    .filter(Boolean)
+    .join("&");
+
   const report = await getJSON<DailyReport>(
-    latestDate ? `/api/reports/daily?date=${encodeURIComponent(latestDate)}` : "/api/reports/daily",
+    reportQs ? `/api/reports/daily?${reportQs}` : "/api/reports/daily",
     cookieHeader
+  );
+
+  const effectiveDate = latestDate || report.date;
+  const heatmapQ = `range=${encodeURIComponent(range)}&as_of=${encodeURIComponent(effectiveDate)}&metric=updates${team ? `&team=${encodeURIComponent(team)}` : ""}`;
+  const heatmap = await getJSONOr<HeatmapResponse | null>(
+    `/api/analytics/heatmap?${heatmapQ}`,
+    cookieHeader,
+    null
   );
 
   const missingRoles = dir.roleCoverage.filter((r) => !r.visible);
   const highBlockers = report.insights.filter((i) => i.severity === "high");
 
-  const effectiveDate = latestDate || report.date;
   const dateLabel = formatShortDate(effectiveDate);
 
   return (
@@ -65,7 +89,25 @@ export default async function ExecutivePage() {
         <p>
           Who can see what across {dir.roleCoverage.length} roles, and the high-priority items for {dateLabel}
         </p>
+        <div className="head-controls no-print" style={{ marginTop: 12 }}>
+          <TimeRangeToggle
+            basePath="/executive"
+            activeRange={range}
+            preserveParams={{ date: sp.date, team: team || undefined }}
+            inline
+          />
+        </div>
       </header>
+
+      {heatmap && (range !== "today" || heatmap.provenance_notice) ? (
+        <div className="callout-dashed" role="status">
+          <strong>{TIME_RANGE_LABELS[range]} overview</strong> ({formatShortDate(heatmap.start_date)} – {formatShortDate(heatmap.end_date)}):{" "}
+          <span className="mono">{heatmap.total_count}</span> updates · provenance{" "}
+          <span className="mono">{heatmap.data_provenance}</span> · granularity{" "}
+          <span className="mono">{heatmap.granularity}</span>.
+          {heatmap.provenance_notice ? ` ${heatmap.provenance_notice}` : ""}
+        </div>
+      ) : null}
 
       <section className="panel">
         <h2 id="role-coverage-h">
