@@ -139,7 +139,7 @@ export default function PluginsPanel({
   }
 
   return (
-    <section className="panel" aria-label="Plugins runtime">
+    <section id="plugins" tabIndex={-1} className="panel health-anchor" aria-label="Plugins runtime">
       <div className="panel-head">
         <h2>Plugins runtime</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>

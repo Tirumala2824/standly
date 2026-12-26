@@ -254,7 +254,7 @@ export default function SkillsPanel({
   }
 
   return (
-    <section className="panel">
+    <section id="skills" tabIndex={-1} className="panel health-anchor" aria-label="AI skills runtime">
       <div className="panel-head">
         <h2>AI skills runtime</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>

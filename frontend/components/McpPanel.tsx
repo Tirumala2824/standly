@@ -29,7 +29,7 @@ export default function McpPanel({ info }: { info: McpInfo }) {
   }
 
   return (
-    <section className="panel" aria-label="Model Context Protocol server">
+    <section id="mcp-server" tabIndex={-1} className="panel health-anchor" aria-label="Model Context Protocol server">
       <div className="panel-head">
         <h2>MCP server (Model Context Protocol)</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>

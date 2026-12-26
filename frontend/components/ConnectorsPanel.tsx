@@ -113,7 +113,7 @@ export default function ConnectorsPanel({
   }
 
   return (
-    <div className="stack-lg">
+    <div id="connectors" tabIndex={-1} className="stack-lg health-anchor">
       {msg ? (
         <div className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>{msg.text}</div>
       ) : null}
