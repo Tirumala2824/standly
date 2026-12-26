@@ -126,6 +126,7 @@ def extract_rules(
     text = user_text(transcript)
     parts = sentences(text)
     names, speaker = _people(known_names, employee_name, roster)
+    matcher = people.PersonMatcher(names, aliases)
 
     status: Literal["completed", "in_progress", "not_completed", "unknown"] = "unknown"
     if any(NOT_DONE.search(s) for s in parts):
@@ -142,7 +143,7 @@ def extract_rules(
     uncertain: list[str] = []
 
     for s in parts:
-        mentions = people.resolve(s, names, speaker, aliases)
+        mentions = matcher.resolve(s, speaker)
         blocking = is_blocker(s)
         past = bool(COMPLETE.search(s) or NOT_DONE.search(s) or PARTIAL.search(s))
         future = bool(PLAN.search(s))
@@ -264,13 +265,14 @@ def _enforce_dependency_rule(
     names are normalised to the canonical full name. Anything else is kept only as an uncertain link.
     """
     names, speaker = _people(known_names, ext.employee_name, roster)
+    matcher = people.PersonMatcher(names, aliases)
     blocked_ids = {
-        m.employee_id for b in ext.blockers for m in people.resolve(b, names, speaker, aliases) if not m.ambiguous
+        m.employee_id for b in ext.blockers for m in matcher.resolve(b, speaker) if not m.ambiguous
     }
     kept: list[str] = []
     uncertain = list(ext.uncertain_dependencies)
     for dep in ext.dependencies:
-        mentions = people.resolve(dep, names, speaker, aliases)
+        mentions = matcher.resolve(dep, speaker)
         resolved = [m for m in mentions if not m.ambiguous]
         if any(m.ambiguous for m in mentions):
             uncertain.append(f"{dep} (person is ambiguous)")
