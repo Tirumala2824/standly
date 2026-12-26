@@ -731,6 +731,12 @@
           "source": {
             "$ref": "#/components/schemas/CallSource"
           },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "context": {
             "$ref": "#/components/schemas/CallContext"
           }
@@ -886,6 +892,12 @@
           },
           "mode": {
             "type": "string"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1176,7 +1188,8 @@
           "display_name",
           "description",
           "config_fields",
-          "secret_fields"
+          "secret_fields",
+          "manifest"
         ],
         "properties": {
           "kind": {
@@ -1199,6 +1212,9 @@
             "items": {
               "$ref": "#/components/schemas/ConnectorCatalogField"
             }
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ConnectorManifest"
           }
         }
       },
@@ -1288,6 +1304,42 @@
           }
         }
       },
+      "ConnectorManifest": {
+        "type": "object",
+        "required": [
+          "allowed_operations",
+          "allowed_hosts",
+          "require_https_in_prod",
+          "default_require_approval",
+          "allowed_env_vars"
+        ],
+        "properties": {
+          "allowed_operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowed_hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "require_https_in_prod": {
+            "type": "boolean"
+          },
+          "default_require_approval": {
+            "type": "boolean"
+          },
+          "allowed_env_vars": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ConnectorSingleResponse": {
         "type": "object",
         "required": [
@@ -1358,6 +1410,24 @@
             "type": "string"
           },
           "enabled": {
+            "type": "boolean"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowed_roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "require_approval": {
             "type": "boolean"
           },
           "config": {
@@ -1506,6 +1576,36 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "team_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowed_roles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "require_approval": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "config": {},
           "secrets": {
@@ -2127,7 +2227,13 @@
           "event": {
             "type": "string"
           },
-          "payload": {}
+          "payload": {},
+          "approval_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       },
       "EffectiveCommitmentStatus": {
@@ -4295,6 +4401,36 @@
               "null"
             ]
           },
+          "team_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowed_roles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "require_approval": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "config": {},
           "secrets": {
             "type": [
@@ -4669,6 +4805,12 @@
           },
           "configured": {
             "type": "boolean"
+          },
+          "configSource": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "baseUrl": {
             "type": "string"
