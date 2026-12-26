@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -15,7 +16,7 @@ from app import config, db, seed
 from app.config import IST_TZ
 from app.main import create_app
 from app.schemas import ExtractedUpdate
-from app.services import actions, insights, privacy, rbac, webhooks
+from app.services import actions, insights, privacy, rbac, reports, webhooks
 from app.services.updates import record_update
 
 DEMO_NOW = datetime(2026, 12, 18, 10, 30, tzinfo=IST_TZ)
@@ -430,3 +431,252 @@ def test_parallel_dashboard_reads_and_concurrent_webhook_writes(tmp_path, monkey
             assert f.result() == [200] * len(read_paths)
         for f in write_futs:
             assert f.result() == "processed"
+
+
+def test_commitment_status_and_alias_materialize_insights_and_actions_before_read(tmp_path, monkeypatch):
+    db_path = tmp_path / "write_paths.db"
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(db_path=db_path, mode="local", demo_now=DEMO_NOW, bolna_api_key=None),
+    )
+    c = db.connect(db_path)
+    db.init_db(c)
+    rbac.seed_rbac_defaults(c)
+    sneha_iyer = int(c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent, role) VALUES (1, 'Sneha Iyer', '+910701', 1, 'FE · Frontend Development')"
+    ).lastrowid)
+    sneha_rao = int(c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent, role) VALUES (1, 'Sneha Rao', '+910702', 1, 'BE · Backend Development')"
+    ).lastrowid)
+    naveen = int(c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent, role) VALUES (1, 'Naveen Kumar', '+910703', 1, 'BE · Backend Development')"
+    ).lastrowid)
+
+    # Create a commitment due yesterday that was mistakenly marked reported_done.
+    record_update(
+        c,
+        naveen,
+        "2026-12-16",
+        ExtractedUpdate(
+            employee_name="Naveen Kumar",
+            today_plan="Finish checkout webhook retry worker.",
+            expected_date="2026-12-17",
+        ),
+    )
+    cid = int(c.execute("SELECT id FROM commitments WHERE employee_id = ?", (naveen,)).fetchone()["id"])
+    c.execute("UPDATE commitments SET status = 'reported_done', reported_done = 1 WHERE id = ?", (cid,))
+
+    # Create a pending circular dependency blocked only by an ambiguous first name ("Sneha").
+    record_update(
+        c,
+        naveen,
+        "2026-12-18",
+        ExtractedUpdate(
+            employee_name="Naveen Kumar",
+            blockers=["Waiting on Sneha for the payment webhook contract."],
+        ),
+    )
+    record_update(
+        c,
+        sneha_rao,
+        "2026-12-18",
+        ExtractedUpdate(
+            employee_name="Sneha Rao",
+            blockers=["Waiting on Naveen Kumar for the retry worker schema."],
+        ),
+    )
+    c.commit()
+    assert c.execute("SELECT COUNT(*) FROM insights WHERE kind = 'delayed_commitment'").fetchone()[0] == 0
+    assert c.execute("SELECT COUNT(*) FROM insights WHERE kind = 'circular_dependency'").fetchone()[0] == 0
+    assert c.execute("SELECT COUNT(*) FROM actions WHERE kind = 'coordinate_sync'").fetchone()[0] == 0
+    c.close()
+
+    client = TestClient(create_app())
+    assert client.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"}).status_code == 200
+
+    # 1. Updating commitment status back to open materializes delayed_commitment before any GET.
+    status_res = client.post(f"/api/commitments/{cid}/status", json={"status": "open", "note": "still pending"})
+    assert status_res.status_code == 200
+
+    # 2. Adding an alias resolving "Sneha" -> Sneha Rao materializes circular_dependency + coordinate_sync before any GET.
+    alias_res = client.post("/api/aliases", json={"alias": "Sneha", "employee_id": sneha_rao, "speaker_id": naveen})
+    assert alias_res.status_code == 201
+
+    check = db.connect(db_path)
+    try:
+        assert sneha_iyer != sneha_rao
+        assert check.execute("SELECT COUNT(*) FROM insights WHERE kind = 'delayed_commitment'").fetchone()[0] == 1
+        circ = check.execute("SELECT id FROM insights WHERE kind = 'circular_dependency'").fetchone()
+        assert circ is not None
+        sync_actions = check.execute(
+            "SELECT * FROM actions WHERE kind = 'coordinate_sync' AND insight_id = ?",
+            (circ["id"],),
+        ).fetchall()
+        assert len(sync_actions) == 1
+    finally:
+        check.close()
+
+
+def test_date_rollover_delayed_commitment_is_read_only_and_reviewable(tmp_path, monkeypatch):
+    db_path = tmp_path / "rollover.db"
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(db_path=db_path, mode="local", demo_now=DEMO_NOW, bolna_api_key=None),
+    )
+    c = db.connect(db_path)
+    db.init_db(c)
+    rbac.seed_rbac_defaults(c)
+    rahul = int(c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent, role) VALUES (1, 'Rahul Mehta', '+910801', 1, 'BE · Backend Development')"
+    ).lastrowid)
+    # On 2026-12-18, expected_date='2026-12-18' is not delayed yet; on 2026-12-19 it rolls over to delayed.
+    record_update(
+        c,
+        rahul,
+        "2026-12-17",
+        ExtractedUpdate(
+            employee_name="Rahul Mehta",
+            today_plan="Deliver OpenAPI spec for payments.",
+            expected_date="2026-12-18",
+        ),
+    )
+    c.commit()
+    assert c.execute("SELECT COUNT(*) FROM insights WHERE kind = 'delayed_commitment'").fetchone()[0] == 0
+    c.close()
+
+    app = create_app()
+    client = TestClient(app)
+    assert client.post("/api/auth/login", json={"email": "cto@technova.example", "passcode": "exec-cto"}).status_code == 200
+
+    # Read next day's daily report over a strictly read-only connection (zero writes allowed).
+    def readonly_conn():
+        ro = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, check_same_thread=False)
+        ro.row_factory = sqlite3.Row
+        ro.execute("PRAGMA query_only = ON")
+        try:
+            yield ro
+        finally:
+            ro.close()
+
+    app.dependency_overrides[db.get_conn] = readonly_conn
+    try:
+        daily = client.get("/api/reports/daily?date=2026-12-19")
+        assert daily.status_code == 200
+        payload = daily.json()
+        delayed = [i for i in payload["insights"] if i["kind"] == "delayed_commitment"]
+        assert len(delayed) == 1
+        ins = delayed[0]
+        assert ins["first_seen_date"] == "2026-12-19"
+        assert ins["is_new"] is True
+        assert ins["needs_review"] is True
+        assert payload["summary"]["new_insights"] >= 1
+    finally:
+        app.dependency_overrides.clear()
+
+    # Confirm the read performed zero writes to insights.
+    check = db.connect(db_path)
+    try:
+        assert check.execute("SELECT COUNT(*) FROM insights WHERE id = ?", (ins["id"],)).fetchone()[0] == 0
+    finally:
+        check.close()
+
+    # Reviewing the unpersisted date-rollover insight must persist it first and succeed.
+    review_res = client.post(
+        f"/api/insights/{ins['id']}/review",
+        json={"decision": "accepted", "as_of": "2026-12-19", "note": "Following up with Rahul"},
+    )
+    assert review_res.status_code == 201
+    assert review_res.json()["decision"] == "accepted"
+
+    check2 = db.connect(db_path)
+    try:
+        row = check2.execute("SELECT first_seen_date, last_seen_date FROM insights WHERE id = ?", (ins["id"],)).fetchone()
+        assert row is not None
+        assert row["first_seen_date"] == "2026-12-19"
+        assert check2.execute("SELECT COUNT(*) FROM insight_reviews WHERE insight_id = ?", (ins["id"],)).fetchone()[0] == 1
+    finally:
+        check2.close()
+
+
+def test_webhook_ingest_rolls_back_dedupe_key_when_insight_sync_fails(tmp_path, monkeypatch):
+    db_path = tmp_path / "webhook_atomic.db"
+    c = db.connect(db_path)
+    db.init_db(c)
+    rahul = int(c.execute(
+        "INSERT INTO employees (team_id, name, phone, consent, role) VALUES (1, 'Rahul Mehta', '+910901', 1, 'BE · Backend Development')"
+    ).lastrowid)
+    c.execute("INSERT INTO calls (employee_id, execution_id, status, call_date) VALUES (?, 'ex-atomic', 'queued', '2026-12-18')", (rahul,))
+    c.commit()
+
+    secret = "test"
+    payload = json.dumps({
+        "id": "ex-atomic",
+        "status": "completed",
+        "transcript": "user: Finished auth middleware and starting checkout tests today.",
+    }).encode()
+    sig = webhooks.sign(secret, payload)
+
+    real_sync = reports.sync_insights
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("simulated insight sync failure")
+
+    monkeypatch.setattr(reports, "sync_insights", boom)
+    with pytest.raises(RuntimeError, match="simulated insight sync failure"):
+        webhooks.ingest_event(c, payload, sig, secret)
+
+    # Dedupe key and update must have rolled back cleanly so a retry can succeed.
+    assert c.execute("SELECT COUNT(*) FROM webhook_events").fetchone()[0] == 0
+    assert c.execute("SELECT COUNT(*) FROM updates").fetchone()[0] == 0
+
+    monkeypatch.setattr(reports, "sync_insights", real_sync)
+    assert webhooks.ingest_event(c, payload, sig, secret) == "processed"
+    assert c.execute("SELECT COUNT(*) FROM webhook_events WHERE result = 'processed'").fetchone()[0] == 1
+    assert c.execute("SELECT COUNT(*) FROM updates").fetchone()[0] == 1
+    c.close()
+
+
+def test_twelve_concurrent_daily_reports_complete_without_lock_stalls(tmp_path, monkeypatch):
+    db_path = tmp_path / "concurrent12.db"
+    monkeypatch.setattr(
+        config,
+        "settings",
+        config.Settings(db_path=db_path, mode="demo", demo_now=DEMO_NOW, bolna_api_key=None),
+    )
+    seed.load(db_path=db_path)
+
+    app = create_app()
+    client = TestClient(app)
+    assert client.post(
+        "/api/auth/login",
+        json={"email": "em.platform@technova.example", "passcode": "mgr-eng"},
+    ).status_code == 200
+    cookies = dict(client.cookies)
+
+    workers = 12
+    barrier = threading.Barrier(workers)
+
+    def fetch_daily(_: int) -> tuple[int, int, float]:
+        tc = TestClient(app)
+        tc.cookies.update(cookies)
+        barrier.wait()
+        t0 = time.perf_counter()
+        res = tc.get("/api/reports/daily?date=2026-12-18")
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        count = res.json()["summary"]["insight_count"] if res.status_code == 200 else -1
+        return res.status_code, count, elapsed_ms
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(fetch_daily, range(workers)))
+
+    statuses = [r[0] for r in results]
+    counts = [r[1] for r in results]
+    latencies_ms = [r[2] for r in results]
+
+    assert statuses == [200] * workers
+    assert len(set(counts)) == 1 and counts[0] > 0
+    # Must stay dramatically below the 22,787.44 ms rollback-journal write-lock baseline.
+    assert max(latencies_ms) < 5000.0
+
