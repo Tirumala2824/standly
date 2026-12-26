@@ -65,8 +65,7 @@ pub async fn seed_rbac_defaults(pool: &SqlitePool, is_production: bool) -> AppRe
                     .await
                     .map_err(map_sqlx_err)?;
             if exists.is_none() {
-                let hash = password::hash_passcode(raw_passcode)
-                    .map_err(|e| AppError::Internal(format!("password hash failed: {e}")))?;
+                let hash = password::hash_passcode_async(*raw_passcode).await?;
                 sqlx::query(
                     "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
                      VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'policy_directory')",
