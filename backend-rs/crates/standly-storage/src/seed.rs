@@ -98,6 +98,10 @@ pub async fn reset_and_seed(
         "calls",
         "employees",
     ];
+    sqlx::query("UPDATE auth_accounts SET employee_id = NULL")
+        .execute(pool)
+        .await
+        .map_err(map_sqlx_err)?;
     for t in tables {
         sqlx::query(&format!("DELETE FROM {t}"))
             .execute(pool)
@@ -169,6 +173,9 @@ pub async fn load_seed_if_exists(
         };
         emp_ids.insert(emp.name.clone(), eid);
     }
+    crate::db::backfill_unambiguous_employee_links(pool)
+        .await
+        .map_err(map_sqlx_err)?;
 
     let mut updates = data.updates;
     updates.sort_by(|a, b| a.date.cmp(&b.date));

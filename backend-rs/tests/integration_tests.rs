@@ -2538,6 +2538,18 @@ async fn test_text_checkin_fallback_and_overwrite_guard() {
     .await
     .unwrap()
     .last_insert_rowid();
+    sqlx::query("UPDATE auth_accounts SET employee_id = ? WHERE email = ?")
+        .bind(divya_id)
+        .bind("divya.rao@technova.example")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE auth_accounts SET employee_id = ? WHERE email = ?")
+        .bind(rahul_id)
+        .bind("rahul.sharma@technova.example")
+        .execute(&state.pool)
+        .await
+        .unwrap();
 
     let failed_call_id: i64 = sqlx::query(
         "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
@@ -2851,4 +2863,663 @@ fn test_async_skill_metadata_and_approval_contract() {
     let result = SkillRunResult::from(pending);
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
+}
+
+#[tokio::test]
+async fn test_skill_id_traversal_rejected_without_contacting_ai_service() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = hits.clone();
+    let mock_ai = axum::Router::new().fallback(move || {
+        let hits = hits_clone.clone();
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            (StatusCode::OK, axum::Json(json!({ "ok": true })))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, mock_ai).await.unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Demo);
+    cfg.ai_service_url = format!("http://{addr}");
+    let (app, _state) = build_app(cfg).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    let get_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/skills/..%2Fintelligence%2Fextract")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        get_res.status() == StatusCode::BAD_REQUEST
+            || get_res.status() == StatusCode::UNPROCESSABLE_ENTITY,
+        "expected 400 or 422, got {}",
+        get_res.status()
+    );
+
+    let run_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/skills/..%2Fintelligence%2Fredact/run")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "input": {} }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        run_res.status() == StatusCode::BAD_REQUEST
+            || run_res.status() == StatusCode::UNPROCESSABLE_ENTITY,
+        "expected 400 or 422, got {}",
+        run_res.status()
+    );
+
+    let health_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/skills/..%2Fintelligence%2Fextract/health")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        health_res.status() == StatusCode::BAD_REQUEST
+            || health_res.status() == StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "ai-service must never be contacted on invalid skill_id"
+    );
+}
+
+#[tokio::test]
+async fn test_team_lead_scope_guards_actions_graph_and_quality() {
+    let mock_ai = axum::Router::new().route(
+        "/internal/skills/dependency-detection/execute",
+        axum::routing::post(|| async {
+            (
+                StatusCode::OK,
+                axum::Json(json!({
+                    "skill_id": "dependency-detection",
+                    "version": "1.0.0",
+                    "ok": true,
+                    "duration_ms": 1.0,
+                    "output": {
+                        "insights": [],
+                        "graph": {
+                            "as_of": "2026-12-18",
+                            "nodes": [
+                                { "id": 1, "name": "Backend Dev", "team": "Backend Development" },
+                                { "id": 2, "name": "Frontend Dev", "team": "Frontend Development" },
+                                { "id": 3, "name": "Isolated QA", "team": "QA" }
+                            ],
+                            "edges": [
+                                { "from_id": 1, "from": "Backend Dev", "to_id": 2, "to": "Frontend Dev", "subject": "API spec", "mutual": false, "evidence": [] },
+                                { "from_id": 3, "from": "Isolated QA", "to_id": 3, "to": "Isolated QA", "subject": "QA env", "mutual": false, "evidence": [] }
+                            ],
+                            "promises": []
+                        }
+                    }
+                })),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, mock_ai).await.unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir, RunMode::Local);
+    cfg.ai_service_url = format!("http://{addr}");
+    let (app, state) = build_app(cfg).await.unwrap();
+
+    // Seed three employees across teams (ids 1, 2, 3)
+    let be_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Backend Dev', '+91-90000-0001', 1, 'Backend Engineer · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let fe_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Frontend Dev', '+91-90000-0002', 1, 'Frontend Engineer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let qa_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Isolated QA', '+91-90000-0003', 1, 'QA Engineer · QA')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    assert_eq!((be_id, fe_id, qa_id), (1, 2, 3));
+
+    // Actions: one in-scope (be_id), one out-of-scope (fe_id), one org-wide NULL target
+    let in_scope_act: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, created_date)
+         VALUES ('follow_up_question', 'In-scope BE action', ?, '{}', '2026-12-18')",
+    )
+    .bind(be_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let out_scope_act: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, created_date)
+         VALUES ('follow_up_question', 'Out-of-scope FE action', ?, '{}', '2026-12-18')",
+    )
+    .bind(fe_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let null_target_act: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, created_date)
+         VALUES ('coordinate_sync', 'Org-wide null action', NULL, '{}', '2026-12-18')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Updates & corrections for BE (1) and FE (2)
+    let be_upd: i64 = sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, yesterday_update, today_plan)
+         VALUES (?, '2026-12-18', 'Did BE work', 'More BE work')",
+    )
+    .bind(be_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let fe_upd: i64 = sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, yesterday_update, today_plan)
+         VALUES (?, '2026-12-18', 'Did FE work', 'More FE work')",
+    )
+    .bind(fe_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    sqlx::query(
+        "INSERT INTO corrections (update_id, field, old_value, new_value, corrected_by)
+         VALUES (?, 'blockers', 'a', 'b', 'lead')",
+    )
+    .bind(be_upd)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO corrections (update_id, field, old_value, new_value, corrected_by)
+         VALUES (?, 'today_plan', 'x', 'y', 'lead')",
+    )
+    .bind(fe_upd)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // Login as team_lead (Rahul Sharma, Backend Development) and CTO (scope = all)
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    // 1. list_actions: team_lead sees only in-scope action (not FE, not NULL)
+    let lead_acts_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/actions")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_acts_res.status(), StatusCode::OK);
+    let lead_acts = body_json(lead_acts_res).await;
+    let lead_act_ids: Vec<i64> = lead_acts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(lead_act_ids, vec![in_scope_act]);
+
+    // CTO (scope = all) sees all 3 actions including NULL-target action
+    let cto_acts_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/actions")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_acts_res.status(), StatusCode::OK);
+    let cto_acts = body_json(cto_acts_res).await;
+    assert_eq!(cto_acts.as_array().unwrap().len(), 3);
+
+    // 2. decide_action: team_lead gets 404 on out-of-scope and NULL-target actions, 200 on in-scope
+    for forbidden_id in [out_scope_act, null_target_act] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/actions/{forbidden_id}/decision"))
+                    .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "decision": "approved" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    let ok_dec = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/actions/{in_scope_act}/decision"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "decision": "approved" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_dec.status(), StatusCode::OK);
+
+    // CTO can decide NULL-target action
+    let cto_dec = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/actions/{null_target_act}/decision"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "decision": "approved" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_dec.status(), StatusCode::OK);
+
+    // 3. dependency_graph: team_lead sees nodes 1 (in-scope) and 2 (connected via allowed edge), NOT 3 (out-of-scope)
+    let graph_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/dependencies/graph?as_of=2026-12-18")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(graph_res.status(), StatusCode::OK);
+    let graph = body_json(graph_res).await;
+    let node_ids: Vec<i64> = graph["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_i64().unwrap())
+        .collect();
+    assert!(node_ids.contains(&1));
+    assert!(node_ids.contains(&2));
+    assert!(
+        !node_ids.contains(&3),
+        "out-of-scope node 3 must be filtered out"
+    );
+
+    // 4. quality: team_lead sees only BE correction ('blockers'), NOT FE ('today_plan')
+    let qual_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/quality")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(qual_res.status(), StatusCode::OK);
+    let qual = body_json(qual_res).await;
+    let corrs = qual["corrections"].as_array().unwrap();
+    assert_eq!(corrs.len(), 1);
+    assert_eq!(corrs[0]["field"], "blockers");
+    assert_eq!(corrs[0]["n"], 1);
+
+    // CTO sees both corrections
+    let cto_qual_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/quality")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cto_qual_res.status(), StatusCode::OK);
+    let cto_qual = body_json(cto_qual_res).await;
+    assert_eq!(cto_qual["corrections"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn test_edit_employee_enforces_scope_and_field_validation() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    // Grant team:manage to team_lead so we can test team-scoped team:manage enforcement
+    let perms_json: String =
+        sqlx::query_scalar("SELECT permissions FROM roles WHERE id = 'team_lead'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    let mut perms: Vec<String> = serde_json::from_str(&perms_json).unwrap();
+    if !perms.iter().any(|p| p == "team:manage") {
+        perms.push("team:manage".into());
+    }
+    sqlx::query("UPDATE roles SET permissions = ? WHERE id = 'team_lead'")
+        .bind(serde_json::to_string(&perms).unwrap())
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    let be_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Backend Member', '+91-90000-1001', 1, 'Backend Engineer · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let fe_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Frontend Member', '+91-90000-1002', 1, 'Frontend Engineer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+
+    // Out-of-scope employee -> 404
+    let oos_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{fe_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "name": "Hijacked" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(oos_res.status(), StatusCode::NOT_FOUND);
+
+    // Invalid payloads on in-scope employee -> 422
+    let bad_payloads = vec![
+        json!({ "name": "   " }),
+        json!({ "phone": "12345" }),
+        json!({ "calling_window_start": "9:00" }),
+        json!({ "calling_window_start": "25:00" }),
+        json!({ "calling_window_end": "10:60" }),
+        json!({ "timezone": "Not/A_Real_Zone" }),
+        json!({ "skip_date": "2026-13-40" }),
+        json!({ "skip_date": "18-12-2026" }),
+    ];
+    for payload in bad_payloads {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/employees/{be_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "expected 422 for payload {payload}"
+        );
+    }
+
+    // Valid patch on in-scope employee -> 200
+    let ok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{be_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Backend Member Updated",
+                        "phone": "+91-90000-9999",
+                        "calling_window_start": "09:30",
+                        "calling_window_end": "17:45",
+                        "timezone": "Asia/Kolkata",
+                        "skip_date": "2026-12-20"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::OK);
+    let updated = body_json(ok_res).await;
+    assert_eq!(updated["name"], "Backend Member Updated");
+    assert_eq!(updated["calling_window_start"], "09:30");
+    assert_eq!(updated["skip_date"], "2026-12-20");
+
+    // Clearing skip_date with empty string -> 200 and skip_date = null
+    let clear_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/employees/{be_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "skip_date": "" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(clear_res.status(), StatusCode::OK);
+    let cleared = body_json(clear_res).await;
+    assert!(cleared["skip_date"].is_null());
+}
+
+#[tokio::test]
+async fn test_self_service_uses_employee_id_fk_across_renames_and_duplicates() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    // Insert Divya Rao employee and backfill unambiguous links
+    let divya_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Divya Rao', '+91-91000-0201', 1, 'Frontend Developer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    standly_storage::db::backfill_unambiguous_employee_links(&state.pool)
+        .await
+        .unwrap();
+
+    // Rename Divya's employee record AND create a duplicate employee with the old name 'Divya Rao'
+    sqlx::query("UPDATE employees SET name = 'Divya Rao-Patel' WHERE id = ?")
+        .bind(divya_id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let dup_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Divya Rao', '+91-91000-9999', 1, 'QA Engineer · QA')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    assert_ne!(divya_id, dup_id);
+
+    let (divya_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    // /api/me resolves to divya_id ('Divya Rao-Patel'), NOT dup_id
+    let me_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_res.status(), StatusCode::OK);
+    let me_body = body_json(me_res).await;
+    assert_eq!(me_body["employee"]["id"], divya_id);
+    assert_eq!(me_body["employee"]["name"], "Divya Rao-Patel");
+
+    // /api/me/consent updates divya_id only
+    let consent_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/consent")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "consent": false }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(consent_res.status(), StatusCode::OK);
+    let dup_consent: i64 = sqlx::query_scalar("SELECT consent FROM employees WHERE id = ?")
+        .bind(dup_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(dup_consent, 1, "duplicate-name employee must be untouched");
+
+    // /api/me/skip-today, /api/me/export, /api/me/deletion-request all succeed for divya_id
+    let skip_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/skip-today")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(skip_res.status(), StatusCode::OK);
+
+    let export_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me/export")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(export_res.status(), StatusCode::OK);
+    let export_body = body_json(export_res).await;
+    assert_eq!(export_body["employee"]["id"], divya_id);
+
+    let del_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/deletion-request")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_res.status(), StatusCode::ACCEPTED);
+
+    // Unlinked account (employee_id IS NULL) MUST NOT fall back to lower(name)
+    sqlx::query("UPDATE auth_accounts SET employee_id = NULL WHERE email = ?")
+        .bind("divya.rao@technova.example")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let unlinked_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        unlinked_res.status(),
+        StatusCode::NOT_FOUND,
+        "unlinked account must not fall back to lower(name)"
+    );
 }

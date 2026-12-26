@@ -41,8 +41,10 @@ pub async fn list_actions(
         .into_iter()
         .filter(|r| {
             let tid: Option<i64> = r.get("target_employee_id");
-            tid.map(|id| dir.allowed_backend_ids.contains(&id))
-                .unwrap_or(true)
+            match tid {
+                Some(id) => dir.allowed_backend_ids.contains(&id),
+                None => user.role.scope == "all",
+            }
         })
         .map(|r| {
             let p: String = r.get("payload");
@@ -93,6 +95,23 @@ pub async fn decide_action(
     if body.decision != "approved" && body.decision != "rejected" {
         return Err(AppError::Unprocessable(
             "decision must be approved or rejected".into(),
+        ));
+    }
+    let target_row = sqlx::query("SELECT target_employee_id FROM actions WHERE id = ?")
+        .bind(action_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(map_sqlx_err)?
+        .ok_or_else(|| AppError::NotFound("action not found or already decided".into()))?;
+    let target_employee_id: Option<i64> = target_row.get("target_employee_id");
+    let dir = rbac::build_directory(pool, user).await?;
+    let in_scope = match target_employee_id {
+        Some(tid) => dir.allowed_backend_ids.contains(&tid),
+        None => user.role.scope == "all",
+    };
+    if !in_scope {
+        return Err(AppError::NotFound(
+            "action not found or already decided".into(),
         ));
     }
     let res = sqlx::query(

@@ -6,12 +6,15 @@ use standly_domain::{
 
 use crate::{db::audit_log, map_sqlx_err, updates::row_to_update};
 
-async fn find_self_employee(
+pub async fn find_self_employee(
     pool: &SqlitePool,
     user: &AuthUser,
 ) -> AppResult<sqlx::sqlite::SqliteRow> {
-    sqlx::query("SELECT * FROM employees WHERE lower(name) = lower(?)")
-        .bind(&user.name)
+    let emp_id = user
+        .employee_id
+        .ok_or_else(|| AppError::NotFound("No engineer record is linked to this account".into()))?;
+    sqlx::query("SELECT * FROM employees WHERE id = ?")
+        .bind(emp_id)
         .fetch_optional(pool)
         .await
         .map_err(map_sqlx_err)?

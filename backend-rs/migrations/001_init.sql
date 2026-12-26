@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS auth_accounts (
     title TEXT NOT NULL,
     team TEXT NOT NULL DEFAULT '',
     role_id TEXT NOT NULL REFERENCES roles(id),
+    employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
     passcode_hash TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
     source TEXT NOT NULL DEFAULT 'policy_directory',

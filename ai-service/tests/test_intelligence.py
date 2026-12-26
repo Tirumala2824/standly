@@ -203,3 +203,57 @@ def test_daily_brief_synthesis_and_ask_standly() -> None:
     assert ask.status_code == 200
     assert ask.json()["output"]["grounded"] is True
     assert ask.json()["output"]["sources"][0]["update_id"] == 10
+
+
+def test_privacy_redact_value_recursively_redacts_nested_structures() -> None:
+    from app.services import privacy
+
+    nested = {
+        "email_field": "Contact alice@example.com for details",
+        "phone_list": ["Call +91 98765 43210 asap", ("Account 1234567890", 42)],
+        "nested": {"note": "Backup bob.smith@corp.io or 555-867-5309"},
+        "count": 7,
+        "flag": True,
+    }
+    redacted = privacy.redact_value(nested)
+    assert redacted["email_field"] == "Contact [email] for details"
+    assert redacted["phone_list"][0] == "Call [phone] asap"
+    assert redacted["phone_list"][1] in (("Account [phone]", 42), ("Account [number]", 42))
+    assert "1234567890" not in redacted["phone_list"][1][0]
+    assert redacted["nested"]["note"] == "Backup [email] or [phone]"
+    assert redacted["count"] == 7
+    assert redacted["flag"] is True
+
+
+def test_extract_standup_redacts_pii_inside_extracted_data() -> None:
+    resp = client.post(
+        "/internal/intelligence/extract",
+        headers=_headers(),
+        json={
+            "transcript": "Yesterday I emailed alice@example.com about ticket 9876543210.",
+            "employee_name": "Rahul Mehta",
+            "known_names": ["Rahul Mehta", "Priya Nair"],
+            "extracted_data": {
+                "yesterday_update": "Spoke with alice@example.com on +91 98765 43210",
+                "today_plan": "Verify order 1234567890 with Priya",
+                "blockers": ["Waiting on bob@corp.io at 555-867-5309"],
+                "dependencies": [],
+                "previous_commitment_status": "in_progress",
+            },
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["method"] == "bolna"
+    upd = body["update"]
+    assert "alice@example.com" not in upd["yesterday_update"]
+    assert "+91 98765 43210" not in upd["yesterday_update"]
+    assert "[email]" in upd["yesterday_update"]
+    assert "[phone]" in upd["yesterday_update"]
+    assert "1234567890" not in upd["today_plan"]
+    assert "[phone]" in upd["today_plan"] or "[number]" in upd["today_plan"]
+    assert all("bob@corp.io" not in b and "555-867-5309" not in b for b in upd["blockers"])
+    assert any("[email]" in b and "[phone]" in b for b in upd["blockers"])
+    assert "alice@example.com" not in body["redacted_transcript"]
+    assert "9876543210" not in body["redacted_transcript"]
+

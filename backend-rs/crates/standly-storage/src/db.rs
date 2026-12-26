@@ -60,6 +60,13 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     }
+    if !col_names.contains("employee_id") {
+        sqlx::query(
+            "ALTER TABLE auth_accounts ADD COLUMN employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL",
+        )
+        .execute(pool)
+        .await?;
+    }
 
     // Track and apply 002_connector_scoping.sql idempotently
     sqlx::query(
@@ -94,6 +101,48 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .await?;
     }
 
+    let applied_003: Option<(String,)> = sqlx::query_as(
+        "SELECT version FROM schema_migrations WHERE version = '003_auth_accounts_employee_id'",
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    if applied_003.is_none() {
+        backfill_unambiguous_employee_links(pool).await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('003_auth_accounts_employee_id')",
+        )
+        .execute(pool)
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Links `auth_accounts.employee_id` only where there is an unambiguous 1-to-1
+/// case-insensitive name match between `auth_accounts` and `employees`.
+pub async fn backfill_unambiguous_employee_links(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE auth_accounts
+         SET employee_id = (
+             SELECT e.id
+             FROM employees e
+             WHERE lower(trim(e.name)) = lower(trim(auth_accounts.name))
+         )
+         WHERE employee_id IS NULL
+           AND (
+               SELECT COUNT(*)
+               FROM employees e
+               WHERE lower(trim(e.name)) = lower(trim(auth_accounts.name))
+           ) = 1
+           AND (
+               SELECT COUNT(*)
+               FROM auth_accounts a2
+               WHERE lower(trim(a2.name)) = lower(trim(auth_accounts.name))
+           ) = 1",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

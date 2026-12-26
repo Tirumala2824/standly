@@ -103,7 +103,7 @@ async fn login(
     }
 
     let row = sqlx::query(
-        "SELECT id, name, email, title, team, role_id, passcode_hash, active FROM auth_accounts WHERE email = ?",
+        "SELECT id, name, email, title, team, role_id, employee_id, passcode_hash, active FROM auth_accounts WHERE email = ?",
     )
     .bind(&email)
     .fetch_optional(&state.pool)
@@ -199,6 +199,7 @@ async fn login(
         name,
         title: row.get("title"),
         team: row.get("team"),
+        employee_id: row.get("employee_id"),
         role,
     };
 
