@@ -7,13 +7,13 @@
     "build": "next build",
     "start": "next start -p 3000",
     "lint": "eslint",
+    "check:style": "node scripts/verify-style-guardrails.mjs",
     "generate:types": "openapi-typescript ../contracts/openapi.json -o lib/generated/openapi.ts",
     "test:rbac": "node scripts/verify-rbac.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@standly/voice": "file:../packages/standly-voice",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

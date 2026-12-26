@@ -35,7 +35,6 @@ const nextConfig = {
   poweredByHeader: false,
   output: "standalone",
   outputFileTracingRoot: path.resolve(__dirname, ".."),
-  transpilePackages: ["@standly/voice"],
   turbopack: {
     root: path.resolve(__dirname, ".."),
   },

@@ -98,7 +98,6 @@ body {
   font-size: 13px;
   line-height: 18px;
   text-decoration: none;
-  box-shadow: 0 4px 14px rgba(24, 24, 27, 0.18);
   transform: translateY(-200%);
 }
 .skip-link:focus,
@@ -358,7 +357,7 @@ kbd {
 .tag[data-tone="role"]::before {
   display: block;
   background: var(--tone, var(--quiet));
-  box-shadow: inset 0 0 0 1px rgba(24, 24, 27, 0.18);
+  border: 1px solid var(--line-strong);
 }
 .tag[data-tone="neg"] { color: var(--ink); }
 
@@ -407,12 +406,13 @@ kbd {
   align-items: center;
   height: 28px;
   padding: 0 12px;
+  border: 1px solid transparent;
   border-radius: var(--r-control);
   font-family: var(--f-mono);
   font-size: 12px;
   color: var(--ink-2);
   text-decoration: none;
-  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .date-tab:hover {
   color: var(--ink);
@@ -420,7 +420,7 @@ kbd {
 .date-tab.active {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--line);
+  border-color: var(--line-strong);
 }
 
 .notice {
@@ -589,7 +589,14 @@ kbd {
 }
 .btn-ink[aria-pressed="true"],
 .btn-ghost[aria-pressed="true"] {
-  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--line-strong);
+  border-color: var(--ink);
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+}
+.btn-ink[aria-pressed="true"]:focus-visible,
+.btn-ghost[aria-pressed="true"]:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 .ptt-btn:disabled,
 .btn-ink:disabled,
@@ -683,7 +690,6 @@ kbd {
   border-radius: var(--r-panel);
   background: var(--deck);
   border: 1px solid var(--deck-line);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: var(--deck-text);
   padding: 24px;
   display: flex;
@@ -852,6 +858,50 @@ kbd {
   font-size: 12px;
   color: var(--deck-text-2);
 }
+.deck-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--deck-line);
+  font-size: 12px;
+  color: var(--deck-text-2);
+}
+.deck-control-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.deck-control-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.deck-select {
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--deck-line-strong);
+  background: var(--deck-raised);
+  color: var(--deck-text);
+  font-family: var(--f-body);
+  font-size: 12px;
+  line-height: 16px;
+}
+.deck-checkbox {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--lime);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.deck-privacy-note {
+  color: var(--deck-muted);
+}
 
 /* =====================================================================
    Cited answer
@@ -976,9 +1026,9 @@ kbd {
   background: var(--raised);
 }
 .avatar-pill.active {
-  border-color: var(--ink);
+  border: 2px solid var(--ink);
+  padding: 0 11px 0 3px;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--ink);
 }
 .avatar-circle {
   width: 24px;
@@ -1109,8 +1159,9 @@ kbd {
   background: #fbfbfa;
 }
 .brief-card.is-reading {
-  background: #fbfbfa;
-  box-shadow: inset 2px 0 0 var(--ink);
+  background: var(--raised);
+  border-left: 2px solid var(--ink);
+  padding-left: 18px;
 }
 .brief-card.is-dimmed {
   opacity: 0.5;
@@ -1645,8 +1696,7 @@ th.num {
 }
 .account-row[aria-pressed="true"] {
   background: var(--surface);
-  border-color: var(--line-strong);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  border-color: var(--ink);
 }
 .account-name {
   font-weight: 500;
@@ -1799,7 +1849,7 @@ th.num {
   height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
-  box-shadow: inset 0 0 0 1px rgba(24, 24, 27, 0.18);
+  border: 1px solid var(--line-strong);
 }
 code.mono {
   font-size: 0.92em;
