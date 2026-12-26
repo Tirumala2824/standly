@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
 import DataTableContainer from "@/components/DataTableContainer";
@@ -14,6 +15,10 @@ import { getAppContext } from "@/lib/server";
 import type { CallRecord, Employee } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Calls",
+};
 
 const SOURCES = ["all", "live", "simulated", "seed"] as const;
 

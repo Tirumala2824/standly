@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import AccessRestricted from "@/components/AccessRestricted";
 import RoleManager from "@/components/RoleManager";
 import { getJSON } from "@/lib/api";
@@ -5,6 +6,10 @@ import { requireSession } from "@/lib/auth";
 import { hasPermission, type PermissionDef, type ResolvedRole } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Roles & Access",
+};
 
 type RolesPayload = {
   permissions: PermissionDef[];

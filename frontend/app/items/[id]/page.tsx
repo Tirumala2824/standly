@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
@@ -7,13 +8,36 @@ import { StateChip } from "@/components/InsightCard";
 import ReviewControls from "@/components/ReviewControls";
 import { Tag, severityTone } from "@/components/Tags";
 import { ApiError, getJSON, getJSONOr } from "@/lib/api";
-import { requireSession } from "@/lib/auth";
+import { getCookieHeader, getSessionFromBackend, requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate } from "@/lib/server";
 import type { Commitment, Insight, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ date?: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const sp = await searchParams;
+  const session = await getSessionFromBackend();
+  if (!session) {
+    return { title: "Insight Details" };
+  }
+  try {
+    const cookieHeader = await getCookieHeader();
+    const date = isIsoDate(sp.date) ? sp.date : (await getAppContext(cookieHeader)).today;
+    const item = await getJSON<Insight>(`/api/insights/${encodeURIComponent(id)}?as_of=${date}`, cookieHeader);
+    return { title: item.title || "Insight Details" };
+  } catch {
+    return { title: "Insight Details" };
+  }
+}
 
 const DECISION_TEXT: Record<string, string> = {
   accepted: "Accepted",

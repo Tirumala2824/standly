@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
 /** Lead verification and match correction. Reported done is never treated as verified on its own. */
 export default function CommitmentActions({
@@ -19,7 +20,7 @@ export default function CommitmentActions({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [fixing, setFixing] = useState(false);
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
 
   if (!canAct) return verified ? null : <span className="verify-note">Needs a Tech Lead to verify</span>;
 
@@ -56,7 +57,7 @@ export default function CommitmentActions({
             ))}
         </div>
       ) : null}
-      {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
+      <StatusMessage message={msg} />
     </div>
   );
 }

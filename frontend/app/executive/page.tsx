@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
 import DataTableContainer from "@/components/DataTableContainer";
@@ -9,6 +10,10 @@ import { RoleTag, Tag, severityTone } from "@/components/Tags";
 import { capitalize, cleanTitle, formatLabel, formatShortDate, humanizeDates } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Executive Overview",
+};
 
 export default async function ExecutivePage() {
   const { session, cookieHeader } = await requireSession("/executive");

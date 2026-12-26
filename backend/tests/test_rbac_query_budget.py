@@ -81,19 +81,36 @@ def test_build_directory_executes_constant_four_queries(conn: sqlite3.Connection
     _seed_scaled_org(conn, employee_count)
     actor = _make_actor(conn, "manager")
 
-    executed: list[str] = []
-    conn.set_trace_callback(executed.append)
+    # Cold-cache path: constant 4 SELECT queries regardless of employee count
+    rbac.invalidate_policy_cache(conn)
+    cold_executed: list[str] = []
+    conn.set_trace_callback(cold_executed.append)
     try:
         directory = rbac.build_directory(conn, actor)
     finally:
         conn.set_trace_callback(None)
 
-    assert len(executed) == 4, f"Expected 4 queries for {employee_count} employees, got {len(executed)}: {executed}"
+    cold_selects = [q for q in cold_executed if q.strip().upper().startswith("SELECT")]
+    assert len(cold_selects) == 4, f"Expected 4 cold SELECT queries for {employee_count} employees, got {len(cold_selects)}: {cold_selects}"
     assert directory["totalUsersInSource"] >= employee_count
-    assert "FROM roles" in executed[0]
-    assert "FROM role_rules" in executed[1]
-    assert "FROM employees" in executed[2]
-    assert "FROM auth_accounts" in executed[3]
+    assert "FROM roles" in cold_selects[0]
+    assert "FROM role_rules" in cold_selects[1]
+    assert "FROM employees" in cold_selects[2]
+    assert "FROM auth_accounts" in cold_selects[3]
+
+    # Warm-cache path: skips roles and role_rules SELECTs, executing only employees + auth_accounts
+    warm_executed: list[str] = []
+    conn.set_trace_callback(warm_executed.append)
+    try:
+        warm_directory = rbac.build_directory(conn, actor)
+    finally:
+        conn.set_trace_callback(None)
+
+    warm_selects = [q for q in warm_executed if q.strip().upper().startswith("SELECT")]
+    assert len(warm_selects) == 2, f"Expected 2 warm SELECT queries for {employee_count} employees, got {len(warm_selects)}: {warm_selects}"
+    assert warm_directory["totalUsersInSource"] == directory["totalUsersInSource"]
+    assert "FROM employees" in warm_selects[0]
+    assert "FROM auth_accounts" in warm_selects[1]
 
 
 def test_classify_employee_role_standalone_and_preloaded_match(conn: sqlite3.Connection) -> None:
