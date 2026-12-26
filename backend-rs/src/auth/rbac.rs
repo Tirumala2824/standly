@@ -7,8 +7,8 @@ pub use standly_domain::{
 };
 pub use standly_storage::rbac::{
     build_directory, create_role, delete_role, list_permissions, parse_team, resolve_all_roles,
-    resolve_role, seed_rbac_defaults, DEFAULT_DEMO_ACCOUNTS, DEFAULT_PERMISSIONS, DEFAULT_ROLES,
-    DEFAULT_ROLE_RULES,
+    resolve_role, seed_rbac_defaults, validate_role_creation, validate_role_deletion,
+    DEFAULT_DEMO_ACCOUNTS, DEFAULT_PERMISSIONS, DEFAULT_ROLES, DEFAULT_ROLE_RULES,
 };
 
 use crate::auth::sessions;
