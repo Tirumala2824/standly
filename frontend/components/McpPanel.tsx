@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { McpInfo } from "@/lib/types";
+import SortableTable from "./SortableTable";
 import { Tag } from "./Tags";
 
 export default function McpPanel({ info }: { info: McpInfo }) {
@@ -80,25 +81,43 @@ export default function McpPanel({ info }: { info: McpInfo }) {
           </div>
 
           {info.tools.length > 0 ? (
-            <ul className="side-list">
-              {info.tools.map((tool) => (
-                <li key={tool.name}>
-                  <div className="side-row">
-                    <div>
-                      <span className="side-title">
-                        <span className="mono">{tool.name}</span>{" "}
-                        {tool.annotations?.requiresHumanApproval ? (
-                          <Tag tone="warn">HITL gated</Tag>
-                        ) : (
-                          <Tag tone="quiet">Read-only</Tag>
-                        )}
-                      </span>
-                      <span className="side-sub">{tool.description}</span>
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <SortableTable
+              label="MCP server tools"
+              rows={info.tools}
+              rowKey={(tool) => tool.name}
+              defaultSort={{ key: "name", direction: "ascending" }}
+              columns={[
+                {
+                  key: "name",
+                  label: "Tool",
+                  className: "mono",
+                  cellClassName: "cell-name",
+                  sortType: "text",
+                  sortValue: (tool) => tool.name,
+                  render: (tool) => tool.name,
+                },
+                {
+                  key: "access",
+                  label: "Access",
+                  cellClassName: "cell-nowrap",
+                  sortType: "text",
+                  sortValue: (tool) => (tool.annotations?.requiresHumanApproval ? "HITL gated" : "Read-only"),
+                  render: (tool) =>
+                    tool.annotations?.requiresHumanApproval ? (
+                      <Tag tone="warn">HITL gated</Tag>
+                    ) : (
+                      <Tag tone="quiet">Read-only</Tag>
+                    ),
+                },
+                {
+                  key: "description",
+                  label: "Description",
+                  sortType: "text",
+                  sortValue: (tool) => tool.description,
+                  render: (tool) => tool.description,
+                },
+              ]}
+            />
           ) : null}
 
           {err ? <div className="callout-warn" role="alert">{err}</div> : null}

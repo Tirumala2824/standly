@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PluginExecuteResult, PluginManifest } from "@/lib/types";
+import SortableTable from "./SortableTable";
 import { Tag } from "./Tags";
 
 const SAMPLE_PLUGIN_INPUTS: Record<string, string> = {
@@ -161,22 +162,66 @@ export default function PluginsPanel({
         </div>
       ) : (
         <div className="stack-lg">
-          <ul className="side-list">
-            {plugins.map((p) => (
-              <li key={p.id}>
-                <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
-                  <div>
-                    <span className="side-title">
-                      {p.name} <Tag tone="quiet">{p.id}</Tag> <Tag tone="quiet">v{p.version}</Tag>{" "}
-                      {p.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>}
-                      {p.requires_human_approval ? <Tag tone="warn">Human approval required</Tag> : null}
-                    </span>
-                    <span className="side-sub">{p.description}</span>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <SortableTable
+            label="Installed plugins"
+            rows={plugins}
+            rowKey={(p) => p.id}
+            defaultSort={{ key: "name", direction: "ascending" }}
+            columns={[
+              {
+                key: "name",
+                label: "Plugin",
+                sortType: "text",
+                sortValue: (p) => p.name,
+                render: (p) => (
+                  <>
+                    <div className="cell-name" style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <span>{p.name}</span>
+                      <Tag tone="quiet">{p.id}</Tag>
+                    </div>
+                    <div className="cell-sub">{p.description}</div>
+                  </>
+                ),
+              },
+              {
+                key: "version",
+                label: "Version",
+                className: "mono",
+                sortType: "text",
+                sortValue: (p) => p.version,
+                render: (p) => `v${p.version}`,
+              },
+              {
+                key: "status",
+                label: "Status",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (p) => (p.enabled ? "Enabled" : "Disabled"),
+                render: (p) => (p.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>),
+              },
+              {
+                key: "approval",
+                label: "Approval",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (p) => (p.requires_human_approval ? "Human approval required" : "Standard"),
+                render: (p) =>
+                  p.requires_human_approval ? (
+                    <Tag tone="warn">Human approval required</Tag>
+                  ) : (
+                    <span className="cell-muted">Standard</span>
+                  ),
+              },
+              {
+                key: "actions",
+                label: "Actions",
+                className: "cell-actions",
+                sortable: false,
+                render: (p) => (
+                  <div className="cell-actions-row">
                     <button
                       type="button"
-                      className="btn-ghost"
+                      className="btn-ghost btn-sm"
                       disabled={rowBusy === p.id}
                       onClick={() => void onCheckHealth(p)}
                     >
@@ -185,7 +230,7 @@ export default function PluginsPanel({
                     {canManage ? (
                       <button
                         type="button"
-                        className="btn-ghost"
+                        className="btn-ghost btn-sm"
                         disabled={rowBusy === p.id}
                         onClick={() => void onToggle(p)}
                       >
@@ -194,16 +239,16 @@ export default function PluginsPanel({
                     ) : null}
                     <button
                       type="button"
-                      className={selectedId === p.id ? "btn-ink" : "btn-ghost"}
+                      className={selectedId === p.id ? "btn-ink btn-sm" : "btn-ghost btn-sm"}
                       onClick={() => onSelect(p.id)}
                     >
                       {selectedId === p.id ? "Selected" : "Inspect"}
                     </button>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                ),
+              },
+            ]}
+          />
 
           <form
             className="stack-lg"

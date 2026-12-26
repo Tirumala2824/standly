@@ -102,9 +102,9 @@ test.describe.serial("Standly demo walkthrough", () => {
   test("scene 5: only the matching commitment moved", async ({ page }) => {
     await signIn(page, "Vikramaditya Bose");
     await page.goto("/commitments?view=all&q=rahul%20mehta");
-    const middleware = page.locator(".commit-row", { hasText: "Write the login rate-limit middleware." });
+    const middleware = page.locator("tbody tr", { hasText: "Write the login rate-limit middleware." });
     await expect(middleware.getByText("Reported done").first()).toBeVisible();
-    const auth = page.locator(".commit-row", { hasText: "Complete the authentication API." });
+    const auth = page.locator("tbody tr", { hasText: "Complete the authentication API." });
     await expect(auth.getByText("Blocked").first()).toBeVisible();
     await caption(page, "Commitment memory: the middleware is reported done; the authentication API stays blocked. Nothing else changed.");
     await shot(page, "05-commitment-timeline");
@@ -130,11 +130,11 @@ test.describe.serial("Standly demo walkthrough", () => {
   test("scene 9: reported done is not verified until a lead says so", async ({ page }) => {
     await signIn(page, "Vikramaditya Bose");
     await page.goto("/commitments?view=awaiting&q=rate-limit");
-    const row = page.locator(".commit-row", { hasText: "Write the login rate-limit middleware." });
+    const row = page.locator("tbody tr", { hasText: "Write the login rate-limit middleware." });
     await caption(page, "Reported done is what the engineer said. Verification is a separate, human step.");
     await row.getByRole("button", { name: "Verify done" }).click();
     await page.goto("/commitments?view=all&q=rate-limit");
-    await expect(page.locator(".commit-row", { hasText: "rate-limit" }).getByText("Lead verified").first()).toBeVisible();
+    await expect(page.locator("tbody tr", { hasText: "rate-limit" }).getByText("Lead verified").first()).toBeVisible();
     await shot(page, "07-lead-verified");
   });
 
@@ -145,7 +145,7 @@ test.describe.serial("Standly demo walkthrough", () => {
     await page.getByRole("button", { name: "Simulate call" }).click();
     await expect(page.locator(".trace code", { hasText: "processed" })).toBeVisible();
     await page.goto("/dependencies");
-    const arjun = page.locator(".insight-card", { hasText: "Arjun Rao:" });
+    const arjun = page.locator("tbody tr", { hasText: "Arjun Rao" });
     await expect(arjun.getByText("3 days")).toBeVisible();
     await arjun.scrollIntoViewIfNeeded();
     await caption(page, "Different words on three days, one blocker. Standly flags it high and suggests who should act.");

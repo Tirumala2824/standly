@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import ActionQueue from "@/components/ActionQueue";
-import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import InsightCard from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import ReviewOutcomesTable, { type QualityByKindRow } from "@/components/ReviewOutcomesTable";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth } from "@/lib/brief";
@@ -20,7 +20,6 @@ export const metadata: Metadata = {
 
 const FILTERS: (InsightState | "all")[] = ["open", "clarification_requested", "accepted", "deferred", "resolved", "dismissed", "all"];
 
-type QualityByKindRow = { kind: string; reviewed: number; accepted: number; dismissed: number; acceptance: number | null };
 type Quality = { by_kind: QualityByKindRow[] | Record<string, Partial<QualityByKindRow>> };
 
 export default async function ReviewPage({ searchParams }: { searchParams: Promise<{ date?: string; state?: string }> }) {
@@ -114,24 +113,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
               {byKindRows.length === 0 ? (
                 <div className="empty-box">No reviewed insights yet.</div>
               ) : (
-                <DataTableContainer
-                  labelledBy="review-outcomes-h"
-                  columns={[
-                    { label: "Insight type" },
-                    { label: "Reviewed" },
-                    { label: "Accepted" },
-                    { label: "Dismissed" },
-                  ]}
-                >
-                  {byKindRows.map((k) => (
-                    <tr key={k.kind}>
-                      <td>{k.kind.replace(/_/g, " ")}</td>
-                      <td className="mono">{k.reviewed}</td>
-                      <td className="mono">{k.accepted}</td>
-                      <td className="mono">{k.dismissed}</td>
-                    </tr>
-                  ))}
-                </DataTableContainer>
+                <ReviewOutcomesTable labelledBy="review-outcomes-h" rows={byKindRows} />
               )}
             </section>
           ) : null}

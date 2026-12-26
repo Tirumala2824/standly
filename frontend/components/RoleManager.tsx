@@ -4,8 +4,8 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
-import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
+import SortableTable from "./SortableTable";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { RoleTag } from "./Tags";
 
@@ -237,34 +237,69 @@ export default function RoleManager({
         <h2 id="roles-permissions-h">
           Roles and permissions <span className="mono">{roles.length}</span>
         </h2>
-        <DataTableContainer
+        <SortableTable
           labelledBy="roles-permissions-h"
+          rows={roles}
+          rowKey={(r) => r.id}
           columns={[
-            { label: "Role" },
-            { label: "Group" },
-            { label: "Tier", className: "num" },
-            { label: "Scope" },
-            { label: "Inherits" },
-            { label: "Visible roles" },
-            { label: "Effective permissions" },
+            {
+              key: "role",
+              label: "Role",
+              cellClassName: "cell-nowrap",
+              sortType: "text",
+              sortValue: (r) => r.label,
+              render: (r) => <RoleTag label={r.label} tone={r.tone} />,
+            },
+            {
+              key: "group",
+              label: "Group",
+              sortType: "text",
+              sortValue: (r) => r.group,
+              render: (r) => r.group,
+            },
+            {
+              key: "tier",
+              label: "Tier",
+              className: "num mono",
+              sortType: "number",
+              sortValue: (r) => r.tier,
+              render: (r) => r.tier,
+            },
+            {
+              key: "scope",
+              label: "Scope",
+              className: "mono",
+              sortType: "text",
+              sortValue: (r) => r.scope,
+              render: (r) => r.scope,
+            },
+            {
+              key: "inherits",
+              label: "Inherits",
+              className: "mono",
+              sortType: "text",
+              sortValue: (r) => r.inherits.join(", ") || "none",
+              render: (r) => r.inherits.join(", ") || "none",
+            },
+            {
+              key: "visible",
+              label: "Visible roles",
+              className: "mono",
+              sortType: "text",
+              sortValue: (r) => r.effectiveVisibleRoleIds.join(", "),
+              render: (r) => r.effectiveVisibleRoleIds.join(", "),
+            },
+            {
+              key: "permissions",
+              label: "Effective permissions",
+              className: "mono",
+              sortType: "number",
+              sortValue: (r) => r.effectivePermissions.length,
+              defaultDirection: "descending",
+              render: (r) => `${r.effectivePermissions.length} · ${r.effectivePermissions.join(", ")}`,
+            },
           ]}
-        >
-          {roles.map((r) => (
-            <tr key={r.id}>
-              <td>
-                <RoleTag label={r.label} tone={r.tone} />
-              </td>
-              <td>{r.group}</td>
-              <td className="mono num">{r.tier}</td>
-              <td className="mono">{r.scope}</td>
-              <td className="mono">{r.inherits.join(", ") || "none"}</td>
-              <td className="mono">{r.effectiveVisibleRoleIds.join(", ")}</td>
-              <td className="mono">
-                {r.effectivePermissions.length} · {r.effectivePermissions.join(", ")}
-              </td>
-            </tr>
-          ))}
-        </DataTableContainer>
+        />
       </section>
     </div>
   );

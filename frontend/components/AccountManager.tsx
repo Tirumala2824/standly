@@ -5,6 +5,7 @@ import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ResolvedRole } from "@/lib/rbac";
 import type { AccountView } from "@/lib/types";
+import SortableTable from "./SortableTable";
 import { RoleTag, Tag } from "./Tags";
 
 export default function AccountManager({
@@ -197,33 +198,80 @@ export default function AccountManager({
 
       <section className="panel">
         <div className="panel-head">
-          <h2>All accounts</h2>
+          <h2 id="all-accounts-h">All accounts</h2>
           <span className="count">{accounts.length}</span>
         </div>
         {accounts.length === 0 ? (
           <div className="empty-box">No accounts yet.</div>
         ) : (
-          <ul className="side-list">
-            {accounts.map((a) => {
-              const role = roleMap.get(a.roleId);
-              const isSelf = a.id === currentUserId;
-              return (
-                <li key={a.id}>
-                  <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
-                    <div>
-                      <span className="side-title">
-                        {a.name}{" "}
-                        {role ? <RoleTag label={role.label} tone={role.tone} /> : <Tag tone="quiet">{a.roleId}</Tag>}{" "}
-                        {a.active ? <Tag tone="pos">Active</Tag> : <Tag tone="neg">Deactivated</Tag>}
+          <SortableTable
+            labelledBy="all-accounts-h"
+            rows={accounts}
+            rowKey={(a) => a.id}
+            defaultSort={{ key: "name", direction: "ascending" }}
+            columns={[
+              {
+                key: "name",
+                label: "Account",
+                sortType: "text",
+                sortValue: (a) => a.name,
+                render: (a) => {
+                  const isSelf = a.id === currentUserId;
+                  return (
+                    <>
+                      <div className="cell-name" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span>{a.name}</span>
                         {isSelf ? <Tag tone="quiet">You</Tag> : null}
-                      </span>
-                      <span className="side-sub">
-                        <span className="mono">{a.email}</span> · {a.title}
-                        {a.team ? ` · ${a.team}` : ""}
-                      </span>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      </div>
+                      <div className="cell-sub">{a.email}</div>
+                    </>
+                  );
+                },
+              },
+              {
+                key: "role",
+                label: "Role",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (a) => roleMap.get(a.roleId)?.label ?? a.roleId,
+                render: (a) => {
+                  const role = roleMap.get(a.roleId);
+                  return role ? <RoleTag label={role.label} tone={role.tone} /> : <Tag tone="quiet">{a.roleId}</Tag>;
+                },
+              },
+              {
+                key: "title",
+                label: "Title",
+                sortType: "text",
+                sortValue: (a) => a.title,
+                render: (a) => a.title,
+              },
+              {
+                key: "team",
+                label: "Team",
+                sortType: "text",
+                sortValue: (a) => a.team ?? "",
+                render: (a) => a.team || <span className="cell-muted">—</span>,
+              },
+              {
+                key: "status",
+                label: "Status",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (a) => (a.active ? "Active" : "Deactivated"),
+                render: (a) => (a.active ? <Tag tone="pos">Active</Tag> : <Tag tone="neg">Deactivated</Tag>),
+              },
+              {
+                key: "actions",
+                label: "Actions",
+                className: "cell-actions",
+                sortable: false,
+                render: (a) => {
+                  const isSelf = a.id === currentUserId;
+                  return (
+                    <div className="cell-actions-row">
                       <select
+                        className="table-select"
                         aria-label={`Role for ${a.name}`}
                         value={a.roleId}
                         disabled={rowBusy === a.id}
@@ -237,7 +285,8 @@ export default function AccountManager({
                       </select>
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="btn-ghost btn-sm"
+                        aria-expanded={resetTarget === a.id}
                         disabled={rowBusy === a.id}
                         onClick={() => {
                           setResetTarget(resetTarget === a.id ? null : a.id);
@@ -249,7 +298,7 @@ export default function AccountManager({
                       {a.active ? (
                         <button
                           type="button"
-                          className="btn btn-ghost"
+                          className="btn-ghost btn-sm"
                           disabled={rowBusy === a.id || isSelf}
                           title={isSelf ? "Cannot deactivate your own account" : undefined}
                           onClick={() => void onDeactivate(a.id)}
@@ -259,7 +308,7 @@ export default function AccountManager({
                       ) : (
                         <button
                           type="button"
-                          className="btn btn-ghost"
+                          className="btn-ghost btn-sm"
                           disabled={rowBusy === a.id}
                           onClick={() => void onReactivate(a.id)}
                         >
@@ -267,32 +316,36 @@ export default function AccountManager({
                         </button>
                       )}
                     </div>
-                  </div>
-                  {resetTarget === a.id ? (
-                    <form
-                      onSubmit={(ev) => void onResetPasscode(ev, a.id)}
-                      style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}
-                    >
-                      <input
-                        type="password"
-                        minLength={8}
-                        placeholder="New passcode (min 8 chars)"
-                        value={resetPasscode}
-                        onChange={(e) => setResetPasscode(e.target.value)}
-                        required
-                      />
-                      <button type="submit" className="btn-ink" disabled={rowBusy === a.id}>
-                        Confirm reset
-                      </button>
-                      <button type="button" className="btn btn-ghost" onClick={() => setResetTarget(null)}>
-                        Cancel
-                      </button>
-                    </form>
-                  ) : null}
-                </li>
+                  );
+                },
+              },
+            ]}
+            renderExpandedRow={(a) => {
+              if (resetTarget !== a.id) return null;
+              return (
+                <form
+                  onSubmit={(ev) => void onResetPasscode(ev, a.id)}
+                  style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
+                >
+                  <input
+                    type="password"
+                    minLength={8}
+                    aria-label={`New passcode for ${a.name}`}
+                    placeholder="New passcode (min 8 chars)"
+                    value={resetPasscode}
+                    onChange={(e) => setResetPasscode(e.target.value)}
+                    required
+                  />
+                  <button type="submit" className="btn-ink btn-sm" disabled={rowBusy === a.id}>
+                    Confirm reset
+                  </button>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => setResetTarget(null)}>
+                    Cancel
+                  </button>
+                </form>
               );
-            })}
-          </ul>
+            }}
+          />
         )}
       </section>
     </div>

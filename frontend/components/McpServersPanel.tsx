@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { McpPolicyInfo, McpServerView, McpToolView } from "@/lib/types";
+import SortableTable from "./SortableTable";
 import { Tag } from "./Tags";
 
 export default function McpServersPanel({
@@ -335,7 +336,7 @@ export default function McpServersPanel({
 
       <section className="panel">
         <div className="panel-head">
-          <h2>Registered MCP servers</h2>
+          <h2 id="mcp-servers-h">Registered MCP servers</h2>
           <span className="count">{servers.length}</span>
         </div>
 
@@ -345,131 +346,215 @@ export default function McpServersPanel({
             discover tools, resources, and prompts.
           </div>
         ) : (
-          <ul className="side-list">
-            {servers.map((s) => (
-              <li key={s.id}>
-                <div className="stack-sm">
-                  <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
-                    <div>
-                      <span className="side-title">
-                        {s.name} <Tag tone="quiet">{s.transport}</Tag>{" "}
-                        {s.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>}
-                        {s.last_test_ok === true ? <Tag tone="pos">Healthy</Tag> : null}
-                        {s.last_test_ok === false ? <Tag tone="neg">Test failed</Tag> : null}
-                        {s.protocol_version ? <Tag tone="quiet">MCP {s.protocol_version}</Tag> : null}
-                      </span>
-                      <span className="side-sub">
-                        {s.transport === "streamable_http" ? (
-                          <>
-                            URL: <span className="mono">{s.url}</span>
-                          </>
-                        ) : (
-                          <>
-                            Command: <span className="mono">{[s.command, ...s.args].filter(Boolean).join(" ")}</span>
-                          </>
-                        )}
-                      </span>
-                      <span className="side-sub">
-                        Policy: permission <span className="mono">{s.default_permission}</span> · timeout{" "}
-                        <span className="mono">{s.timeout_ms}ms</span> · write approvals{" "}
-                        <span className="mono">{s.require_approval_for_writes ? "required" : "optional"}</span>
-                      </span>
-                      {Object.keys(s.secrets).length > 0 ? (
-                        <span className="side-sub">
-                          Secrets:{" "}
-                          {Object.entries(s.secrets)
-                            .map(([k, v]) => `${k}=${v}`)
-                            .join(" · ")}
-                        </span>
-                      ) : null}
-                      {s.last_test_message ? (
-                        <span className="side-sub">
-                          Last test ({s.last_tested_at ?? "—"}): {s.last_test_message}
-                        </span>
-                      ) : null}
+          <SortableTable
+            labelledBy="mcp-servers-h"
+            rows={servers}
+            rowKey={(s) => s.id}
+            defaultSort={{ key: "name", direction: "ascending" }}
+            columns={[
+              {
+                key: "name",
+                label: "Server",
+                sortType: "text",
+                sortValue: (s) => s.name,
+                render: (s) => (
+                  <>
+                    <div className="cell-name" style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <span>{s.name}</span>
+                      {s.protocol_version ? <Tag tone="quiet">MCP {s.protocol_version}</Tag> : null}
                     </div>
-
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={rowBusy === s.id}
-                        onClick={() => void onTest(s)}
-                      >
-                        {rowBusy === s.id ? "Testing…" : "Test"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={rowBusy === s.id}
-                        onClick={() => void onRefresh(s)}
-                      >
-                        Refresh
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={rowBusy === s.id}
-                        onClick={() => void onToggleEnabled(s)}
-                      >
-                        {s.enabled ? "Disable" : "Enable"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={rowBusy === s.id}
-                        onClick={() => void onDelete(s)}
-                      >
-                        Remove
-                      </button>
+                    <div className="cell-sub">
+                      {s.transport === "streamable_http"
+                        ? s.url
+                        : [s.command, ...s.args].filter(Boolean).join(" ")}
                     </div>
-                  </div>
-
-                  {s.tools.length > 0 ? (
-                    <div style={{ marginTop: 8, paddingLeft: 12, borderLeft: "2px solid var(--line)" }}>
-                      <div className="side-sub" style={{ marginBottom: 6 }}>
-                        Discovered tools (<span className="mono">{s.tools.length}</span>)
-                        {s.resources.length > 0 ? ` · ${s.resources.length} resources` : ""}
-                        {s.prompts.length > 0 ? ` · ${s.prompts.length} prompts` : ""}
+                    {Object.keys(s.secrets).length > 0 ? (
+                      <div className="cell-sub">
+                        Secrets:{" "}
+                        {Object.entries(s.secrets)
+                          .map(([k, v]) => `${k}=${v}`)
+                          .join(" · ")}
                       </div>
-                      <ul className="side-list">
-                        {s.tools.map((t) => {
+                    ) : null}
+                    {s.last_test_message ? (
+                      <div className="cell-sub">
+                        Last test ({s.last_tested_at ?? "—"}): {s.last_test_message}
+                      </div>
+                    ) : null}
+                  </>
+                ),
+              },
+              {
+                key: "transport",
+                label: "Transport",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (s) => s.transport,
+                render: (s) => <Tag tone="quiet">{s.transport}</Tag>,
+              },
+              {
+                key: "status",
+                label: "Status",
+                cellClassName: "cell-nowrap",
+                sortType: "text",
+                sortValue: (s) => `${s.enabled ? "Enabled" : "Disabled"} ${s.last_test_ok === true ? "Healthy" : s.last_test_ok === false ? "Test failed" : ""}`,
+                render: (s) => (
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    {s.enabled ? <Tag tone="pos">Enabled</Tag> : <Tag tone="neg">Disabled</Tag>}
+                    {s.last_test_ok === true ? <Tag tone="pos">Healthy</Tag> : null}
+                    {s.last_test_ok === false ? <Tag tone="neg">Test failed</Tag> : null}
+                  </span>
+                ),
+              },
+              {
+                key: "policy",
+                label: "Policy",
+                className: "mono",
+                sortType: "number",
+                sortValue: (s) => s.timeout_ms,
+                render: (s) => (
+                  <>
+                    <div>{s.default_permission}</div>
+                    <div className="cell-sub">
+                      {s.timeout_ms}ms · writes {s.require_approval_for_writes ? "approval required" : "optional"}
+                    </div>
+                  </>
+                ),
+              },
+              {
+                key: "tools",
+                label: "Tools",
+                className: "num mono",
+                sortType: "number",
+                sortValue: (s) => s.tools.length,
+                defaultDirection: "descending",
+                render: (s) => s.tools.length,
+              },
+              {
+                key: "actions",
+                label: "Actions",
+                className: "cell-actions",
+                sortable: false,
+                render: (s) => (
+                  <div className="cell-actions-row">
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      disabled={rowBusy === s.id}
+                      onClick={() => void onTest(s)}
+                    >
+                      {rowBusy === s.id ? "Testing…" : "Test"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      disabled={rowBusy === s.id}
+                      onClick={() => void onRefresh(s)}
+                    >
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      disabled={rowBusy === s.id}
+                      onClick={() => void onToggleEnabled(s)}
+                    >
+                      {s.enabled ? "Disable" : "Enable"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      disabled={rowBusy === s.id}
+                      onClick={() => void onDelete(s)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ),
+              },
+            ]}
+            renderExpandedRow={(s) => {
+              if (s.tools.length === 0) return null;
+              return (
+                <div>
+                  <div className="side-sub" style={{ marginBottom: 8 }}>
+                    Discovered tools (<span className="mono">{s.tools.length}</span>)
+                    {s.resources.length > 0 ? ` · ${s.resources.length} resources` : ""}
+                    {s.prompts.length > 0 ? ` · ${s.prompts.length} prompts` : ""}
+                  </div>
+                  <SortableTable
+                    label={`Discovered tools for ${s.name}`}
+                    className="table-nested"
+                    rows={s.tools}
+                    rowKey={(t) => t.name}
+                    defaultSort={{ key: "name", direction: "ascending" }}
+                    columns={[
+                      {
+                        key: "name",
+                        label: "Tool",
+                        sortType: "text",
+                        sortValue: (t) => t.name,
+                        render: (t) => (
+                          <>
+                            <div className="mono cell-name">{t.name}</div>
+                            {t.description ? <div className="cell-sub">{t.description}</div> : null}
+                          </>
+                        ),
+                      },
+                      {
+                        key: "permission",
+                        label: "Permission",
+                        cellClassName: "cell-nowrap",
+                        sortType: "text",
+                        sortValue: (t) => t.required_permission,
+                        render: (t) => <Tag tone="quiet">{t.required_permission}</Tag>,
+                      },
+                      {
+                        key: "mode",
+                        label: "Mode",
+                        cellClassName: "cell-nowrap",
+                        sortType: "text",
+                        sortValue: (t) => (t.is_mutating ? "Write" : "Read"),
+                        render: (t) => (t.is_mutating ? <Tag tone="warn">Write</Tag> : <Tag tone="quiet">Read</Tag>),
+                      },
+                      {
+                        key: "approval",
+                        label: "Approval",
+                        cellClassName: "cell-nowrap",
+                        sortType: "text",
+                        sortValue: (t) => (t.require_approval ? "Approval required" : "Auto-run"),
+                        render: (t) =>
+                          t.require_approval ? (
+                            <Tag tone="warn">Approval required</Tag>
+                          ) : (
+                            <Tag tone="pos">Auto-run</Tag>
+                          ),
+                      },
+                      {
+                        key: "actions",
+                        label: "Actions",
+                        className: "cell-actions",
+                        sortable: false,
+                        render: (t: McpToolView) => {
                           const busyKey = `${s.id}:${t.name}`;
                           return (
-                            <li key={t.name}>
-                              <div className="side-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                                <div>
-                                  <span className="side-title">
-                                    <span className="mono">{t.name}</span>{" "}
-                                    <Tag tone="quiet">{t.required_permission}</Tag>{" "}
-                                    {t.is_mutating ? <Tag tone="warn">Write</Tag> : <Tag tone="quiet">Read</Tag>}{" "}
-                                    {t.require_approval ? (
-                                      <Tag tone="warn">Approval required</Tag>
-                                    ) : (
-                                      <Tag tone="pos">Auto-run</Tag>
-                                    )}
-                                  </span>
-                                  {t.description ? <span className="side-sub">{t.description}</span> : null}
-                                </div>
-                                <button
-                                  type="button"
-                                  className="btn btn-ghost"
-                                  disabled={rowBusy === busyKey}
-                                  onClick={() => void onToggleToolApproval(s, t)}
-                                >
-                                  {t.require_approval ? "Allow auto-run" : "Require approval"}
-                                </button>
-                              </div>
-                            </li>
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              disabled={rowBusy === busyKey}
+                              onClick={() => void onToggleToolApproval(s, t)}
+                            >
+                              {t.require_approval ? "Allow auto-run" : "Require approval"}
+                            </button>
                           );
-                        })}
-                      </ul>
-                    </div>
-                  ) : null}
+                        },
+                      },
+                    ]}
+                  />
                 </div>
-              </li>
-            ))}
-          </ul>
+              );
+            }}
+          />
         )}
       </section>
     </div>

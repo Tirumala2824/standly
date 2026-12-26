@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
-import CommitmentActions from "@/components/CommitmentActions";
+import CommitmentsTable from "@/components/CommitmentsTable";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import ModeBanner from "@/components/ModeBanner";
-import { Tag, commitmentTone } from "@/components/Tags";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { formatDayMonth, formatLabel, formatShortDate } from "@/lib/brief";
+import { formatDayMonth } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate } from "@/lib/server";
 import type { Commitment } from "@/lib/types";
@@ -14,14 +13,6 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Commitments",
-};
-
-const STEP_LABEL: Record<string, string> = {
-  open: "Created",
-  in_progress: "In progress",
-  blocked: "Blocked",
-  reported_done: "Reported done",
-  verified: "Lead verified",
 };
 
 const VIEWS = ["active", "awaiting", "all"] as const;
@@ -83,32 +74,7 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
         {filtered.length === 0 ? (
           <div className="empty-box">No commitments in this view.</div>
         ) : (
-          filtered.slice(0, 80).map((c) => (
-            <div key={c.id} className="commit-row">
-              <div>
-                <div className="cell-name">{c.employee_name}</div>
-                <div>{c.description}</div>
-                <div className="side-actions">
-                  <Tag tone={commitmentTone(c.effective_status)}>{formatLabel(c.effective_status)}</Tag>
-                  {c.verified ? <Tag tone="pos">Lead verified{c.verified_by ? ` · ${c.verified_by}` : ""}</Tag> : null}
-                  {c.expected_date ? <span className="verify-note">due {formatShortDate(c.expected_date)}</span> : null}
-                </div>
-                {c.blocker ? <span className="explain">Blocked: “{c.blocker}”</span> : null}
-              </div>
-              <ol className="commit-steps" aria-label="History">
-                {(c.events ?? []).map((e) => (
-                  <li key={e.id} className="commit-step" data-status={e.status}>
-                    <span className="day">{formatShortDate(e.day)}</span>
-                    <span className="st">{STEP_LABEL[e.status] ?? formatLabel(e.status)}</span>
-                    <span className="why">
-                      {e.actor !== "standly" ? `by ${e.actor}` : (e.note ?? "").replace(/^[a-z ]+: /, "")}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              <CommitmentActions id={c.id} status={c.status} verified={c.verified} canAct={canAct} />
-            </div>
-          ))
+          <CommitmentsTable commitments={filtered.slice(0, 80)} canAct={canAct} />
         )}
         {filtered.length > 80 ? <p className="explain">Showing 80 of {filtered.length}. Search to narrow down.</p> : null}
       </section>

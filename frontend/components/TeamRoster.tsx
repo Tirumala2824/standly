@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from "react";
 import CallButton from "./CallButton";
-import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
+import SortableTable, { type SortableColumn } from "./SortableTable";
 import { RoleTag } from "./Tags";
 import type { DirectoryUser, HiddenRoleReport, RoleCoverageItem } from "@/lib/rbac";
 
@@ -100,47 +100,85 @@ export default function TeamRoster({
       )}
 
       <section className="panel">
-        <DataTableContainer
+        <SortableTable
           label="Team roster"
+          rows={filtered}
+          rowKey={(u) => u.id}
           columns={[
-            { label: "Name" },
-            { label: "Role" },
-            { label: "Team" },
-            { label: "Title" },
-            { label: "Source" },
-            { label: "Consent and window" },
-            ...(canInitiateCall ? [{ label: "Call" }] : []),
-          ]}
-        >
-          {filtered.map((u) => (
-            <tr key={u.id}>
-              <td>
-                <div className="cell-name">{u.name}</div>
-                {u.email ? <div className="cell-sub">{u.email}</div> : null}
-              </td>
-              <td>
-                <RoleTag label={u.roleLabel} tone={u.roleTone} />
-              </td>
-              <td>{u.team}</td>
-              <td>{u.title}</td>
-              <td className="mono">{u.source}</td>
-              <td className="mono">
-                {u.backendEmployeeId
+            {
+              key: "name",
+              label: "Name",
+              sortType: "text",
+              sortValue: (u) => u.name,
+              render: (u) => (
+                <>
+                  <div className="cell-name">{u.name}</div>
+                  {u.email ? <div className="cell-sub">{u.email}</div> : null}
+                </>
+              ),
+            },
+            {
+              key: "role",
+              label: "Role",
+              cellClassName: "cell-nowrap",
+              sortType: "text",
+              sortValue: (u) => u.roleLabel,
+              render: (u) => <RoleTag label={u.roleLabel} tone={u.roleTone} />,
+            },
+            {
+              key: "team",
+              label: "Team",
+              sortType: "text",
+              sortValue: (u) => u.team,
+              render: (u) => u.team,
+            },
+            {
+              key: "title",
+              label: "Title",
+              sortType: "text",
+              sortValue: (u) => u.title,
+              render: (u) => u.title,
+            },
+            {
+              key: "source",
+              label: "Source",
+              className: "mono",
+              sortType: "text",
+              sortValue: (u) => u.source,
+              render: (u) => u.source,
+            },
+            {
+              key: "consent",
+              label: "Consent and window",
+              className: "mono",
+              sortType: "text",
+              sortValue: (u) =>
+                u.backendEmployeeId
                   ? `${u.consent ? "Yes" : "No"} · ${u.callingWindow ?? ""}`
-                  : "Directory only"}
-              </td>
-              {canInitiateCall && (
-                <td>
-                  {u.backendEmployeeId ? (
-                    <CallButton employeeId={u.backendEmployeeId} employeeName={u.name} disabled={!u.consent} />
-                  ) : (
-                    <span className="cell-muted">Not callable</span>
-                  )}
-                </td>
-              )}
-            </tr>
-          ))}
-        </DataTableContainer>
+                  : "Directory only",
+              render: (u) =>
+                u.backendEmployeeId
+                  ? `${u.consent ? "Yes" : "No"} · ${u.callingWindow ?? ""}`
+                  : "Directory only",
+            },
+            ...(canInitiateCall
+              ? [
+                  {
+                    key: "call",
+                    label: "Call",
+                    className: "cell-actions",
+                    sortable: false,
+                    render: (u: DirectoryUser) =>
+                      u.backendEmployeeId ? (
+                        <CallButton employeeId={u.backendEmployeeId} employeeName={u.name} disabled={!u.consent} />
+                      ) : (
+                        <span className="cell-muted">Not callable</span>
+                      ),
+                  } satisfies SortableColumn<DirectoryUser>,
+                ]
+              : []),
+          ]}
+        />
       </section>
 
       {/* Explicit hidden-role explanations — never silent omission */}
@@ -149,24 +187,44 @@ export default function TeamRoster({
           <h2 id="hidden-roles-h">
             Hidden roles <span className="mono">{hiddenRoles.length}</span>
           </h2>
-          <DataTableContainer
+          <SortableTable
             labelledBy="hidden-roles-h"
+            rows={hiddenRoles}
+            rowKey={(hr) => hr.roleId}
             columns={[
-              { label: "Role" },
-              { label: "Group" },
-              { label: "Hidden", className: "num" },
-              { label: "Reason" },
+              {
+                key: "role",
+                label: "Role",
+                cellClassName: "cell-name cell-nowrap",
+                sortType: "text",
+                sortValue: (hr) => hr.roleLabel,
+                render: (hr) => hr.roleLabel,
+              },
+              {
+                key: "group",
+                label: "Group",
+                sortType: "text",
+                sortValue: (hr) => hr.roleGroup,
+                render: (hr) => hr.roleGroup,
+              },
+              {
+                key: "count",
+                label: "Hidden",
+                className: "num mono",
+                sortType: "number",
+                sortValue: (hr) => hr.count,
+                defaultDirection: "descending",
+                render: (hr) => hr.count,
+              },
+              {
+                key: "reason",
+                label: "Reason",
+                sortType: "text",
+                sortValue: (hr) => hr.reason,
+                render: (hr) => hr.reason,
+              },
             ]}
-          >
-            {hiddenRoles.map((hr) => (
-              <tr key={hr.roleId}>
-                <td className="cell-name">{hr.roleLabel}</td>
-                <td>{hr.roleGroup}</td>
-                <td className="mono num">{hr.count}</td>
-                <td>{hr.reason}</td>
-              </tr>
-            ))}
-          </DataTableContainer>
+          />
         </section>
       )}
     </div>

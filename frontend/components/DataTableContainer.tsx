@@ -4,6 +4,8 @@ export type DataTableColumn = {
   key?: string;
   label: string;
   className?: string;
+  ariaSort?: "none" | "ascending" | "descending";
+  header?: ReactNode;
 };
 
 type AccessibleNameProps =
@@ -50,8 +52,8 @@ export default function DataTableContainer({
         <thead>
           <tr>
             {columns.map((col) => (
-              <th key={col.key ?? col.label} scope="col" className={col.className}>
-                {col.label}
+              <th key={col.key ?? col.label} scope="col" className={col.className} aria-sort={col.ariaSort}>
+                {col.header ?? col.label}
               </th>
             ))}
           </tr>

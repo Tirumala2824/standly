@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteJSON, errorText, postJSON } from "@/lib/api";
 import type { SessionView } from "@/lib/types";
+import SortableTable from "./SortableTable";
 import { Tag } from "./Tags";
 
 export default function SessionManager({ sessions }: { sessions: SessionView[] }) {
@@ -74,7 +75,7 @@ export default function SessionManager({ sessions }: { sessions: SessionView[] }
     <div className="stack-lg">
       <section className="panel">
         <div className="panel-head">
-          <h2>Active sessions</h2>
+          <h2 id="active-sessions-h">Active sessions</h2>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <span className="count">{sessions.length}</span>
             <button
@@ -100,36 +101,79 @@ export default function SessionManager({ sessions }: { sessions: SessionView[] }
         {sessions.length === 0 ? (
           <div className="empty-box">No active sessions found.</div>
         ) : (
-          <ul className="side-list">
-            {sessions.map((s) => (
-              <li key={s.id}>
-                <div className="side-row">
-                  <div>
-                    <span className="side-title">
-                      <span className="mono">{s.id.slice(0, 8)}</span>{" "}
-                      {s.is_current ? <Tag tone="pos">Current device</Tag> : <Tag tone="quiet">Active</Tag>}
-                    </span>
-                    <span className="side-sub">
-                      IP: <span className="mono">{s.ip_address || "unknown"}</span> · Agent:{" "}
-                      {s.user_agent ? s.user_agent.slice(0, 64) : "unknown"}
-                    </span>
-                    <span className="side-sub">
-                      Created: <span className="mono">{s.created_at}</span> · Expires:{" "}
-                      <span className="mono">{s.expires_at}</span>
-                    </span>
-                  </div>
+          <SortableTable
+            labelledBy="active-sessions-h"
+            rows={sessions}
+            rowKey={(s) => s.id}
+            defaultSort={{ key: "created_at", direction: "descending" }}
+            columns={[
+              {
+                key: "session",
+                label: "Session",
+                className: "mono",
+                sortType: "text",
+                sortValue: (s) => s.id,
+                render: (s) => (
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <span>{s.id.slice(0, 8)}</span>
+                    {s.is_current ? <Tag tone="pos">Current device</Tag> : <Tag tone="quiet">Active</Tag>}
+                  </span>
+                ),
+              },
+              {
+                key: "ip",
+                label: "IP",
+                className: "mono",
+                sortType: "text",
+                sortValue: (s) => s.ip_address || "unknown",
+                render: (s) => s.ip_address || "unknown",
+              },
+              {
+                key: "agent",
+                label: "Agent",
+                sortType: "text",
+                sortValue: (s) => s.user_agent || "unknown",
+                render: (s) => (
+                  <span className="cell-truncate" style={{ display: "block", maxWidth: 260 }} title={s.user_agent || "unknown"}>
+                    {s.user_agent ? s.user_agent.slice(0, 64) : "unknown"}
+                  </span>
+                ),
+              },
+              {
+                key: "created_at",
+                label: "Created",
+                className: "mono",
+                sortType: "date",
+                sortValue: (s) => s.created_at,
+                defaultDirection: "descending",
+                render: (s) => s.created_at,
+              },
+              {
+                key: "expires_at",
+                label: "Expires",
+                className: "mono",
+                sortType: "date",
+                sortValue: (s) => s.expires_at,
+                render: (s) => s.expires_at,
+              },
+              {
+                key: "actions",
+                label: "Actions",
+                className: "cell-actions",
+                sortable: false,
+                render: (s) => (
                   <button
                     type="button"
-                    className="btn btn-ghost"
+                    className="btn-ghost btn-sm"
                     disabled={busyId !== null}
                     onClick={() => void revokeOne(s.id)}
                   >
                     {busyId === s.id ? "Revoking…" : "Revoke"}
                   </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+                ),
+              },
+            ]}
+          />
         )}
       </section>
 

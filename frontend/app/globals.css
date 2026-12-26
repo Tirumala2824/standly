@@ -1594,6 +1594,169 @@ th.num {
   white-space: nowrap;
 }
 
+/* Compact operational tables (.table-compact) — excludes /executive, /brief, /ask, /me, /login */
+.table-scroll.table-compact {
+  max-height: min(65vh, 560px);
+  overflow-y: auto;
+  overflow-x: auto;
+}
+.table-scroll.table-compact table {
+  font-size: 13px;
+  line-height: 20px;
+}
+.table-scroll.table-compact th,
+.table-scroll.table-compact td {
+  padding: 6px 10px;
+  vertical-align: middle;
+}
+.table-scroll.table-compact th:first-child,
+.table-scroll.table-compact td:first-child {
+  padding-left: 10px;
+}
+.table-scroll.table-compact th:last-child,
+.table-scroll.table-compact td:last-child {
+  padding-right: 10px;
+}
+.table-scroll.table-compact thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 32px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border-bottom: 1px solid var(--line-strong);
+}
+.table-scroll.table-compact td.num,
+.table-scroll.table-compact th.num,
+.table-scroll.table-compact td.mono,
+.table-scroll.table-compact th.mono {
+  font-variant-numeric: tabular-nums;
+}
+.table-scroll.table-compact td.cell-actions,
+.table-scroll.table-compact th.cell-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.table-scroll.table-compact td.cell-actions {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.table-scroll.table-compact .cell-actions-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.table-scroll.table-compact .cell-truncate {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.table-scroll.table-compact td a:not(.btn-ghost):not(.btn-ink) {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+  vertical-align: middle;
+}
+.table-scroll.table-compact .cell-truncate > a {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.table-scroll.table-compact .cell-nowrap {
+  white-space: nowrap;
+}
+.table-scroll.table-compact .tag,
+.table-scroll.table-compact .sticker {
+  height: 22px;
+  padding: 0 7px;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.table-scroll.table-compact .source-badge {
+  line-height: 18px;
+}
+.table-scroll.table-compact .btn-sm,
+.table-scroll.table-compact .btn-table {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 22px;
+}
+.table-scroll.table-compact select.table-select {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 24px 0 8px;
+  font-size: 12px;
+  line-height: 22px;
+}
+.table-scroll.table-compact .table-expanded-row td {
+  padding: 10px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.table-scroll.table-compact .table-expanded-row:hover {
+  background: var(--bg);
+}
+.table-scroll.table-compact .table-nested {
+  max-height: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+}
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--ease);
+}
+.sort-btn:hover {
+  color: var(--ink);
+}
+.sort-btn[data-active="true"] {
+  color: var(--ink);
+}
+.sort-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+th.num .sort-btn {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.sort-icon {
+  flex-shrink: 0;
+  transition: transform var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+}
+.sort-icon-idle {
+  opacity: 0.65;
+}
+.sort-btn:hover .sort-icon-idle {
+  opacity: 1;
+}
+
 .msg {
   font-size: 12px;
   margin-top: 4px;
@@ -1791,6 +1954,11 @@ th.num {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
+  }
+  .table-scroll.table-compact tbody tr,
+  .sort-btn,
+  .sort-icon {
+    transition: none !important;
   }
 }
 

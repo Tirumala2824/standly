@@ -1,11 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import DependencyGraph from "@/components/DependencyGraph";
-import EvidenceQuotes from "@/components/Evidence";
-import { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
-import { Tag, severityTone } from "@/components/Tags";
+import RecurringBlockersTable from "@/components/RecurringBlockersTable";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
@@ -18,22 +15,6 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Blockers & Dependencies",
 };
-
-const RESOLUTION: Record<string, string> = {
-  credential: "Find who owns access for this system and ask them for a date; if nobody does, name an owner.",
-  access: "Confirm who approves access and whether a temporary account would unblock the work.",
-  api: "Agree the interface (fields, errors, auth) in a short sync, then unblock both sides with a stub.",
-  environment: "Check whether a shared environment issue affects others too before treating it as one person's blocker.",
-};
-
-function suggestion(text: string): string {
-  const t = text.toLowerCase();
-  if (/credential|password|key|token/.test(t)) return RESOLUTION.credential;
-  if (/access|approval|permission|vpn/.test(t)) return RESOLUTION.access;
-  if (/api|contract|schema|documentation|requirements/.test(t)) return RESOLUTION.api;
-  if (/staging|environment|server|deploy|database/.test(t)) return RESOLUTION.environment;
-  return "Ask who can unblock this, and whether anything else is waiting on it.";
-}
 
 export default async function DependenciesPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
   const sp = await searchParams;
@@ -83,25 +64,7 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
             {recurring.length === 0 ? (
               <div className="empty-box">No blocker has been reported on more than one day.</div>
             ) : (
-              <div className="insight-list">
-                {recurring.map((i) => (
-                  <article key={i.id} className="insight-card" data-severity={i.severity}>
-                    <div className="insight-top">
-                      <Tag tone={severityTone(i.severity)}>{i.days_reported} days</Tag>
-                      <span>since {formatShortDate(i.first_seen ?? null)}</span>
-                      <StateChip state={i.state} />
-                    </div>
-                    <h3 className="insight-title">
-                      <Link href={`/items/${i.id}?date=${date}`}>{i.employees[0]}: {i.evidence[i.evidence.length - 1]?.quote}</Link>
-                    </h3>
-                    <EvidenceQuotes evidence={i.evidence} />
-                    <p className="next-step">
-                      <strong>Possible resolution:</strong> {suggestion(i.evidence.map((e) => e.quote).join(" "))}{" "}
-                      <span className="cell-muted">Suggestion only.</span>
-                    </p>
-                  </article>
-                ))}
-              </div>
+              <RecurringBlockersTable insights={recurring} date={date} labelledBy="rec-h" expandable />
             )}
           </section>
         </div>
