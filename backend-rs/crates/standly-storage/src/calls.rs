@@ -380,49 +380,57 @@ pub async fn list_calls(
     today: &str,
 ) -> AppResult<Vec<CallRecord>> {
     let can_all = require_call_read(user)?;
-    let rows = if let Some(day) = date {
-        sqlx::query(
-            "SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status,
-                    c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
-                    c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
-                    c.transcript IS NOT NULL AS has_transcript,
-                    (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
-             FROM calls c JOIN employees e ON e.id = c.employee_id
-             WHERE c.call_date = ? ORDER BY c.id DESC",
-        )
-        .bind(day)
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?
-    } else {
-        sqlx::query(
-            "SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status,
-                    c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
-                    c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
-                    c.transcript IS NOT NULL AS has_transcript,
-                    (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
-             FROM calls c JOIN employees e ON e.id = c.employee_id
-             ORDER BY c.id DESC",
-        )
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?
-    };
-
-    let allowed = if can_all {
+    let allowed_ids: Option<Vec<i64>> = if can_all {
         None
     } else {
-        Some(rbac::build_directory(pool, user).await?.allowed_backend_ids)
+        let mut ids: Vec<i64> = rbac::build_directory(pool, user)
+            .await?
+            .allowed_backend_ids
+            .into_iter()
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        ids.sort_unstable();
+        Some(ids)
     };
 
-    let mut out = Vec::new();
+    let mut clauses: Vec<String> = Vec::new();
+    if date.is_some() {
+        clauses.push("c.call_date = ?".to_string());
+    }
+    if let Some(ref ids) = allowed_ids {
+        let placeholders = vec!["?"; ids.len()].join(",");
+        clauses.push(format!("c.employee_id IN ({placeholders})"));
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {} ", clauses.join(" AND "))
+    };
+    let sql = format!(
+        "SELECT c.id, c.employee_id, e.name AS employee_name, c.execution_id, c.status, c.provider_status,
+                c.source, c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
+                c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
+                c.transcript IS NOT NULL AS has_transcript,
+                (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id
+         FROM calls c JOIN employees e ON e.id = c.employee_id
+         {where_sql}ORDER BY c.id DESC"
+    );
+    let mut q = sqlx::query(&sql);
+    if let Some(day) = date {
+        q = q.bind(day);
+    }
+    if let Some(ref ids) = allowed_ids {
+        for id in ids {
+            q = q.bind(*id);
+        }
+    }
+    let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         let eid: i64 = r.get("employee_id");
-        if let Some(ref set) = allowed {
-            if !set.contains(&eid) {
-                continue;
-            }
-        }
         let status: String = r.get("status");
         let source_s: String = r.get("source");
         let call_date: Option<String> = r.get("call_date");
