@@ -114,6 +114,7 @@ async fn daily_report_md(
             &SkillExecuteRequest {
                 input,
                 config: None,
+                context: None,
             },
         )
         .await

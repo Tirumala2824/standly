@@ -10,6 +10,7 @@ pub mod health;
 pub mod insights;
 pub mod mcp;
 pub mod me;
+pub mod plugins;
 pub mod promises;
 pub mod rbac;
 pub mod reports;
@@ -28,6 +29,11 @@ use crate::middleware::{
     csrf_middleware, observability_and_security_headers, rate_limit_middleware,
 };
 use crate::state::AppState;
+
+fn log_ai_fallback(operation: &str, error: &standly_domain::AppError) {
+    let code = error.status_code_and_name().1;
+    tracing::warn!(operation, code, "AI service fallback");
+}
 
 pub fn build_router(state: AppState) -> Router {
     let allowed_origins: Vec<HeaderValue> = state
@@ -63,6 +69,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(accounts::router())
         .merge(rbac::router())
         .merge(connectors::router())
+        .merge(plugins::router())
         .merge(mcp::router())
         .merge(skills::router())
         .merge(employees::router())

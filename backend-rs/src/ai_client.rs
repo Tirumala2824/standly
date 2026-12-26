@@ -4,7 +4,7 @@ use hmac::{Hmac, Mac};
 use reqwest::{Client, RequestBuilder};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::Sha256;
 use standly_domain::{
     AppError, AppResult, ExtractRequest, ExtractResponse, SkillExecuteRequest,
@@ -112,7 +112,7 @@ pub struct AiServiceClient {
 impl AiServiceClient {
     pub fn new(base_url: String, internal_token: String) -> Self {
         let http = Client::builder()
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(20))
             .pool_idle_timeout(Duration::from_secs(2))
             .build()
             .expect("reqwest client");
@@ -223,17 +223,126 @@ impl AiServiceClient {
         self.decode_response(resp).await
     }
 
-    pub async fn extract_standup(&self, request: &ExtractRequest) -> AppResult<ExtractResponse> {
-        let url = format!("{}/internal/intelligence/extract", self.base_url);
+    async fn get_internal<T: DeserializeOwned>(&self, path: &str) -> AppResult<T> {
+        let url = format!("{}{}", self.base_url, path);
         let resp = self
             .http
-            .post(&url)
+            .get(&url)
             .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(request)
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
         self.decode_response(resp).await
+    }
+
+    async fn post_internal<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> AppResult<T> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .http
+            .post(&url)
+            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn skill_health(&self, skill_id: &str) -> AppResult<Value> {
+        validate_skill_id(skill_id)?;
+        self.get_internal(&format!("/internal/skills/{skill_id}/health"))
+            .await
+    }
+
+    pub async fn toggle_skill(&self, skill_id: &str, enabled: bool) -> AppResult<Value> {
+        validate_skill_id(skill_id)?;
+        let action = if enabled { "enable" } else { "disable" };
+        self.post_internal(&format!("/internal/skills/{skill_id}/{action}"), &json!({}))
+            .await
+    }
+
+    pub async fn list_plugins(&self) -> AppResult<Value> {
+        self.get_internal("/internal/plugins").await
+    }
+
+    pub async fn describe_plugin(&self, plugin_id: &str) -> AppResult<Value> {
+        validate_skill_id(plugin_id)?;
+        self.get_internal(&format!("/internal/plugins/{plugin_id}"))
+            .await
+    }
+
+    pub async fn plugin_health(&self, plugin_id: &str) -> AppResult<Value> {
+        validate_skill_id(plugin_id)?;
+        self.get_internal(&format!("/internal/plugins/{plugin_id}/health"))
+            .await
+    }
+
+    pub async fn configure_plugin(&self, plugin_id: &str, config: Value) -> AppResult<Value> {
+        validate_skill_id(plugin_id)?;
+        self.post_internal(
+            &format!("/internal/plugins/{plugin_id}/configure"),
+            &json!({ "config": config }),
+        )
+        .await
+    }
+
+    pub async fn toggle_plugin(&self, plugin_id: &str, enabled: bool) -> AppResult<Value> {
+        validate_skill_id(plugin_id)?;
+        let action = if enabled { "enable" } else { "disable" };
+        self.post_internal(
+            &format!("/internal/plugins/{plugin_id}/{action}"),
+            &json!({}),
+        )
+        .await
+    }
+
+    pub async fn execute_plugin(
+        &self,
+        plugin_id: &str,
+        input: Value,
+        context: Option<Value>,
+    ) -> AppResult<Value> {
+        validate_skill_id(plugin_id)?;
+        self.post_internal(
+            &format!("/internal/plugins/{plugin_id}/execute"),
+            &json!({ "input": input, "context": context }),
+        )
+        .await
+    }
+
+    pub async fn mcp_info(&self) -> AppResult<Value> {
+        self.get_internal("/internal/mcp/info").await
+    }
+
+    pub async fn tool_rpc(&self, request: Value, context: Option<Value>) -> AppResult<Value> {
+        self.post_internal(
+            "/internal/mcp/rpc",
+            &json!({ "request": request, "context": context }),
+        )
+        .await
+    }
+
+    pub async fn voice_providers(&self) -> AppResult<Value> {
+        self.get_internal("/internal/voice/providers").await
+    }
+
+    pub async fn voice_transcribe(&self, payload: Value) -> AppResult<Value> {
+        self.post_internal("/internal/voice/transcribe", &payload)
+            .await
+    }
+
+    pub async fn voice_synthesize(&self, payload: Value) -> AppResult<Value> {
+        self.post_internal("/internal/voice/synthesize", &payload)
+            .await
+    }
+
+    pub async fn extract_standup(&self, request: &ExtractRequest) -> AppResult<ExtractResponse> {
+        self.post_internal("/internal/intelligence/extract", request)
+            .await
     }
 
     pub async fn mcp_rpc(

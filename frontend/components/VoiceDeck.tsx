@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore, type CSSProperties } from "react";
+import type { VoiceProviderMode } from "@standly/voice";
 import type { AgentState } from "@/lib/types";
 
 const BAR_COUNT = 56;
@@ -21,7 +22,14 @@ export default function VoiceDeck({
   speakerTag,
   caption,
   notice,
+  isError = false,
   line,
+  providerMode = "auto",
+  autoSpeak = true,
+  onProviderModeChange,
+  onAutoSpeakChange,
+  onRetry,
+  onFallbackToText,
   shortcutsEnabled = true,
   onReadToggle,
 }: {
@@ -31,18 +39,26 @@ export default function VoiceDeck({
   speakerTag: string;
   caption: string;
   notice: string | null;
+  isError?: boolean;
   line?: string;
+  providerMode?: VoiceProviderMode;
+  autoSpeak?: boolean;
+  onProviderModeChange?: (mode: VoiceProviderMode) => void;
+  onAutoSpeakChange?: (enabled: boolean) => void;
+  onRetry?: () => void;
+  onFallbackToText?: () => void;
   shortcutsEnabled?: boolean;
   onReadToggle: () => void;
 }) {
   const level = useSyncExternalStore(subscribeLevel, getLevel, getLevel);
   const statusLabel: Record<AgentState, string> = {
     idle: "Standby",
+    connecting: "Connecting mic…",
     listening: "Listening",
     thinking: "Checking updates",
     speaking: "Speaking",
     cancelled: "Cancelled",
-    error: "Error",
+    error: "Voice unavailable",
   };
 
   return (
@@ -97,11 +113,75 @@ export default function VoiceDeck({
           {caption}
         </p>
         {notice ? (
-          <p className="deck-notice" role="status">
-            {notice}
-          </p>
+          <div className="deck-notice" role={isError ? "alert" : "status"}>
+            <span>{notice}</span>
+            {isError && onRetry ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="clear-btn"
+                  onClick={onRetry}
+                  style={{ marginLeft: 6 }}
+                >
+                  Retry
+                </button>
+              </>
+            ) : null}
+            {isError && onFallbackToText ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="clear-btn"
+                  onClick={onFallbackToText}
+                  style={{ marginLeft: 6 }}
+                >
+                  Focus text input
+                </button>
+              </>
+            ) : null}
+          </div>
         ) : null}
       </div>
+
+      {onProviderModeChange && onAutoSpeakChange ? (
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 8,
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingTop: 8,
+            borderTop: "1px solid var(--line, rgba(24,24,27,0.1))",
+            fontSize: 12,
+          }}
+        >
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span>Voice engine</span>
+            <select
+              aria-label="Voice provider mode"
+              value={providerMode}
+              onChange={(ev) => onProviderModeChange(ev.target.value as VoiceProviderMode)}
+              style={{ fontSize: 12, padding: "2px 6px" }}
+            >
+              <option value="auto">Auto (Server + Browser fallback)</option>
+              <option value="browser">Browser local</option>
+              <option value="server">Server API (PII-redacted)</option>
+            </select>
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={autoSpeak}
+              onChange={(ev) => onAutoSpeakChange(ev.target.checked)}
+            />
+            <span>Spoken replies</span>
+          </label>
+          <span style={{ opacity: 0.72 }}>PII redacted · mic active only while listening</span>
+        </div>
+      ) : null}
     </aside>
   );
 }

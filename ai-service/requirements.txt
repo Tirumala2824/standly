@@ -6,3 +6,6 @@ tzdata>=2024.1
 jsonschema>=4.21
 mcp>=1.9
 pytest>=8.0
+-e ../packages/standly-core
+-e ../packages/standly-extensions
+-e ../packages/standly-mcp

@@ -4,9 +4,14 @@ FROM python:3.12-slim AS builder
 WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-COPY ai-service/pyproject.toml ./
-COPY ai-service/app ./app
-RUN pip install --no-cache-dir .
+COPY packages ./packages
+COPY ai-service/pyproject.toml ./ai-service/pyproject.toml
+COPY ai-service/app ./ai-service/app
+RUN pip install --no-cache-dir \
+    ./packages/standly-core \
+    ./packages/standly-extensions \
+    ./packages/standly-mcp \
+    ./ai-service
 
 FROM python:3.12-slim AS runtime
 RUN apt-get update \

@@ -1,5 +1,10 @@
 """Core Skill protocol, registry, schema validation, lifecycle, and discovery for Standly AI skills.
 
+The registry is fully async (sync skills are offloaded to worker threads) and layers the shared
+`standly-extensions` safeguards on top: RBAC permission checks from an `ExecutionContext`,
+enable/disable lifecycle state, CLAUDE.md rule 3 payload guards, and human-in-the-loop approval
+(rule 5) that pauses consequential skills with an advisory `ApprovalProposal`.
+
 Adding a new built-in skill requires a self-contained module inside
 `ai-service/app/skills/builtins/` defining a `Skill` subclass decorated with `@register_skill`.
 External packages can register skills via Python package entry points in the `standly.skills` group.
@@ -20,6 +25,18 @@ from typing import Any, Literal
 
 import jsonschema
 from jsonschema import Draft202012Validator
+from standly_core import ProductRuleViolation, assert_no_performance_scoring
+from standly_extensions import (
+    ExecutionContext,
+    ExtensionHealth,
+    LifecycleState,
+    SkillError,
+    SkillNotFoundError,
+    SkillPermissionError,
+    build_approval_proposal,
+    requires_approval_gate,
+)
+from standly_extensions import SkillTimeoutError as _ExtensionSkillTimeoutError
 
 from ..schemas import SkillExecuteResponse, SkillMetadata
 
@@ -27,14 +44,6 @@ logger = logging.getLogger("standly.ai.skills")
 
 ENTRYPOINT_GROUP = "standly.skills"
 ValidationTarget = Literal["input", "config", "output"]
-
-
-class SkillError(Exception):
-    """Raised when a skill fails validation or execution."""
-
-
-class SkillNotFoundError(LookupError):
-    """Raised when a requested skill id is not registered."""
 
 
 class SkillRegistrationError(SkillError):
@@ -74,8 +83,11 @@ class SkillOutputValidationError(SkillValidationError):
         super().__init__(skill_id, "output", errors)
 
 
-class SkillTimeoutError(SkillError):
-    """Raised when a skill execution exceeds its configured timeout."""
+class SkillTimeoutError(_ExtensionSkillTimeoutError, SkillError):
+    """Raised when a skill execution exceeds its configured timeout.
+
+    Subclasses the `standly-extensions` timeout error so MCP bridges map it to a timeout code.
+    """
 
     def __init__(self, skill_id: str, timeout_seconds: float) -> None:
         self.skill_id = skill_id
@@ -213,6 +225,7 @@ class SkillRegistry:
     ) -> None:
         self._skills: dict[str, Skill] = {}
         self._validators: dict[str, _CompiledValidators] = {}
+        self._states: dict[str, LifecycleState] = {}
         self._initialized: list[str] = []
         self._builtins_discovered = False
         self._entrypoints_discovered = False
@@ -250,6 +263,11 @@ class SkillRegistry:
         )
         self._skills[meta.id] = skill
         self._validators[meta.id] = validators
+        self._states[meta.id] = (
+            LifecycleState.ENABLED
+            if meta.enabled and meta.state == LifecycleState.ENABLED
+            else LifecycleState.DISABLED
+        )
         return skill
 
     def discover_builtins(self) -> None:
@@ -332,50 +350,64 @@ class SkillRegistry:
         self.discover()
         results: dict[str, dict[str, Any]] = {}
         for skill_id in sorted(self._skills.keys()):
-            skill = self._skills[skill_id]
-            meta = skill.metadata
-            healthy = True
-            extra: dict[str, Any] = {}
-            try:
-                raw = await asyncio.wait_for(
-                    _invoke_maybe_async(skill.health_check),
-                    timeout=self._health_check_timeout_seconds,
-                )
-                if isinstance(raw, bool):
-                    healthy = raw
-                elif isinstance(raw, dict):
-                    healthy = bool(raw.get("healthy", True))
-                    extra = {
-                        k: v
-                        for k, v in raw.items()
-                        if k not in ("healthy", "status", "version", "enabled")
-                    }
-                else:
-                    healthy = bool(raw)
-            except TimeoutError:
-                healthy = False
-                extra = {"reason": "health_check_timeout"}
-                logger.warning("skill_health_timeout skill_id=%s", skill_id)
-            except Exception as exc:  # noqa: BLE001
-                healthy = False
-                extra = {"reason": type(exc).__name__}
-                logger.warning(
-                    "skill_health_failed skill_id=%s error_type=%s",
-                    skill_id,
-                    type(exc).__name__,
-                )
-            results[skill_id] = {
+            results.update(await self._check_skill_health(self._skills[skill_id]))
+        return results
+
+    async def _check_skill_health(self, skill: Skill) -> dict[str, dict[str, Any]]:
+        meta = self._metadata_with_state(skill)
+        skill_id = meta.id
+        healthy = True
+        extra: dict[str, Any] = {}
+        try:
+            raw = await asyncio.wait_for(
+                _invoke_maybe_async(skill.health_check),
+                timeout=self._health_check_timeout_seconds,
+            )
+            if isinstance(raw, bool):
+                healthy = raw
+            elif isinstance(raw, dict):
+                healthy = bool(raw.get("healthy", True))
+                extra = {
+                    k: v
+                    for k, v in raw.items()
+                    if k not in ("healthy", "status", "version", "enabled")
+                }
+            else:
+                healthy = bool(raw)
+        except TimeoutError:
+            healthy = False
+            extra = {"reason": "health_check_timeout"}
+            logger.warning("skill_health_timeout skill_id=%s", skill_id)
+        except Exception as exc:  # noqa: BLE001
+            healthy = False
+            extra = {"reason": type(exc).__name__}
+            logger.warning(
+                "skill_health_failed skill_id=%s error_type=%s",
+                skill_id,
+                type(exc).__name__,
+            )
+        return {
+            skill_id: {
                 "healthy": healthy,
                 "status": "ok" if healthy else "unhealthy",
                 "version": meta.version,
                 "enabled": meta.enabled,
                 **extra,
             }
-        return results
+        }
+
+    def _metadata_with_state(self, skill: Skill) -> SkillMetadata:
+        """Declared metadata overlaid with the live lifecycle state (enable/disable)."""
+        meta = skill.metadata
+        state = self._states.get(meta.id, LifecycleState.ENABLED)
+        return meta.model_copy(update={"enabled": state == LifecycleState.ENABLED, "state": state})
 
     def list_metadata(self) -> list[SkillMetadata]:
         self.discover()
-        return [s.metadata for s in sorted(self._skills.values(), key=lambda x: x.metadata.id)]
+        return [
+            self._metadata_with_state(s)
+            for s in sorted(self._skills.values(), key=lambda x: x.metadata.id)
+        ]
 
     def get(self, skill_id: str) -> Skill:
         self.discover()
@@ -384,6 +416,48 @@ class SkillRegistry:
             raise SkillNotFoundError(f"skill '{skill_id}' not found")
         return skill
 
+    def get_metadata(self, skill_id: str) -> SkillMetadata:
+        """Metadata for one skill including its live `enabled`/`state` lifecycle values."""
+        return self._metadata_with_state(self.get(skill_id))
+
+    def enable(self, skill_id: str) -> SkillMetadata:
+        skill = self.get(skill_id)
+        self._states[skill.metadata.id] = LifecycleState.ENABLED
+        return self._metadata_with_state(skill)
+
+    def disable(self, skill_id: str) -> SkillMetadata:
+        skill = self.get(skill_id)
+        self._states[skill.metadata.id] = LifecycleState.DISABLED
+        return self._metadata_with_state(skill)
+
+    async def health_check(self, skill_id: str) -> ExtensionHealth:
+        """Structured health report for a single skill (disabled skills report `ok=False`)."""
+        skill = self.get(skill_id)
+        meta = self._metadata_with_state(skill)
+        if meta.state != LifecycleState.ENABLED:
+            return ExtensionHealth(
+                id=meta.id,
+                ok=False,
+                state=meta.state,
+                message=f"Skill '{meta.id}' is disabled.",
+            )
+        report = (await self._check_skill_health(skill)).get(meta.id, {})
+        healthy = bool(report.get("healthy", False))
+        details = {
+            k: v for k, v in report.items() if k not in ("healthy", "status", "version", "enabled")
+        }
+        return ExtensionHealth(
+            id=meta.id,
+            ok=healthy,
+            state=LifecycleState.ENABLED if healthy else LifecycleState.ERROR,
+            message=(
+                f"Skill '{meta.name}' is ready."
+                if healthy
+                else f"Skill '{meta.name}' failed its health check."
+            ),
+            details=details,
+        )
+
     async def execute(
         self,
         skill_id: str,
@@ -391,11 +465,27 @@ class SkillRegistry:
         config: dict[str, Any] | None = None,
         *,
         timeout_seconds: float | None = None,
+        context: ExecutionContext | None = None,
     ) -> SkillExecuteResponse:
         skill = self.get(skill_id)
-        meta = skill.metadata
-        if not meta.enabled:
+        meta = self._metadata_with_state(skill)
+        # Lifecycle gate: a disabled skill can never run, whether reached over REST, MCP, or internally.
+        if meta.state != LifecycleState.ENABLED:
             raise SkillError(f"skill '{skill_id}' is disabled")
+
+        # RBAC boundary when the caller supplied an explicit permission set.
+        if context is not None and context.permissions:
+            for perm in meta.required_permissions:
+                if not context.has_permission(perm):
+                    raise SkillPermissionError(
+                        f"Caller '{context.actor}' lacks required permission '{perm}' for skill '{skill_id}'."
+                    )
+
+        # CLAUDE.md rule 3: no performance scoring / rankings / disciplinary fields.
+        try:
+            assert_no_performance_scoring(payload)
+        except ProductRuleViolation as exc:
+            raise SkillError(str(exc)) from exc
 
         validators = self._validators[meta.id]
 
@@ -416,11 +506,39 @@ class SkillRegistry:
                 _format_validation_errors(config_errors, target="config"),
             )
 
-        effective_timeout = (
-            timeout_seconds
-            if timeout_seconds is not None
-            else (meta.timeout_seconds if meta.timeout_seconds is not None else self._default_timeout_seconds)
-        )
+        # CLAUDE.md rule 5: consequential skills pause for explicit human approval and only emit
+        # an advisory proposal until a named approver is present in the execution context.
+        if requires_approval_gate(
+            requires_human_approval=meta.requires_human_approval,
+            context=context,
+        ):
+            proposal = build_approval_proposal(
+                extension_type="skill",
+                extension_id=meta.id,
+                summary=f"Run consequential skill '{meta.name}'",
+                payload=payload,
+                required_permission=meta.required_permissions[0] if meta.required_permissions else "skills:run",
+            )
+            logger.info("skill_pending_approval skill_id=%s proposal_id=%s", meta.id, proposal.proposal_id)
+            return SkillExecuteResponse(
+                skill_id=meta.id,
+                version=meta.version,
+                ok=False,
+                output={"status": "pending_approval", "proposal": proposal.model_dump()},
+                duration_ms=0.0,
+                warnings=["Execution paused pending explicit human approval."],
+                approval_required=True,
+                approval_proposal=proposal,
+            )
+
+        if timeout_seconds is not None:
+            effective_timeout = timeout_seconds
+        elif context is not None and context.timeout_seconds is not None:
+            effective_timeout = context.timeout_seconds
+        elif meta.timeout_seconds is not None:
+            effective_timeout = meta.timeout_seconds
+        else:
+            effective_timeout = self._default_timeout_seconds
 
         started = time.perf_counter()
         try:

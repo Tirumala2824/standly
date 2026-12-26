@@ -37,9 +37,9 @@ def _skill_to_mcp_tool(meta: Any) -> mcp_types.Tool:
         "inputSchema": input_schema,
         "annotations": mcp_types.ToolAnnotations(
             title=meta.name,
-            read_only_hint=True,
+            read_only_hint=not meta.requires_human_approval,
             destructive_hint=False,
-            idempotent_hint=True,
+            idempotent_hint=not meta.requires_human_approval,
             open_world_hint=False,
         ),
     }
@@ -100,11 +100,10 @@ class SkillMcpAdapter:
         request_key: str | None = None,
     ) -> mcp_types.CallToolResult:
         try:
-            skill = self._registry.get(name)
+            meta = self._registry.get_metadata(name)
         except SkillNotFoundError as exc:
             raise ValueError(str(exc)) from exc
 
-        meta = skill.metadata
         if not meta.enabled:
             raise SkillError(f"skill '{name}' is disabled")
 
@@ -130,6 +129,17 @@ class SkillMcpAdapter:
             if request_key:
                 self._in_flight.pop(request_key, None)
                 self._cancelled_ids.discard(request_key)
+
+        if exec_res.approval_required:
+            # CLAUDE.md rule 5: the gateway never carries human approval, so consequential skills only
+            # ever return their advisory proposal here; a human must approve through the approval flow.
+            pending = {**exec_res.output, "approval_required": True}
+            logger.info("mcp_tool_pending_approval skill=%s", name)
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text=json.dumps(pending, ensure_ascii=False))],
+                structured_content=pending,
+                is_error=False,
+            )
 
         output = exec_res.output
         # Validate outputs against skill JSON Schema if defined

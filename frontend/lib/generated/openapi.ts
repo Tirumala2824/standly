@@ -973,6 +973,7 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             } | null;
+            context?: unknown;
         };
         SkillExecuteResponse: {
             skill_id: string;
@@ -984,9 +985,12 @@ export interface components {
             /** Format: double */
             duration_ms: number;
             warnings?: string[];
+            approval_required?: boolean;
+            approval_proposal?: unknown;
         };
         SkillListResponse: {
             skills: components["schemas"]["SkillMetadata"][];
+            reachable?: boolean;
         };
         SkillMetadata: {
             id: string;
@@ -1004,9 +1008,11 @@ export interface components {
                 [key: string]: unknown;
             };
             required_permissions?: string[];
-            enabled?: boolean;
+            requires_human_approval?: boolean;
             /** Format: double */
             timeout_seconds?: number | null;
+            enabled?: boolean;
+            state?: string;
         };
         SkillRunResult: {
             skill: string;
@@ -1019,6 +1025,8 @@ export interface components {
                 [key: string]: unknown;
             };
             warnings?: string[];
+            approval_required?: boolean;
+            approval_proposal?: unknown;
         };
         SkipTodayResponse: {
             skip_date: string;

@@ -13,6 +13,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@standly/voice": "file:../packages/standly-voice",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

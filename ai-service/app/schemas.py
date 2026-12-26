@@ -8,6 +8,14 @@ from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+from standly_extensions import (
+    ApprovalProposal,
+    ExecutionContext,
+    ExtensionHealth,
+    LifecycleState,
+    PluginExecuteResponse,
+    PluginManifest,
+)
 
 CommitmentStatus = Literal["completed", "in_progress", "not_completed", "unknown"]
 
@@ -35,6 +43,12 @@ class ExtractedUpdate(BaseModel):
 
 
 class SkillMetadata(BaseModel):
+    """Skill declaration plus live lifecycle state.
+
+    `timeout_seconds` is nullable (None falls back to the service-wide default); `state` and
+    `enabled` reflect enable/disable lifecycle; `requires_human_approval` marks consequential skills.
+    """
+
     id: str
     name: str
     version: str
@@ -44,22 +58,36 @@ class SkillMetadata(BaseModel):
     output_schema: dict[str, Any]
     config_schema: dict[str, Any] = Field(default_factory=dict)
     required_permissions: list[str] = Field(default_factory=lambda: ["skills:run"])
-    enabled: bool = True
+    requires_human_approval: bool = False
     timeout_seconds: float | None = Field(default=None, gt=0)
+    enabled: bool = True
+    state: LifecycleState = LifecycleState.ENABLED
 
 
 class SkillExecuteRequest(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     config: dict[str, Any] | None = None
+    context: ExecutionContext | None = None
 
 
 class SkillExecuteResponse(BaseModel):
     skill_id: str
     version: str
     ok: bool
-    output: dict[str, Any]
+    output: dict[str, Any] = Field(default_factory=dict)
     duration_ms: float
     warnings: list[str] = Field(default_factory=list)
+    approval_required: bool = False
+    approval_proposal: ApprovalProposal | None = None
+
+
+class PluginConfigureRequest(BaseModel):
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class PluginExecuteRequest(BaseModel):
+    input: dict[str, Any] = Field(default_factory=dict)
+    context: ExecutionContext | None = None
 
 
 class RedactRequest(BaseModel):
@@ -84,3 +112,24 @@ class ExtractResponse(BaseModel):
     update: ExtractedUpdate
     method: str
     redacted_transcript: str
+
+
+__all__ = [
+    "ApprovalProposal",
+    "CommitmentStatus",
+    "ExecutionContext",
+    "ExtensionHealth",
+    "ExtractRequest",
+    "ExtractResponse",
+    "ExtractedUpdate",
+    "LifecycleState",
+    "PluginConfigureRequest",
+    "PluginExecuteRequest",
+    "PluginExecuteResponse",
+    "PluginManifest",
+    "RedactRequest",
+    "RedactResponse",
+    "SkillExecuteRequest",
+    "SkillExecuteResponse",
+    "SkillMetadata",
+]

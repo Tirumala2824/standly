@@ -98,6 +98,7 @@ pub async fn process_update_skills(
                 &SkillExecuteRequest {
                     input: cm_input,
                     config: None,
+                    context: None,
                 },
             )
             .await
@@ -217,6 +218,7 @@ pub async fn process_update_skills(
             &SkillExecuteRequest {
                 input: broker_input,
                 config: None,
+                context: None,
             },
         )
         .await

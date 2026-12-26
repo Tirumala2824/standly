@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for the Standly Python AI & Skills microservice."""
+"""FastAPI entrypoint for the Standly Python AI, Plugins, Skills, MCP & Voice microservice."""
 from __future__ import annotations
 
 import logging
@@ -9,9 +9,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from standly_extensions import plugin_registry
 
 from .config import load_settings, validate_production_config
-from .routes import intelligence, mcp_server, skills
+from .mcp_adapter import SkillMcpAdapter
+from .routes import intelligence, mcp, mcp_server, plugins, skills, voice
 from .skills import SkillRegistry, registry
 
 
@@ -22,6 +24,11 @@ def _configure_logging() -> None:
     )
 
 
+def _plugins_loaded() -> int:
+    plugin_registry.discover_builtins()
+    return len(plugin_registry.list_manifests())
+
+
 def _make_lifespan(skill_registry: SkillRegistry):
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -29,13 +36,20 @@ def _make_lifespan(skill_registry: SkillRegistry):
         validate_production_config(cfg)
         skill_registry.configure(default_timeout_seconds=cfg.skill_timeout_seconds)
         await skill_registry.startup()
+        plugin_registry.discover_builtins()
+        plugin_registry.initialize_all()
         logging.getLogger("standly.ai").info(
-            "started mode=%s skills=%d", cfg.mode, len(skill_registry.list_metadata())
+            "started mode=%s skills=%d plugins=%d",
+            cfg.mode,
+            len(skill_registry.list_metadata()),
+            _plugins_loaded(),
         )
         try:
             yield
         finally:
+            plugin_registry.shutdown_all()
             await skill_registry.shutdown()
+            logging.getLogger("standly.ai").info("shutdown complete")
 
     return lifespan
 
@@ -44,11 +58,12 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
     _configure_logging()
     active_registry = skill_registry if skill_registry is not None else registry
     app = FastAPI(
-        title="Standly AI & Skills Service",
-        version="1.0.0",
+        title="Standly AI, Plugins, Skills, MCP & Voice Service",
+        version="2.0.0",
         lifespan=_make_lifespan(active_registry),
     )
     app.state.skill_registry = active_registry
+    app.state.mcp_adapter = SkillMcpAdapter(active_registry)
 
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
@@ -69,6 +84,9 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
         return response
 
     app.include_router(skills.router)
+    app.include_router(plugins.router)
+    app.include_router(mcp.router)
+    app.include_router(voice.router)
     app.include_router(intelligence.router)
     app.include_router(mcp_server.router)
 
@@ -82,6 +100,7 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
             "status": "ok" if not unhealthy else "degraded",
             "service": "standly-ai",
             "skills_loaded": len(skill_health),
+            "plugins_loaded": _plugins_loaded(),
             "skills": skill_health,
         }
 
@@ -98,6 +117,7 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
                     "status": "not_ready",
                     "service": "standly-ai",
                     "skills_loaded": len(skill_health),
+                    "plugins_loaded": _plugins_loaded(),
                     "skills": skill_health,
                     "unhealthy_skills": unhealthy,
                 },
@@ -108,6 +128,7 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
                 "status": "ready",
                 "service": "standly-ai",
                 "skills_loaded": len(skill_health),
+                "plugins_loaded": _plugins_loaded(),
                 "skills": skill_health,
             },
         )

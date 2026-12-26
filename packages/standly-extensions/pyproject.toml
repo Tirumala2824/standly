@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "standly-extensions"
+version = "1.0.0"
+description = "Production plugin and skill runtime for Standly with lifecycle, validation, timeouts, permissions, and human-in-the-loop approval."
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.6",
+    "standly-core>=1.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["standly_extensions*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

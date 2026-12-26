@@ -41,7 +41,80 @@ export type SkillMetadata = Schemas["SkillMetadata"];
 export type SkillRunResult = Schemas["SkillRunResult"];
 
 // UI-only voice orb state (not an API contract type)
-export type AgentState = "idle" | "listening" | "thinking" | "speaking" | "cancelled" | "error";
+export type AgentState =
+  | "idle"
+  | "connecting"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "cancelled"
+  | "error";
+
+export type PluginManifest = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  category: string;
+  author?: string;
+  config_schema?: Record<string, unknown>;
+  input_schema?: Record<string, unknown>;
+  required_permissions?: string[];
+  requires_human_approval: boolean;
+  timeout_seconds?: number;
+  enabled: boolean;
+  state: string;
+  config?: Record<string, unknown>;
+};
+
+export type PluginExecuteResult = {
+  plugin_id: string;
+  version: string;
+  ok: boolean;
+  duration_ms: number;
+  output: Record<string, unknown>;
+  warnings?: string[];
+  approval_required?: boolean;
+  approval_proposal?: {
+    proposal_id: string;
+    summary: string;
+    reason: string;
+    required_permission: string;
+  } | null;
+};
+
+export type McpTool = {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: {
+    extensionType?: string;
+    extensionId?: string;
+    readOnlyHint?: boolean;
+    requiresHumanApproval?: boolean;
+    requiredPermissions?: string[];
+  };
+};
+
+export type McpResource = {
+  uri: string;
+  name: string;
+  description: string;
+  mimeType: string;
+};
+
+export type McpInfo = {
+  name: string;
+  version?: string;
+  protocolVersion?: string;
+  reachable?: boolean;
+  transports?: string[];
+  tools_count: number;
+  resources_count: number;
+  safeguards?: string[];
+  tools: McpTool[];
+  resources: McpResource[];
+};
 
 export type McpToolView = {
   name: string;
