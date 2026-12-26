@@ -118,17 +118,17 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
                   labelledBy="review-outcomes-h"
                   columns={[
                     { label: "Insight type" },
-                    { label: "Reviewed" },
-                    { label: "Accepted" },
-                    { label: "Dismissed" },
+                    { label: "Reviewed", className: "num" },
+                    { label: "Accepted", className: "num" },
+                    { label: "Dismissed", className: "num" },
                   ]}
                 >
                   {byKindRows.map((k) => (
                     <tr key={k.kind}>
                       <td>{k.kind.replace(/_/g, " ")}</td>
-                      <td className="mono">{k.reviewed}</td>
-                      <td className="mono">{k.accepted}</td>
-                      <td className="mono">{k.dismissed}</td>
+                      <td className="mono num">{k.reviewed}</td>
+                      <td className="mono num">{k.accepted}</td>
+                      <td className="mono num">{k.dismissed}</td>
                     </tr>
                   ))}
                 </DataTableContainer>

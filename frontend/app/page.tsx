@@ -331,8 +331,8 @@ export default async function DashboardPage({ searchParams }: Props) {
             columns={[
               { label: "Engineer" },
               { label: "Blocker, latest wording" },
-              { label: "Days" },
-              { label: "Since" },
+              { label: "Days", className: "num" },
+              { label: "Since", className: "num" },
               { label: "Decision" },
             ]}
           >
@@ -342,8 +342,8 @@ export default async function DashboardPage({ searchParams }: Props) {
                 <td>
                   <Link href={`/items/${i.id}?date=${date}`}>“{i.evidence[i.evidence.length - 1]?.quote}”</Link>
                 </td>
-                <td className="mono">{i.days_reported}</td>
-                <td className="mono">{formatShortDate(i.first_seen ?? null)}</td>
+                <td className="mono num">{i.days_reported}</td>
+                <td className="mono num">{formatShortDate(i.first_seen ?? null)}</td>
                 <td>
                   <StateChip state={i.state} />
                 </td>
