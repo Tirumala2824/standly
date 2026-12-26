@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 import "./product.css";
@@ -30,11 +31,14 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const session = await getSessionFromBackend();
+  const reqHeaders = await headers();
+  const isVerdoOffline = reqHeaders.get("x-verdo-route") === "1";
+
+  const session = isVerdoOffline ? null : await getSessionFromBackend();
   let visiblePeopleCount = 0;
   let callsCount = 0;
 
-  if (session) {
+  if (session && !isVerdoOffline) {
     const cookieHeader = await getCookieHeader();
     try {
       const meta = await getJSON<MetaSummary>("/api/meta/summary", cookieHeader);
