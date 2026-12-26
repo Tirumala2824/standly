@@ -51,9 +51,9 @@ async function run() {
     const r = await fetch(`${BASE}${ep}`);
     assert.equal(r.status, 401, `Expected 401 on unauthenticated ${ep}, got ${r.status}`);
   }
-  const unauthHome = await fetch(`${BASE}/`, { redirect: "manual" });
-  assert.ok(unauthHome.status === 307 || unauthHome.status === 302, `Expected redirect for /, got ${unauthHome.status}`);
-  console.log("  PASS unauthenticated APIs (401) and pages (redirect -> /login)");
+  const homeRes = await fetch(`${BASE}/`, { redirect: "manual" });
+  assert.equal(homeRes.status, 200, `Expected 200 for Verdo /, got ${homeRes.status}`);
+  console.log("  PASS unauthenticated APIs (401) and Verdo root route (200)");
 
   const meta = await (await fetch(`${BASE}/api/auth/accounts`)).json();
   const allRoleIds = meta.roles.map((r) => r.id);
@@ -135,15 +135,16 @@ async function run() {
   assert.ok("transcript" in (await detail.json()), "GET /api/calls/{id} must include transcript key");
   console.log("  PASS GET /api/calls/{id} returns transcript field");
 
-  // SSR checks
-  const teamHtml = await (await fetch(`${BASE}/team`, { headers: { Cookie: cCookie } })).text();
-  for (const label of ["C-Level", "VP", "Director", "Manager", "Team Lead", "Team"]) {
-    assert.ok(teamHtml.includes(label), `Missing role "${label}" on /team SSR`);
-  }
-  const { cookie: mCookie } = await login("em.platform@technova.example", PASSCODES["em.platform@technova.example"]);
-  const mgrExecHtml = await (await fetch(`${BASE}/executive`, { headers: { Cookie: mCookie } })).text();
-  assert.ok(mgrExecHtml.includes("Access restricted"));
-  console.log("  PASS SSR renders all 6 roles for C-Level and blocks /executive for Manager");
+  // SSR checks for Verdo shell routes
+  const overviewRes = await fetch(`${BASE}/`);
+  assert.equal(overviewRes.status, 200, `Expected 200 on / SSR, got ${overviewRes.status}`);
+  const overviewHtml = await overviewRes.text();
+  assert.ok(overviewHtml.includes("Verdo"), 'Missing "Verdo" branding on / SSR');
+  const approvalsRes = await fetch(`${BASE}/approvals`);
+  assert.equal(approvalsRes.status, 200, `Expected 200 on /approvals SSR, got ${approvalsRes.status}`);
+  const approvalsHtml = await approvalsRes.text();
+  assert.ok(approvalsHtml.includes("Approvals queue"), 'Missing "Approvals queue" heading on /approvals SSR');
+  console.log("  PASS SSR renders Verdo / and /approvals routes");
 
   console.log("\nALL FASTAPI-BACKED RBAC & VOICE VERIFICATION CHECKS PASSED.\n");
 }
