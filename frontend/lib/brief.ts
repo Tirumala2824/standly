@@ -44,7 +44,7 @@ export function capitalize(value: string): string {
   return value ? value[0].toUpperCase() + value.slice(1) : value;
 }
 
-export function formatShortDate(iso: string | null): string {
+export function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return "";
   const parts = iso.split("-");
   if (parts.length !== 3) return iso;
@@ -58,7 +58,7 @@ export function humanizeDates(text: string): string {
 }
 
 /** "19 Dec" for compact date tabs. */
-export function formatDayMonth(iso: string | null): string {
+export function formatDayMonth(iso: string | null | undefined): string {
   if (!iso) return "";
   const parts = iso.split("-");
   if (parts.length !== 3) return iso;
@@ -67,14 +67,14 @@ export function formatDayMonth(iso: string | null): string {
 }
 
 /** "2026-12-19 07:58:50" -> "19 Dec 2026 07:58", same clock as stored, no timezone shift. */
-export function formatStamp(value: string | null): string {
+export function formatStamp(value: string | null | undefined): string {
   if (!value) return "";
   const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(value);
   if (!m) return value;
   return `${formatShortDate(m[1])} ${m[2]}`;
 }
 
-export function parseTeam(role: string | null): string {
+export function parseTeam(role: string | null | undefined): string {
   if (!role) return "";
   const segs = role.split("·").map((s) => s.trim());
   return segs.length > 1 ? segs[segs.length - 1] : "";

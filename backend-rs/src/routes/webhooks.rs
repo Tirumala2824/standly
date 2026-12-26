@@ -1,38 +1,18 @@
 use axum::{body::Bytes, extract::State, http::HeaderMap, routing::post, Json, Router};
-use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use sqlx::Row;
-use std::collections::HashSet;
-use std::sync::OnceLock;
+use standly_domain::{AppError, ExtractRequest, SkillExecuteRequest, WebhookResultResponse};
+use std::collections::HashMap;
 use subtle::ConstantTimeEq;
 
 use crate::connectors::builtins::sign_hmac;
-use crate::db::propose_action;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::middleware::extract_client_ip;
 use crate::seed::redact_pii;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/webhooks/bolna", post(bolna_webhook))
-}
-
-static USER_TURN_RE: OnceLock<Regex> = OnceLock::new();
-static ANY_TURN_RE: OnceLock<Regex> = OnceLock::new();
-
-fn has_user_turn(transcript: &str) -> bool {
-    let user_re = USER_TURN_RE.get_or_init(|| {
-        Regex::new(r"(?im)^\s*(user|employee|engineer)\s*:\s*\S").expect("user turn regex")
-    });
-    if user_re.is_match(transcript) {
-        return true;
-    }
-    let any_re = ANY_TURN_RE.get_or_init(|| {
-        Regex::new(r"(?im)^\s*(user|employee|engineer|assistant|agent|standly|ai)\s*:")
-            .expect("any turn regex")
-    });
-    !transcript.trim().is_empty() && !any_re.is_match(transcript)
 }
 
 fn verify_webhook_auth(
@@ -82,67 +62,6 @@ fn verify_webhook_auth(
     false
 }
 
-fn token_set(text: &str) -> HashSet<String> {
-    const STOP: &[&str] = &[
-        "the",
-        "and",
-        "for",
-        "with",
-        "that",
-        "this",
-        "from",
-        "will",
-        "have",
-        "been",
-        "are",
-        "was",
-        "not",
-        "but",
-        "all",
-        "can",
-        "had",
-        "her",
-        "one",
-        "our",
-        "out",
-        "you",
-        "his",
-        "they",
-        "has",
-        "its",
-        "today",
-        "yesterday",
-        "still",
-        "just",
-        "some",
-        "into",
-        "more",
-        "than",
-        "then",
-        "very",
-        "also",
-        "about",
-        "going",
-        "work",
-        "working",
-        "need",
-        "needs",
-    ];
-    text.split(|c: char| !c.is_alphanumeric())
-        .map(|w| w.to_lowercase())
-        .filter(|w| w.len() >= 3 && !STOP.contains(&w.as_str()))
-        .collect()
-}
-
-fn token_overlap(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    let inter = a.intersection(b).count() as f64;
-    let denom = a.len().min(b.len()) as f64;
-    inter / denom
-}
-
 fn extract_duration(data: &Value) -> Option<f64> {
     let parse = |v: &Value| -> Option<f64> {
         if let Some(n) = v.as_f64() {
@@ -166,9 +85,9 @@ async fn bolna_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<WebhookResultResponse>> {
     let result = ingest_webhook_event(&state, &headers, &body, None).await?;
-    Ok(Json(json!({ "result": result })))
+    Ok(Json(WebhookResultResponse { result }))
 }
 
 pub async fn ingest_webhook_event(
@@ -178,9 +97,7 @@ pub async fn ingest_webhook_event(
     secret_override: Option<&str>,
 ) -> AppResult<String> {
     if !verify_webhook_auth(state, headers, body, secret_override) {
-        return Err(AppError::Unauthorized(
-            "invalid or missing webhook credentials".into(),
-        ));
+        return Err(AppError::Unauthorized("invalid or missing webhook credentials".into()).into());
     }
 
     let payload: Value = serde_json::from_slice(body)
@@ -215,45 +132,32 @@ pub async fn ingest_webhook_event(
             hex::encode(h.finalize())
         });
 
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO webhook_events (event_id, execution_id, provider_status) VALUES (?, ?, ?)",
+    let inserted = standly_storage::webhooks::record_webhook_event(
+        &state.pool,
+        &event_key,
+        execution_id.as_deref(),
+        &raw_status,
     )
-    .bind(&event_key)
-    .bind(&execution_id)
-    .bind(&raw_status)
-    .execute(&state.pool)
     .await?;
-
-    if inserted.rows_affected() == 0 {
+    if !inserted {
         return Ok("duplicate".into());
     }
 
     let Some(ref exec_id) = execution_id else {
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'unknown_call' WHERE event_id = ?")
-            .bind(&event_key)
-            .execute(&state.pool)
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "unknown_call")
             .await;
         return Ok("unknown_call".into());
     };
 
-    let call = sqlx::query("SELECT id, employee_id, call_date FROM calls WHERE execution_id = ?")
-        .bind(exec_id)
-        .fetch_optional(&state.pool)
-        .await?;
-    let Some(call) = call else {
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'unknown_call' WHERE event_id = ?")
-            .bind(&event_key)
-            .execute(&state.pool)
+    let Some(call) =
+        standly_storage::webhooks::find_call_by_execution_id(&state.pool, exec_id).await?
+    else {
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "unknown_call")
             .await;
         return Ok("unknown_call".into());
     };
 
-    let call_id: i64 = call.get("id");
-    let employee_id: i64 = call.get("employee_id");
-    let call_date: String = call
-        .get::<Option<String>, _>("call_date")
-        .unwrap_or_else(|| state.config.today_ist());
-
+    let call_date = call.call_date.unwrap_or_else(|| state.config.today_ist());
     let mut mapped_status = match raw_status.as_str() {
         "call-disconnected" => "disconnected",
         "in-progress" => "in_progress",
@@ -276,7 +180,9 @@ pub async fn ingest_webhook_event(
             .get("answered_by_voice_mail")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let has_speech = redacted.as_deref().is_some_and(has_user_turn);
+        let has_speech = redacted
+            .as_deref()
+            .is_some_and(standly_storage::webhooks::has_user_turn);
         if answered_vm || !has_speech {
             mapped_status = "no_response";
         }
@@ -284,20 +190,14 @@ pub async fn ingest_webhook_event(
 
     let duration_seconds = extract_duration(data);
 
-    sqlx::query(
-        "UPDATE calls
-         SET status = ?, provider_status = ?,
-             transcript = COALESCE(?, transcript),
-             duration_seconds = COALESCE(?, duration_seconds),
-             updated_at = datetime('now')
-         WHERE id = ?",
+    standly_storage::webhooks::update_call_status(
+        &state.pool,
+        call.id,
+        mapped_status,
+        &raw_status,
+        redacted.as_deref(),
+        duration_seconds,
     )
-    .bind(mapped_status)
-    .bind(&raw_status)
-    .bind(&redacted)
-    .bind(duration_seconds)
-    .bind(call_id)
-    .execute(&state.pool)
     .await?;
 
     if mapped_status != "completed" || redacted.as_deref().unwrap_or("").trim().is_empty() {
@@ -305,53 +205,33 @@ pub async fn ingest_webhook_event(
             mapped_status,
             "no_answer" | "busy" | "failed" | "no_response"
         ) {
-            let _ = sqlx::query("UPDATE calls SET processing_status = 'no_update' WHERE id = ?")
-                .bind(call_id)
-                .execute(&state.pool)
-                .await;
+            standly_storage::webhooks::mark_call_no_update(&state.pool, call.id).await;
         }
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'ignored' WHERE event_id = ?")
-            .bind(&event_key)
-            .execute(&state.pool)
-            .await;
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "ignored").await;
         return Ok("ignored".into());
     }
 
-    let existing_update: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM updates WHERE call_id = ? LIMIT 1")
-            .bind(call_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    if existing_update.is_some() {
-        let _ = sqlx::query(
-            "UPDATE webhook_events SET result = 'already_processed' WHERE event_id = ?",
-        )
-        .bind(&event_key)
-        .execute(&state.pool)
-        .await;
+    if standly_storage::webhooks::find_existing_update_for_call(&state.pool, call.id)
+        .await?
+        .is_some()
+    {
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "already_processed")
+            .await;
         return Ok("already_processed".into());
     }
 
     process_completed_call(
         state,
-        call_id,
-        employee_id,
+        call.id,
+        call.employee_id,
         &call_date,
         redacted.as_deref().unwrap_or(""),
         data.get("extracted_data"),
     )
     .await?;
 
-    sqlx::query(
-        "UPDATE calls SET processing_status = 'processed', processing_error = NULL WHERE id = ?",
-    )
-    .bind(call_id)
-    .execute(&state.pool)
-    .await?;
-    sqlx::query("UPDATE webhook_events SET result = 'processed' WHERE event_id = ?")
-        .bind(&event_key)
-        .execute(&state.pool)
-        .await?;
+    standly_storage::webhooks::mark_call_processed(&state.pool, call.id).await?;
+    standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "processed").await;
 
     Ok("processed".into())
 }
@@ -364,420 +244,135 @@ pub async fn process_completed_call(
     redacted_transcript: &str,
     extracted_data: Option<&Value>,
 ) -> AppResult<i64> {
-    let emp_name: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
-        .bind(employee_id)
-        .fetch_one(&state.pool)
-        .await?;
-
-    let emp_rows = sqlx::query("SELECT id, name FROM employees ORDER BY id")
-        .fetch_all(&state.pool)
-        .await?;
-    let mut known_names: Vec<String> = Vec::with_capacity(emp_rows.len());
-    let mut roster_map = serde_json::Map::new();
-    for r in &emp_rows {
-        let id: i64 = r.get("id");
-        let name: String = r.get("name");
-        known_names.push(name.clone());
-        roster_map.insert(id.to_string(), json!(name));
-    }
-
-    let alias_rows = sqlx::query("SELECT alias, employee_id, speaker_id FROM person_aliases")
-        .fetch_all(&state.pool)
-        .await?;
-    let aliases: Vec<Value> = alias_rows
-        .into_iter()
-        .map(|r| {
-            json!([
-                r.get::<String, _>("alias"),
-                r.get::<i64, _>("employee_id"),
-                r.get::<Option<i64>, _>("speaker_id"),
-            ])
-        })
-        .collect();
+    let ctx = standly_storage::webhooks::load_extraction_context(&state.pool, employee_id).await?;
+    let extracted_data_map: Option<HashMap<String, Value>> = extracted_data
+        .and_then(|v| v.as_object())
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
 
     // Delegate structured extraction to Python AI service; fallback to storing redacted text if unreachable.
     let extracted = state
         .ai
-        .extract_standup(json!({
-            "transcript": redacted_transcript,
-            "employee_name": emp_name,
-            "known_names": known_names,
-            "roster": roster_map,
-            "aliases": aliases,
-            "extracted_data": extracted_data,
-            "today": call_date,
-        }))
+        .extract_standup(&ExtractRequest {
+            transcript: redacted_transcript.to_string(),
+            employee_name: ctx.employee_name.clone(),
+            known_names: ctx.known_names,
+            roster: Some(ctx.roster),
+            aliases: Some(ctx.aliases),
+            extracted_data: extracted_data_map,
+            today: Some(call_date.to_string()),
+        })
         .await
         .ok();
 
-    let (
-        yesterday,
-        prev_status,
-        today_plan,
-        blockers_val,
-        deps_val,
-        uncertain_val,
-        expected_date,
-        notes,
-        method,
-    ) = if let Some(ext_resp) = extracted {
-        let u = ext_resp.get("update").cloned().unwrap_or_else(|| json!({}));
+    let update_id = standly_storage::webhooks::insert_update_from_extraction(
+        &state.pool,
+        employee_id,
+        call_id,
+        call_date,
+        extracted.as_ref().map(|e| (&e.update, e.method.as_str())),
+        Some(redacted_transcript),
+        "fallback",
+    )
+    .await?;
+
+    let (ext_update_json, today_plan, expected_date) = if let Some(ref ext) = extracted {
+        let u = &ext.update;
         (
-            u.get("yesterday_update")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            u.get("previous_commitment_status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown")
-                .to_string(),
-            u.get("today_plan")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            u.get("blockers").cloned().unwrap_or_else(|| json!([])),
-            u.get("dependencies").cloned().unwrap_or_else(|| json!([])),
-            u.get("uncertain_dependencies")
-                .cloned()
-                .unwrap_or_else(|| json!([])),
-            u.get("expected_date")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            u.get("notes")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            ext_resp
-                .get("method")
-                .and_then(|v| v.as_str())
-                .unwrap_or("ai-service")
-                .to_string(),
+            serde_json::to_value(u).unwrap_or_else(|_| json!({})),
+            u.today_plan.clone(),
+            u.expected_date.clone(),
         )
     } else {
         (
-            Some(redacted_transcript.to_string()),
-            "unknown".to_string(),
+            json!({
+                "employee_name": ctx.employee_name,
+                "yesterday_update": redacted_transcript,
+                "previous_commitment_status": "unknown",
+                "today_plan": null,
+                "blockers": [],
+                "dependencies": [],
+                "uncertain_dependencies": [],
+                "expected_date": null,
+                "notes": null,
+            }),
             None,
-            json!([]),
-            json!([]),
-            json!([]),
             None,
-            None,
-            "fallback".to_string(),
         )
     };
 
-    let upd_res = sqlx::query(
-        "INSERT INTO updates (employee_id, call_id, update_date, yesterday_update, previous_commitment_status,
-                              today_plan, blockers, dependencies, uncertain_dependencies, expected_date, notes,
-                              extraction_method)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(employee_id)
-    .bind(call_id)
-    .bind(call_date)
-    .bind(&yesterday)
-    .bind(&prev_status)
-    .bind(&today_plan)
-    .bind(serde_json::to_string(&blockers_val).unwrap_or_else(|_| "[]".into()))
-    .bind(serde_json::to_string(&deps_val).unwrap_or_else(|_| "[]".into()))
-    .bind(serde_json::to_string(&uncertain_val).unwrap_or_else(|_| "[]".into()))
-    .bind(&expected_date)
-    .bind(&notes)
-    .bind(&method)
-    .execute(&state.pool)
-    .await?;
-    let update_id = upd_res.last_insert_rowid();
-
-    let ext_update_json = json!({
-        "employee_name": emp_name,
-        "yesterday_update": yesterday,
-        "previous_commitment_status": prev_status,
-        "today_plan": today_plan,
-        "blockers": blockers_val,
-        "dependencies": deps_val,
-        "uncertain_dependencies": uncertain_val,
-        "expected_date": expected_date,
-        "notes": notes,
-    });
-
     // 1. Run commitment-matching skill against earlier open/in_progress commitments.
-    let open_rows = sqlx::query(
-        "SELECT c.id, c.status, c.description, c.blocker
-         FROM commitments c
-         JOIN updates u ON u.id = c.source_update_id
-         WHERE c.employee_id = ? AND c.status IN ('open', 'in_progress') AND u.update_date < ?
-         ORDER BY c.id",
+    let open_commitments = standly_storage::webhooks::load_open_commitments_before(
+        &state.pool,
+        employee_id,
+        call_date,
     )
-    .bind(employee_id)
-    .bind(call_date)
-    .fetch_all(&state.pool)
     .await?;
-
-    if !open_rows.is_empty() {
-        let open_commitments: Vec<Value> = open_rows
-            .iter()
-            .map(|r| {
-                json!({
-                    "id": r.get::<i64, _>("id"),
-                    "status": r.get::<String, _>("status"),
-                    "description": r.get::<String, _>("description"),
-                    "blocker": r.get::<Option<String>, _>("blocker"),
-                })
-            })
-            .collect();
-
+    if !open_commitments.is_empty() {
+        let mut input = HashMap::new();
+        input.insert("open_commitments".into(), json!(open_commitments));
+        input.insert("update".into(), ext_update_json.clone());
         if let Ok(cm_res) = state
             .ai
             .execute_skill(
                 "commitment-matching",
-                json!({
-                    "open_commitments": open_commitments,
-                    "update": ext_update_json,
-                }),
-                None,
+                &SkillExecuteRequest {
+                    input,
+                    config: None,
+                },
             )
             .await
         {
-            if let Some(changed) = cm_res.pointer("/output/changed").and_then(|v| v.as_array()) {
-                for ch in changed {
-                    let Some(cid) = ch.get("commitment_id").and_then(|v| v.as_i64()) else {
-                        continue;
-                    };
-                    let new_status = ch
-                        .get("new_status")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("open");
-                    let reported_done = ch
-                        .get("reported_done")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let blocker = ch.get("blocker").and_then(|v| v.as_str());
-                    let cue = ch.get("cue").and_then(|v| v.as_str()).unwrap_or(new_status);
-                    let clause = ch.get("clause").and_then(|v| v.as_str()).unwrap_or("");
-
-                    sqlx::query(
-                        "UPDATE commitments
-                         SET status = ?, reported_done = ?, blocker = ?, updated_at = datetime('now')
-                         WHERE id = ?",
-                    )
-                    .bind(new_status)
-                    .bind(if reported_done { 1 } else { 0 })
-                    .bind(blocker)
-                    .bind(cid)
-                    .execute(&state.pool)
-                    .await?;
-
-                    let event_status = if cue == "blocked" {
-                        "blocked"
-                    } else {
-                        new_status
-                    };
-                    let label = match cue {
-                        "completed" => "reported done",
-                        "blocked" => "blocked",
-                        "in_progress" => "in progress",
-                        "not_completed" => "not completed",
-                        other => other,
-                    };
-                    let event_note = format!("{label}: \u{201c}{clause}\u{201d}");
-                    sqlx::query(
-                        "INSERT INTO commitment_events (commitment_id, status, note, source_update_id, event_date, actor)
-                         VALUES (?, ?, ?, ?, ?, 'standly')",
-                    )
-                    .bind(cid)
-                    .bind(event_status)
-                    .bind(event_note)
-                    .bind(update_id)
-                    .bind(call_date)
-                    .execute(&state.pool)
-                    .await?;
-                }
-            }
-
-            if let Some(note_arr) = cm_res.pointer("/output/notes").and_then(|v| v.as_array()) {
-                for n in note_arr.iter().filter_map(|v| v.as_str()) {
-                    sqlx::query(
-                        "UPDATE updates
-                         SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || ' | ' || ? END
-                         WHERE id = ?",
-                    )
-                    .bind(n)
-                    .bind(n)
-                    .bind(update_id)
-                    .execute(&state.pool)
-                    .await?;
-                }
-            }
+            standly_storage::webhooks::apply_commitment_matching(
+                &state.pool,
+                update_id,
+                call_date,
+                &cm_res.output,
+            )
+            .await?;
         }
     }
 
     // 2. Create a new commitment from today's plan unless an open/in_progress commitment already covers it.
-    if let Some(ref plan) = today_plan {
-        if !plan.trim().is_empty() {
-            let plan_toks = token_set(plan);
-            let existing_descs: Vec<String> = sqlx::query_scalar(
-                "SELECT description FROM commitments WHERE employee_id = ? AND status IN ('open', 'in_progress')",
-            )
-            .bind(employee_id)
-            .fetch_all(&state.pool)
-            .await?;
-
-            let is_dup = existing_descs
-                .iter()
-                .any(|d| token_overlap(&plan_toks, &token_set(d)) >= 0.6);
-
-            if !is_dup {
-                let c_res = sqlx::query(
-                    "INSERT INTO commitments (employee_id, source_update_id, description, expected_date, status)
-                     VALUES (?, ?, ?, ?, 'open')",
-                )
-                .bind(employee_id)
-                .bind(update_id)
-                .bind(plan)
-                .bind(&expected_date)
-                .execute(&state.pool)
-                .await?;
-                let cid = c_res.last_insert_rowid();
-                sqlx::query(
-                    "INSERT INTO commitment_events (commitment_id, status, note, source_update_id, event_date, actor)
-                     VALUES (?, 'open', 'created from today''s plan', ?, ?, 'standly')",
-                )
-                .bind(cid)
-                .bind(update_id)
-                .bind(call_date)
-                .execute(&state.pool)
-                .await?;
-            }
-        }
-    }
+    standly_storage::webhooks::maybe_create_commitment_from_plan(
+        &state.pool,
+        employee_id,
+        update_id,
+        call_date,
+        today_plan.as_deref(),
+        expected_date.as_deref(),
+    )
+    .await?;
 
     // 3. Run eta-broker skill to extract promises and propose human-approved ETA relays.
-    let hist_rows = sqlx::query(
-        "SELECT id, employee_id, update_date, blockers, dependencies
-         FROM updates WHERE update_date <= ? ORDER BY update_date, id",
-    )
-    .bind(call_date)
-    .fetch_all(&state.pool)
-    .await?;
-    let hist_updates: Vec<Value> = hist_rows
-        .into_iter()
-        .map(|r| {
-            let b: String = r.get("blockers");
-            let d: String = r.get("dependencies");
-            json!({
-                "id": r.get::<i64, _>("id"),
-                "employee_id": r.get::<i64, _>("employee_id"),
-                "update_date": r.get::<String, _>("update_date"),
-                "blockers": serde_json::from_str::<Value>(&b).unwrap_or_else(|_| json!([])),
-                "dependencies": serde_json::from_str::<Value>(&d).unwrap_or_else(|_| json!([])),
-            })
-        })
-        .collect();
+    let hist_updates =
+        standly_storage::webhooks::load_historical_updates_up_to(&state.pool, call_date).await?;
+    let mut broker_input = HashMap::new();
+    broker_input.insert("employee_id".into(), json!(employee_id));
+    broker_input.insert("update".into(), ext_update_json);
+    broker_input.insert("update_date".into(), json!(call_date));
+    broker_input.insert("roster".into(), Value::Object(ctx.roster_str_map));
+    broker_input.insert("updates".into(), json!(hist_updates));
 
     if let Ok(broker_res) = state
         .ai
         .execute_skill(
             "eta-broker",
-            json!({
-                "employee_id": employee_id,
-                "update": ext_update_json,
-                "update_date": call_date,
-                "roster": roster_map,
-                "updates": hist_updates,
-            }),
-            None,
+            &SkillExecuteRequest {
+                input: broker_input,
+                config: None,
+            },
         )
         .await
     {
-        if let Some(promises) = broker_res
-            .pointer("/output/promises")
-            .and_then(|v| v.as_array())
-        {
-            for p in promises {
-                let Some(beneficiary_id) = p.get("beneficiary_id").and_then(|v| v.as_i64()) else {
-                    continue;
-                };
-                let Some(subject) = p.get("subject").and_then(|v| v.as_str()) else {
-                    continue;
-                };
-                let owner_id = p
-                    .get("owner_id")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(employee_id);
-                let due_date = p.get("due_date").and_then(|v| v.as_str());
-                let due_time = p.get("due_time").and_then(|v| v.as_str());
-                let quote = p.get("quote").and_then(|v| v.as_str());
-
-                let exists: Option<i64> = sqlx::query_scalar(
-                    "SELECT id FROM promises
-                     WHERE owner_id = ? AND beneficiary_id = ? AND subject = ? AND source_update_id = ?
-                     LIMIT 1",
-                )
-                .bind(owner_id)
-                .bind(beneficiary_id)
-                .bind(subject)
-                .bind(update_id)
-                .fetch_optional(&state.pool)
-                .await?;
-                if exists.is_some() {
-                    continue;
-                }
-
-                let p_res = sqlx::query(
-                    "INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time,
-                                           source_update_id, quote, created_date, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-                )
-                .bind(owner_id)
-                .bind(beneficiary_id)
-                .bind(subject)
-                .bind(due_date)
-                .bind(due_time)
-                .bind(update_id)
-                .bind(quote)
-                .bind(call_date)
-                .execute(&state.pool)
-                .await?;
-                let promise_id = p_res.last_insert_rowid();
-
-                if let Some(relay) = p.get("proposed_relay") {
-                    let kind = relay
-                        .get("kind")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("relay_eta");
-                    let desc = relay
-                        .get("description")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Relay ETA to teammate");
-                    let target_emp = relay
-                        .get("target_employee_id")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(beneficiary_id);
-                    let message = relay
-                        .get("message")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(desc);
-                    let owner_name = p
-                        .get("owner_name")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(&emp_name);
-                    let payload = json!({
-                        "message": message,
-                        "owner": owner_name,
-                        "subject": subject,
-                    });
-                    let _ = propose_action(
-                        &state.pool,
-                        kind,
-                        desc,
-                        None,
-                        Some(promise_id),
-                        Some(target_emp),
-                        &payload,
-                        Some(call_date),
-                    )
-                    .await;
-                }
-            }
-        }
+        standly_storage::webhooks::persist_eta_broker_promises(
+            &state.pool,
+            employee_id,
+            &ctx.employee_name,
+            update_id,
+            call_date,
+            &broker_res.output,
+        )
+        .await?;
     }
 
     Ok(update_id)

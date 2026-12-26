@@ -26,23 +26,29 @@ async fn mock_extract_standup(
     rec.calls
         .lock()
         .unwrap()
-        .push(("extract-standup".to_string(), body));
+        .push(("extract-standup".to_string(), body.clone()));
+    let emp_name = body
+        .get("employee_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Rahul Mehta");
+    let transcript = body
+        .get("transcript")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     Json(json!({
         "update": {
+            "employee_name": emp_name,
             "yesterday_update": "Finished the login rate-limit middleware.",
-            "previous_commitment_status": "done",
+            "previous_commitment_status": "completed",
             "today_plan": "Writing the API documentation for Priya.",
             "blockers": ["Waiting on Priya for the auth payload format."],
-            "dependencies": [{
-                "target": "Priya Nair",
-                "topic": "auth payload format",
-                "quote": "I still need Priya to confirm the auth payload format."
-            }],
+            "dependencies": ["Priya Nair"],
             "uncertain_dependencies": [],
             "expected_date": "2026-12-18",
             "notes": null
         },
-        "extraction_method": "rules"
+        "method": "rules",
+        "redacted_transcript": transcript
     }))
 }
 
@@ -114,7 +120,14 @@ async fn mock_execute_skill(
         }
         _ => json!({}),
     };
-    Json(json!({ "skill": skill_name, "output": output }))
+    Json(json!({
+        "skill_id": skill_name,
+        "version": "1.0.0",
+        "ok": true,
+        "output": output,
+        "duration_ms": 1.0,
+        "warnings": []
+    }))
 }
 
 async fn spawn_mock_ai_service() -> (String, MockAiRecorder) {

@@ -16,7 +16,7 @@ export default function EvidenceQuotes({
   return (
     <ul className="quote-list" aria-label="Source updates">
       {shown.map((e, i) => {
-        const callId = callByUpdate?.get(e.update_id);
+        const callId = e.call_id ?? callByUpdate?.get(e.update_id);
         return (
           <li key={`${e.update_id}-${i}`}>
             <span className="quote-meta">
