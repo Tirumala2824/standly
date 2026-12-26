@@ -26,11 +26,22 @@ pub struct ReadyResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Evidence {
     pub update_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<i64>,
     pub employee: String,
     pub update_date: Option<String>,
     pub quote: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MetaSummary {
+    pub visible_people_count: usize,
+    pub calls_count: i64,
+    pub total_updates_count: i64,
+    pub latest_update_date: Option<String>,
+    pub available_update_dates: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

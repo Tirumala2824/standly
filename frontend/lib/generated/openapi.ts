@@ -563,6 +563,8 @@ export interface components {
         Evidence: {
             /** Format: int64 */
             update_id: number;
+            /** Format: int64 */
+            call_id?: number | null;
             employee: string;
             update_date?: string | null;
             quote: string;
@@ -700,6 +702,15 @@ export interface components {
         LoginResponse: {
             user: components["schemas"]["UserView"];
             csrfToken: string;
+        };
+        MetaSummary: {
+            visible_people_count: number;
+            /** Format: int64 */
+            calls_count: number;
+            /** Format: int64 */
+            total_updates_count: number;
+            latest_update_date?: string | null;
+            available_update_dates: string[];
         };
         MissingRoleSummary: {
             roleId: string;

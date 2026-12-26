@@ -6,7 +6,9 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use standly_domain::{DailyReport, QualityResponse, SkillExecuteRequest, TimelineEvent};
+use standly_domain::{
+    DailyReport, MetaSummary, QualityResponse, SkillExecuteRequest, TimelineEvent,
+};
 use std::collections::HashMap;
 
 use crate::auth::rbac::{ApiAuthUser, AuthUser};
@@ -16,10 +18,20 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/meta/summary", get(meta_summary))
         .route("/api/quality", get(quality))
         .route("/api/timeline", get(timeline))
         .route("/api/reports/daily", get(daily_report))
         .route("/api/reports/daily.md", get(daily_report_md))
+}
+
+async fn meta_summary(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<MetaSummary>> {
+    Ok(Json(
+        standly_storage::reports::meta_summary(&state.pool, &user).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

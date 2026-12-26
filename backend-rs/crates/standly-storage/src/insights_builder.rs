@@ -136,6 +136,7 @@ pub fn parse_blocker_cluster_insight(rb: &Value, as_of: &str) -> Option<Insight>
                 .filter_map(|q| {
                     Some(Evidence {
                         update_id: q.get("update_id")?.as_i64()?,
+                        call_id: q.get("call_id").and_then(|v| v.as_i64()),
                         employee: emp.clone(),
                         update_date: Some(last_seen.clone()),
                         quote: q.get("quote")?.as_str()?.to_string(),
@@ -198,6 +199,7 @@ pub fn delayed_commitment_insights(commits: Vec<Commitment>) -> Vec<Insight> {
                     candidates: None,
                     evidence: vec![Evidence {
                         update_id: src_uid,
+                        call_id: None,
                         employee: c.employee_name.clone(),
                         update_date: c.source_date.clone(),
                         quote: c.description.clone(),

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import ActionQueue from "@/components/ActionQueue";
 import InsightCard from "@/components/InsightCard";
@@ -8,9 +9,13 @@ import { formatDayMonth } from "@/lib/brief";
 import { STATE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate } from "@/lib/server";
-import type { Action, Insight, InsightState, UpdateRow } from "@/lib/types";
+import type { Action, Insight, InsightState } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Review",
+};
 
 const FILTERS: (InsightState | "all")[] = ["open", "clarification_requested", "accepted", "deferred", "resolved", "dismissed", "all"];
 
@@ -24,13 +29,11 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const filter = (FILTERS as string[]).includes(sp.state ?? "") ? (sp.state as InsightState | "all") : "open";
   const canReview = hasPermission(session.permissions, "commitments:verify");
 
-  const [insights, actions, updates, quality] = await Promise.all([
+  const [insights, actions, quality] = await Promise.all([
     getJSON<Insight[]>(`/api/insights?as_of=${date}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
-    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
     canReview ? getJSONOr<Quality>("/api/quality", cookieHeader, { by_kind: [] }) : Promise.resolve({ by_kind: [] } as Quality),
   ]);
-  const callByUpdate = new Map(updates.map((u) => [u.id, u.call_id]));
   const counts = new Map<string, number>();
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
@@ -65,7 +68,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           ) : (
             <div className="insight-list">
               {shown.map((i) => (
-                <InsightCard key={i.id} insight={i} date={date} canReview={canReview} callByUpdate={callByUpdate} quoteLimit={3} />
+                <InsightCard key={i.id} insight={i} date={date} canReview={canReview} quoteLimit={3} />
               ))}
             </div>
           )}

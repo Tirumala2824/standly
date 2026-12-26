@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import date as Date
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -26,6 +27,24 @@ from ..services import dependencies as dep_svc
 
 router = APIRouter(prefix="/api", tags=["data"])
 LEAD = "commitments:verify"  # the "lead decisions" permission: review, approve, verify, correct
+_SQLITE_IN_CHUNK_SIZE = 500
+
+
+def _load_insight_employees(conn: sqlite3.Connection, insight_ids: list[str]) -> dict[str, list[str]]:
+    unique_ids = list(dict.fromkeys(insight_ids))
+    if not unique_ids:
+        return {}
+    out: dict[str, list[str]] = {}
+    for start in range(0, len(unique_ids), _SQLITE_IN_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _SQLITE_IN_CHUNK_SIZE]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"SELECT id, employees FROM insights WHERE id IN ({placeholders})",
+            chunk,
+        ).fetchall()
+        for r in rows:
+            out[str(r["id"])] = json.loads(r["employees"])
+    return out
 
 
 def _decode(row: sqlite3.Row) -> dict[str, Any]:
@@ -43,6 +62,33 @@ def _sync_insight_days(conn: sqlite3.Connection, *dates: str | None) -> None:
         days.add(latest)
     for day in sorted(days):
         reports.sync_insights(conn, day)
+
+
+def _action_visible(conn: sqlite3.Connection, action: dict[str, Any], scope: dict[str, Any]) -> bool:
+    """Enforce target employee scope on targeted actions; fall back to insight visibility when untargeted."""
+    target_id = action.get("target_employee_id")
+    if target_id is not None:
+        return int(target_id) in scope["allowedBackendIds"]
+    insight_id = action.get("insight_id")
+    if insight_id:
+        row = conn.execute("SELECT employees FROM insights WHERE id = ?", (insight_id,)).fetchone()
+        return row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
+    return False
+
+
+@router.get("/meta/summary")
+def meta_summary(
+    user: dict = Depends(rbac.require_session),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    directory = rbac.build_directory(conn, user)
+    return reports.meta_summary(
+        conn,
+        allowed_employee_ids=directory["allowedBackendIds"],
+        visible_people_count=len(directory["visibleUsers"]),
+        can_read_all_calls=rbac.has_permission(user, "calls:read_all"),
+        can_read_own_calls=rbac.has_permission(user, "calls:read_own"),
+    )
 
 
 @router.get("/updates")
@@ -132,8 +178,9 @@ def commitments(
     rows = [c for c in commit_svc.list_commitments(conn, day, employee_id)
             if int(c["employee_id"]) in allowed_ids]
     if include_events:
+        events_by_id = commit_svc.events_for_commitments(conn, [int(c["id"]) for c in rows])
         for c in rows:
-            c["events"] = commit_svc.events(conn, int(c["id"]))
+            c["events"] = events_by_id.get(int(c["id"]), [])
     return rows
 
 
@@ -209,7 +256,10 @@ def insight_detail(
     found = next((i for i in reports.build_insights(conn, day) if i["id"] == insight_id), None)
     if found is None or not rbac.is_insight_visible(found["employees"], scope["allowedNames"]):
         raise HTTPException(404, "insight not found for that date")
-    found["actions"] = [a for a in action_svc.list_actions(conn) if a["insight_id"] == insight_id]
+    found["actions"] = [
+        a for a in action_svc.list_actions(conn)
+        if a["insight_id"] == insight_id and _action_visible(conn, a, scope)
+    ]
     return found
 
 
@@ -229,6 +279,15 @@ def review_insight(
     insight = next((i for i in reports.sync_insights(conn, body.as_of) if i["id"] == insight_id), None)
     if insight is None or not rbac.is_insight_visible(insight["employees"], scope["allowedNames"]):
         raise HTTPException(404, "insight not found for that date")
+    in_scope_targets: list[int] = []
+    if body.decision == "clarification_requested":
+        in_scope_targets = [
+            int(emp_id)
+            for emp_id in insight.get("employee_ids", [])
+            if int(emp_id) in scope["allowedBackendIds"]
+        ]
+        if not in_scope_targets:
+            raise HTTPException(403, "No eligible in-scope employee to target for clarification")
     try:
         saved = reviews.record_review(
             conn, insight, body.decision, reviewer_id=user["accountId"], reviewer_name=user["name"],
@@ -237,10 +296,10 @@ def review_insight(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if body.decision == "clarification_requested":
-        for emp_id in insight.get("employee_ids", [])[:1]:
+        for emp_id in in_scope_targets[:1]:
             question = body.note or f"Standly noted: {insight['title']}. Can you tell us more about where this stands?"
             aid = action_svc.propose(conn, "follow_up_question", f"Ask on the next call: {question}",
-                                     insight_id=insight_id, target_employee_id=int(emp_id),
+                                     insight_id=insight_id, target_employee_id=emp_id,
                                      payload={"question": question}, created_date=body.as_of)
             if aid is not None and action_svc.get(conn, aid)["state"] == "proposed":
                 action_svc.decide(conn, aid, "approved", user["name"], "requested by the reviewing lead", commit=False)
@@ -256,14 +315,22 @@ def list_actions(
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
     names = broker.names(conn)
+    actions = action_svc.list_actions(conn, state)
+    insight_employees = _load_insight_employees(
+        conn,
+        [str(a["insight_id"]) for a in actions if a["insight_id"]],
+    )
     out = []
-    for a in action_svc.list_actions(conn, state):
-        people_ids = [a["target_employee_id"]] if a["target_employee_id"] else []
-        if a["insight_id"]:
-            row = conn.execute("SELECT employees FROM insights WHERE id = ?", (a["insight_id"],)).fetchone()
-            visible = row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
+    for a in actions:
+        target_id = a["target_employee_id"]
+        insight_id = a["insight_id"]
+        if target_id is not None:
+            visible = int(target_id) in scope["allowedBackendIds"]
+        elif insight_id:
+            emps = insight_employees.get(str(insight_id))
+            visible = emps is not None and rbac.is_insight_visible(emps, scope["allowedNames"])
         else:
-            visible = any(int(i) in scope["allowedBackendIds"] for i in people_ids)
+            visible = False
         if visible:
             a["target_name"] = names.get(a["target_employee_id"]) if a["target_employee_id"] else None
             out.append(a)
@@ -278,8 +345,11 @@ def decide_action(
     scope: dict = Depends(rbac.require_scope),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    visible = {a["id"] for a in list_actions(None, user, scope, conn)}
-    if action_id not in visible:
+    try:
+        action = action_svc.get(conn, action_id)
+    except LookupError as exc:
+        raise HTTPException(404, "action not found") from exc
+    if not _action_visible(conn, action, scope):
         raise HTTPException(404, "action not found")
     try:
         return action_svc.decide(conn, action_id, body.decision, user["name"], body.note)
@@ -330,8 +400,14 @@ def dependency_graph(
     """Stored dependency edges only: each edge cites the update that states it."""
     day_date = as_of or Date.fromisoformat(today_ist())
     day = day_date.isoformat()
+    cutoff = (day_date - timedelta(days=dep_svc.WINDOW_DAYS)).isoformat()
     allowed_ids = scope["allowedBackendIds"]
-    g = dep_svc.graph(reports.load_updates(conn, day), broker.names(conn), day, aliases=people.load_aliases(conn))
+    g = dep_svc.graph(
+        reports.load_updates(conn, day, since=cutoff),
+        broker.names(conn),
+        day,
+        aliases=people.load_aliases(conn),
+    )
     g["edges"] = [e for e in g["edges"] if e["from_id"] in allowed_ids or e["to_id"] in allowed_ids]
     keep = {e["from_id"] for e in g["edges"]} | {e["to_id"] for e in g["edges"]}
     g["nodes"] = [n for n in g["nodes"] if n["id"] in keep]

@@ -1,7 +1,7 @@
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AppResult, AuthUser, DailyReport, EffectiveCommitmentStatus, Insight, ReportEmployeeRef,
-    ReportSummary, ReportTeamMember, TimelineEvent, TimelineEventType,
+    AppResult, AuthUser, DailyReport, EffectiveCommitmentStatus, Insight, MetaSummary,
+    ReportEmployeeRef, ReportSummary, ReportTeamMember, TimelineEvent, TimelineEventType,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -261,4 +261,71 @@ pub async fn list_timeline(
         });
     }
     Ok(events)
+}
+
+pub async fn meta_summary(pool: &SqlitePool, user: &AuthUser) -> AppResult<MetaSummary> {
+    let dir = rbac::build_directory(pool, user).await?;
+    let visible_people_count = dir.visible_users.len();
+    let mut ids: Vec<i64> = dir.allowed_backend_ids.into_iter().collect();
+    ids.sort_unstable();
+
+    if ids.is_empty() {
+        return Ok(MetaSummary {
+            visible_people_count,
+            calls_count: 0,
+            total_updates_count: 0,
+            latest_update_date: None,
+            available_update_dates: Vec::new(),
+        });
+    }
+
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let can_read_calls =
+        user.has_permission("calls:read_all") || user.has_permission("calls:read_own");
+
+    let calls_count = if can_read_calls {
+        let sql = format!(
+            "SELECT COUNT(*) AS cnt FROM calls c JOIN employees e ON e.id = c.employee_id WHERE c.employee_id IN ({placeholders})"
+        );
+        let mut q = sqlx::query(&sql);
+        for id in &ids {
+            q = q.bind(*id);
+        }
+        q.fetch_one(pool)
+            .await
+            .map_err(map_sqlx_err)?
+            .get::<i64, _>("cnt")
+    } else {
+        0
+    };
+
+    let sql = format!(
+        "SELECT u.update_date, COUNT(*) AS cnt FROM updates u \
+         JOIN employees e ON e.id = u.employee_id \
+         WHERE u.employee_id IN ({placeholders}) \
+         GROUP BY u.update_date ORDER BY u.update_date ASC"
+    );
+    let mut q = sqlx::query(&sql);
+    for id in &ids {
+        q = q.bind(*id);
+    }
+    let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    let mut available_update_dates = Vec::with_capacity(rows.len());
+    let mut total_updates_count = 0i64;
+    for r in rows {
+        let d: String = r.get("update_date");
+        let cnt: i64 = r.get("cnt");
+        available_update_dates.push(d);
+        total_updates_count += cnt;
+    }
+    let latest_update_date = available_update_dates.last().cloned();
+
+    Ok(MetaSummary {
+        visible_people_count,
+        calls_count,
+        total_updates_count,
+        latest_update_date,
+        available_update_dates,
+    })
 }

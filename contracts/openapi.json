@@ -2324,6 +2324,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "call_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "employee": {
             "type": "string"
           },
@@ -2956,6 +2963,41 @@
           },
           "csrfToken": {
             "type": "string"
+          }
+        }
+      },
+      "MetaSummary": {
+        "type": "object",
+        "required": [
+          "visible_people_count",
+          "calls_count",
+          "total_updates_count",
+          "available_update_dates"
+        ],
+        "properties": {
+          "visible_people_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_updates_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "latest_update_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "available_update_dates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

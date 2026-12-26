@@ -5,6 +5,7 @@ export type { components, paths } from "./generated/openapi";
 type Schemas = components["schemas"];
 
 export type Evidence = Schemas["Evidence"];
+export type MetaSummary = Schemas["MetaSummary"];
 export type ReviewDecision = Schemas["ReviewDecision"];
 export type DismissReason = Schemas["DismissReason"];
 export type InsightReview = Schemas["InsightReview"];
