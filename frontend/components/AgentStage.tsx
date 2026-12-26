@@ -238,7 +238,7 @@ export default function AgentStage({
       interrupt();
       setActiveItemId(null);
       if (wasActive && current === "thinking") {
-        setVoiceState("cancelled");
+        setVoiceState("idle");
         setAgentCaption(caption);
       } else if (wasActive) {
         setVoiceState("idle");

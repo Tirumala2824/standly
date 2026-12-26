@@ -227,15 +227,47 @@ async fn dependency_graph(
     {
         Ok(res) => {
             if let Some(graph_val) = res.output.get("graph") {
-                if let Ok(mut graph) =
-                    serde_json::from_value::<DependencyGraphData>(graph_val.clone())
-                {
-                    graph.edges.retain(|e| {
-                        dir.allowed_backend_ids.contains(&e.from_id)
-                            || dir.allowed_backend_ids.contains(&e.to_id)
-                    });
-                    graph.promises = vec![];
-                    return Ok(Json(graph));
+                match serde_json::from_value::<DependencyGraphData>(graph_val.clone()) {
+                    Ok(mut graph) => {
+                        let role_rows: Vec<(i64, Option<String>)> =
+                            sqlx::query_as("SELECT id, role FROM employees")
+                                .fetch_all(&state.pool)
+                                .await
+                                .unwrap_or_default();
+                        let team_by_id: HashMap<i64, String> = role_rows
+                            .into_iter()
+                            .map(|(id, role)| {
+                                (id, standly_storage::rbac::parse_team(role.as_deref()))
+                            })
+                            .collect();
+                        graph.edges.retain(|e| {
+                            dir.allowed_backend_ids.contains(&e.from_id)
+                                || dir.allowed_backend_ids.contains(&e.to_id)
+                        });
+                        let active_ids: HashSet<i64> = graph
+                            .edges
+                            .iter()
+                            .flat_map(|e| [e.from_id, e.to_id])
+                            .collect();
+                        graph.nodes.retain(|n| active_ids.contains(&n.id));
+                        for node in &mut graph.nodes {
+                            if node.team.is_empty() {
+                                if let Some(t) = team_by_id.get(&node.id) {
+                                    node.team = t.clone();
+                                }
+                            }
+                        }
+                        graph.promises = vec![];
+                        return Ok(Json(graph));
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            route = "/api/dependencies/graph",
+                            as_of = %day,
+                            error = %err,
+                            "failed to deserialize dependency graph from ai-service"
+                        );
+                    }
                 }
             }
         }

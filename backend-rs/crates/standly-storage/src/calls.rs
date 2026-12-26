@@ -1,4 +1,7 @@
+use std::collections::HashSet;
+
 use chrono::NaiveTime;
+use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
     AppError, AppResult, AuthUser, CallContext, CallContextCommitment, CallDetail,
@@ -37,13 +40,49 @@ fn check_calling_window(
     local_time >= s && local_time <= e
 }
 
+fn contains_mention(haystack: &str, needle: &str) -> bool {
+    let h = haystack.to_lowercase();
+    let n = needle.trim().to_lowercase();
+    if n.is_empty() {
+        return false;
+    }
+    let bytes = h.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = h[start..].find(&n) {
+        let abs = start + pos;
+        let end = abs + n.len();
+        let before_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
 pub async fn build_call_context(pool: &SqlitePool, employee_id: i64) -> AppResult<CallContext> {
+    let ist = chrono::FixedOffset::east_opt(5 * 3600 + 30 * 60).unwrap();
+    let today = chrono::Utc::now()
+        .with_timezone(&ist)
+        .format("%Y-%m-%d")
+        .to_string();
+    let (ctx, _) = build_call_context_with_actions(pool, employee_id, &today).await?;
+    Ok(ctx)
+}
+
+pub async fn build_call_context_with_actions(
+    pool: &SqlitePool,
+    employee_id: i64,
+    today: &str,
+) -> AppResult<(CallContext, Vec<i64>)> {
     let emp = sqlx::query("SELECT name, role, language FROM employees WHERE id = ?")
         .bind(employee_id)
         .fetch_optional(pool)
         .await
         .map_err(map_sqlx_err)?
         .ok_or_else(|| AppError::NotFound("employee not found".into()))?;
+    let emp_name: String = emp.get("name");
     let commitments = sqlx::query(
         "SELECT description, expected_date, status, blocker FROM commitments
          WHERE employee_id = ? AND status IN ('open', 'in_progress') ORDER BY id",
@@ -73,22 +112,172 @@ pub async fn build_call_context(pool: &SqlitePool, employee_id: i64) -> AppResul
     .and_then(|s| serde_json::from_str(&s).ok())
     .unwrap_or_default();
 
-    Ok(CallContext {
-        employee_name: emp.get("name"),
-        role: emp.get("role"),
-        language: emp.get("language"),
-        previous_commitments,
-        last_reported_blockers,
-        scrum_questions: vec![
-            "What did you complete yesterday?".into(),
-            "What are you planning to work on today?".into(),
-            "Are you facing any blockers?".into(),
-        ],
-        teammates_waiting_on_you: vec![],
-        approved_follow_up_questions: vec![],
-        updates_for_you: vec![],
-        your_open_promises: vec![],
-    })
+    let promise_rows = sqlx::query(
+        "SELECT p.subject, p.due_date, p.due_time, b.name AS beneficiary
+         FROM promises p
+         JOIN employees b ON b.id = p.beneficiary_id
+         WHERE p.owner_id = ? AND p.state = 'open'
+         ORDER BY p.id",
+    )
+    .bind(employee_id)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+    let your_open_promises: Vec<Value> = promise_rows
+        .into_iter()
+        .map(|p| {
+            let due_date: Option<String> = p.get("due_date");
+            let due_time: Option<String> = p.get("due_time");
+            let due = format!(
+                "{} {}",
+                due_date.unwrap_or_default(),
+                due_time.unwrap_or_default()
+            )
+            .trim()
+            .to_string();
+            json!({
+                "to": p.get::<String, _>("beneficiary"),
+                "subject": p.get::<String, _>("subject"),
+                "due": due,
+            })
+        })
+        .collect();
+
+    let action_rows = sqlx::query(
+        "SELECT id, kind, description, payload
+         FROM actions
+         WHERE target_employee_id = ? AND state = 'approved'
+         ORDER BY id",
+    )
+    .bind(employee_id)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+    let mut approved_follow_up_questions: Vec<String> = Vec::new();
+    let mut updates_for_you: Vec<Value> = Vec::new();
+    let mut action_ids: Vec<i64> = Vec::new();
+    for a in action_rows {
+        let aid: i64 = a.get("id");
+        let kind: String = a.get("kind");
+        let description: String = a.get("description");
+        let payload_s: String = a.get("payload");
+        let payload: Value = serde_json::from_str(&payload_s).unwrap_or_else(|_| json!({}));
+        match kind.as_str() {
+            "follow_up_question" => {
+                let q = payload
+                    .get("question")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or(description);
+                approved_follow_up_questions.push(q);
+                action_ids.push(aid);
+            }
+            "relay_eta" => {
+                let msg = payload
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or(description);
+                updates_for_you.push(Value::String(msg));
+                action_ids.push(aid);
+            }
+            _ => {}
+        }
+    }
+
+    let all_names: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM employees")
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+    let aliases: Vec<String> =
+        sqlx::query_scalar("SELECT alias FROM person_aliases WHERE employee_id = ?")
+            .bind(employee_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+
+    let mut match_terms: Vec<String> = vec![emp_name.clone()];
+    if let Some(first) = emp_name.split_whitespace().next() {
+        let first_lower = first.to_lowercase();
+        let same_first_count = all_names
+            .iter()
+            .filter(|(_, n)| {
+                n.split_whitespace()
+                    .next()
+                    .map(|f| f.eq_ignore_ascii_case(&first_lower))
+                    .unwrap_or(false)
+            })
+            .count();
+        if same_first_count == 1 && first.len() >= 2 {
+            match_terms.push(first.to_string());
+        }
+    }
+    for alias in aliases {
+        if !alias.trim().is_empty() {
+            match_terms.push(alias);
+        }
+    }
+
+    let teammate_updates = sqlx::query(
+        "SELECT u.employee_id, e.name AS employee_name, u.update_date, u.blockers, u.dependencies
+         FROM updates u
+         JOIN employees e ON e.id = u.employee_id
+         WHERE u.employee_id != ? AND u.update_date <= ?
+         ORDER BY u.update_date DESC, u.id DESC",
+    )
+    .bind(employee_id)
+    .bind(today)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+
+    let mut seen_teammates: HashSet<i64> = HashSet::new();
+    let mut teammates_waiting_on_you: Vec<Value> = Vec::new();
+    for u in teammate_updates {
+        let tid: i64 = u.get("employee_id");
+        if !seen_teammates.insert(tid) {
+            continue;
+        }
+        let tname: String = u.get("employee_name");
+        let udate: String = u.get("update_date");
+        let blockers_s: String = u.get("blockers");
+        let deps_s: String = u.get("dependencies");
+        let blockers: Vec<String> = serde_json::from_str(&blockers_s).unwrap_or_default();
+        let deps: Vec<String> = serde_json::from_str(&deps_s).unwrap_or_default();
+
+        let matched_item = blockers
+            .iter()
+            .chain(deps.iter())
+            .find(|item| match_terms.iter().any(|term| contains_mention(item, term)));
+
+        if let Some(subject) = matched_item {
+            teammates_waiting_on_you.push(json!({
+                "name": tname,
+                "waiting_for": subject,
+                "since": udate,
+            }));
+        }
+    }
+
+    Ok((
+        CallContext {
+            employee_name: emp_name,
+            role: emp.get("role"),
+            language: emp.get("language"),
+            previous_commitments,
+            last_reported_blockers,
+            scrum_questions: vec![
+                "What did you complete yesterday?".into(),
+                "What are you planning to work on today?".into(),
+                "Are you facing any blockers?".into(),
+            ],
+            teammates_waiting_on_you,
+            approved_follow_up_questions,
+            updates_for_you,
+            your_open_promises,
+        },
+        action_ids,
+    ))
 }
 
 pub async fn initiate_call(
@@ -135,7 +324,7 @@ pub async fn initiate_call(
         )));
     }
 
-    let context = build_call_context(pool, employee_id).await?;
+    let (context, action_ids) = build_call_context_with_actions(pool, employee_id, today).await?;
     let exec_id = format!("dry-{}", &Uuid::new_v4().simple().to_string()[..12]);
     let status = "dry_run";
     let source = CallSource::Simulated;
@@ -153,6 +342,15 @@ pub async fn initiate_call(
     .map_err(map_sqlx_err)?;
 
     let call_id = res.last_insert_rowid();
+    for action_id in action_ids {
+        let _ = sqlx::query(
+            "UPDATE actions SET state = 'delivered', delivered_call_id = ? WHERE id = ? AND state = 'approved'",
+        )
+        .bind(call_id)
+        .bind(action_id)
+        .execute(pool)
+        .await;
+    }
     let cid_str = call_id.to_string();
     audit_log(
         pool,
