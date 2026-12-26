@@ -2852,3 +2852,312 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_action_decision_and_list_enforce_rbac_scope() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    // Seed Backend Development and Frontend Development employees
+    let be_dev: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'Priya Backend', '+919800001001', 1, '00:00', '23:59', 'Backend Engineer · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let fe_dev_1: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'Divya Frontend', '+919800001002', 1, '00:00', '23:59', 'Frontend Engineer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let fe_dev_2: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, calling_window_start, calling_window_end, role)
+         VALUES (1, 'Asha Frontend', '+919800001003', 1, '00:00', '23:59', 'Frontend Engineer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let fe_promise_id: i64 = sqlx::query(
+        "INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, quote, state, created_date)
+         VALUES (?, ?, 'design tokens', '2026-12-18', '17:00', 'Will share tokens', 'open', '2026-12-18')",
+    )
+    .bind(fe_dev_1)
+    .bind(fe_dev_2)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let cross_team_promise_id: i64 = sqlx::query(
+        "INSERT INTO promises (owner_id, beneficiary_id, subject, due_date, due_time, quote, state, created_date)
+         VALUES (?, ?, 'API contract', '2026-12-18', '18:00', 'Will send contract', 'open', '2026-12-18')",
+    )
+    .bind(fe_dev_1)
+    .bind(be_dev)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Seed proposed actions:
+    // 1. Targeted at Frontend Development employee (out of scope for Backend team_lead)
+    let fe_action_id: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, state, created_date)
+         VALUES ('follow_up_question', 'Ask FE about tokens', ?, '{}', 'proposed', '2026-12-18')",
+    )
+    .bind(fe_dev_1)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // 2. Targeted at Backend Development employee (in scope for Backend team_lead)
+    let be_action_id: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, payload, state, created_date)
+         VALUES ('follow_up_question', 'Ask BE about schema', ?, '{}', 'proposed', '2026-12-18')",
+    )
+    .bind(be_dev)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // 3. Unscoped null-target action without promise (org-wide only)
+    let null_unattached_action_id: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, promise_id, payload, state, created_date)
+         VALUES ('coordinate_sync', 'Org-wide review sync', NULL, NULL, '{}', 'proposed', '2026-12-18')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // 4. Null-target action linked to Frontend-only promise (out of scope for Backend team_lead)
+    let null_fe_promise_action_id: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, promise_id, payload, state, created_date)
+         VALUES ('coordinate_sync', 'FE promise sync', NULL, ?, '{}', 'proposed', '2026-12-18')",
+    )
+    .bind(fe_promise_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // 5. Null-target action linked to cross-team promise involving Backend dev (in scope for Backend team_lead)
+    let null_be_promise_action_id: i64 = sqlx::query(
+        "INSERT INTO actions (kind, description, target_employee_id, promise_id, payload, state, created_date)
+         VALUES ('coordinate_sync', 'Cross-team promise sync', NULL, ?, '{}', 'proposed', '2026-12-18')",
+    )
+    .bind(cross_team_promise_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let (mgr_token, _, _, _) = login_as(&app, "em.platform@technova.example", "mgr-eng").await;
+    let (team_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    // GET /api/actions for Backend team_lead only returns in-scope actions
+    let lead_list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/actions")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_list_res.status(), StatusCode::OK);
+    let lead_action_ids: Vec<i64> = body_json(lead_list_res)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["id"].as_i64())
+        .collect();
+    assert!(lead_action_ids.contains(&be_action_id));
+    assert!(lead_action_ids.contains(&null_be_promise_action_id));
+    assert!(!lead_action_ids.contains(&fe_action_id));
+    assert!(!lead_action_ids.contains(&null_unattached_action_id));
+    assert!(!lead_action_ids.contains(&null_fe_promise_action_id));
+
+    // GET /api/actions for self-scoped team user hides unattached null-target action
+    let team_list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/actions")
+                .header(header::AUTHORIZATION, format!("Bearer {team_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(team_list_res.status(), StatusCode::OK);
+    let team_action_ids: Vec<i64> = body_json(team_list_res)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["id"].as_i64())
+        .collect();
+    assert!(!team_action_ids.contains(&null_unattached_action_id));
+
+    // Backend team_lead attempting to decide out-of-scope Frontend action -> 404, DB unchanged
+    let out_of_scope_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/actions/{fe_action_id}/decision"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "decision": "approved", "note": "cross-team-marker" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out_of_scope_res.status(), StatusCode::NOT_FOUND);
+    let out_body = body_json(out_of_scope_res).await;
+    assert_eq!(out_body["detail"], "action not found or already decided");
+
+    // Nonexistent action ID returns identical 404 to prevent ID enumeration
+    let missing_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/actions/999999/decision")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "decision": "approved" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        body_json(missing_res).await["detail"],
+        "action not found or already decided"
+    );
+
+    let fe_state: String = sqlx::query_scalar("SELECT state FROM actions WHERE id = ?")
+        .bind(fe_action_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(fe_state, "proposed");
+
+    // Backend team_lead cannot decide unattached null-target action or FE-only promise action -> 404
+    for blocked_id in [null_unattached_action_id, null_fe_promise_action_id] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/actions/{blocked_id}/decision"))
+                    .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "decision": "approved" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let st: String = sqlx::query_scalar("SELECT state FROM actions WHERE id = ?")
+            .bind(blocked_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(st, "proposed");
+    }
+
+    // Backend team_lead CAN decide in-team Backend action and cross-team promise action -> 200
+    for allowed_id in [be_action_id, null_be_promise_action_id] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/actions/{allowed_id}/decision"))
+                    .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "decision": "approved", "note": "in-scope lead approval" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let st: String = sqlx::query_scalar("SELECT state FROM actions WHERE id = ?")
+            .bind(allowed_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(st, "approved");
+    }
+
+    // all-scope manager CAN see and decide both Frontend action and unattached null-target action -> 200
+    let mgr_list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/actions")
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mgr_list_res.status(), StatusCode::OK);
+    let mgr_action_ids: Vec<i64> = body_json(mgr_list_res)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["id"].as_i64())
+        .collect();
+    assert!(mgr_action_ids.contains(&fe_action_id));
+    assert!(mgr_action_ids.contains(&null_unattached_action_id));
+
+    for mgr_allowed_id in [fe_action_id, null_unattached_action_id] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/actions/{mgr_allowed_id}/decision"))
+                    .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "decision": "approved", "note": "manager approval" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let st: String = sqlx::query_scalar("SELECT state FROM actions WHERE id = ?")
+            .bind(mgr_allowed_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(st, "approved");
+    }
+}
