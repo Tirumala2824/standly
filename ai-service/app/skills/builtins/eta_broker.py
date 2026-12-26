@@ -53,6 +53,6 @@ class EtaBrokerSkill(Skill):
         roster = {int(k): str(v) for k, v in roster_raw.items()}
         ext = ExtractedUpdate.model_validate(update_raw)
         updates = payload.get("updates") or []
-        promises = broker.extract_promises(employee_id, ext, update_date, roster, updates=updates)
         asks = broker.open_asks(updates, roster, employee_id, update_date)
+        promises = broker.extract_promises(employee_id, ext, update_date, roster, updates=updates, asks=asks)
         return {"promises": promises, "open_asks": asks}

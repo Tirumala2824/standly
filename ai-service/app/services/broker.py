@@ -70,19 +70,22 @@ def extract_promises(
     roster: dict[int, str],
     updates: list[dict[str, Any]] | None = None,
     aliases: list[tuple[str, int, int | None]] | None = None,
+    *,
+    asks: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Find 'I'll send X to Y by <time>' statements and propose ETA relays for human approval."""
     text = " ".join(t for t in (ext.today_plan, ext.yesterday_update, ext.notes) if t)
     candidates = [s for s in sentences(text) if PROMISE.search(s) and HANDOFF.search(s) and DUE.search(s)]
     if not candidates:
         return []
-    asks = open_asks(updates or [], roster, employee_id, update_date, aliases)
+    resolved_asks = open_asks(updates or [], roster, employee_id, update_date, aliases) if asks is None else asks
+    matcher = people.PersonMatcher(roster, aliases)
     out: list[dict[str, Any]] = []
     for sentence in candidates:
-        mentioned = {m.employee_id for m in people.resolve(sentence, roster, employee_id, aliases) if not m.ambiguous}
+        mentioned = {m.employee_id for m in matcher.resolve(sentence, employee_id) if not m.ambiguous}
         s_toks = tokens(sentence)
         best = None
-        for ask in asks:
+        for ask in resolved_asks:
             score = overlap(s_toks, tokens(ask["subject"])) + (1.0 if ask["from_id"] in mentioned else 0.0)
             if score >= 0.5 and (best is None or score > best[0]):
                 best = (score, ask)
@@ -93,7 +96,7 @@ def extract_promises(
             subject = re.sub(
                 r"^.*?\b(share|send|give|deliver|provide|hand over|publish)\s+(the\s+)?", "", sentence, flags=re.IGNORECASE
             )
-            subject = DUE.split(people.strip_mentions(subject, people.resolve(subject, roster, employee_id, aliases)))[0]
+            subject = DUE.split(people.strip_mentions(subject, matcher.resolve(subject, employee_id)))[0]
             subject = subject.strip(" .,")
         else:
             continue
