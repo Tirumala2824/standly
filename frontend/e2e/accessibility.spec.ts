@@ -1034,3 +1034,225 @@ test.describe("table semantics and heading hierarchy", () => {
   });
 });
 
+test.describe("VizTooltip, roving focus, dark-slate outlines, and reduced motion", () => {
+  test.beforeEach(async ({ page }) => {
+    await signInAs(page, "Vikramaditya Bose");
+  });
+
+  test("24x7 dark-slate heatmap supports roving focus, unclipped focus outline, hoverable VizTooltip, and Escape dismiss", async ({
+    page,
+  }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+
+    const panel = page.locator(".heatmap-panel");
+    await expect(panel).toBeVisible();
+
+    // Roving tabIndex: exactly one gridcell has tabindex="0" initially (Wed 09:00).
+    const tabStops = panel.locator('button[role="gridcell"][tabindex="0"]');
+    await expect(tabStops).toHaveCount(1);
+    const wed09 = panel.locator('button[role="gridcell"][data-row="2"][data-col="9"]');
+    await expect(wed09).toHaveAttribute("tabindex", "0");
+
+    // Focus Wed 09:00 via keyboard (Tab after focusing an adjacent control so :focus-visible matches).
+    await panel.locator(".heatmap-icon-btn").last().focus();
+    await page.keyboard.press("Tab");
+    await expect(wed09).toBeFocused();
+
+    // Verify high-contrast 2px #fde725 focus ring with 2px offset.
+    const ring = await wed09.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return {
+        outlineStyle: s.outlineStyle,
+        outlineWidth: s.outlineWidth,
+        outlineColor: s.outlineColor,
+        outlineOffset: s.outlineOffset,
+      };
+    });
+    expect(ring.outlineStyle).toBe("solid");
+    expect(ring.outlineWidth).toBe("2px");
+    expect(ring.outlineColor).toBe("rgb(253, 231, 37)");
+    expect(ring.outlineOffset).toBe("2px");
+
+    // VizTooltip opens with role="tooltip" and matching aria-describedby.
+    const tooltip = page.locator('[role="tooltip"].viz-tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("Wed 09:00");
+    await expect(tooltip).toContainText("18 standup calls");
+    const tipId = await tooltip.getAttribute("id");
+    expect(tipId).toBeTruthy();
+    await expect(wed09).toHaveAttribute("aria-describedby", tipId!);
+
+    // Tooltip does not cover the focused cell (WCAG 2.2 SC 2.4.11).
+    const cellBox = await wed09.boundingBox();
+    const tipBox = await tooltip.boundingBox();
+    expect(cellBox).not.toBeNull();
+    expect(tipBox).not.toBeNull();
+    const overlaps =
+      tipBox!.x < cellBox!.x + cellBox!.width &&
+      tipBox!.x + tipBox!.width > cellBox!.x &&
+      tipBox!.y < cellBox!.y + cellBox!.height &&
+      tipBox!.y + tipBox!.height > cellBox!.y;
+    expect(overlaps).toBe(false);
+
+    // ArrowRight moves roving focus to Wed 10:00 and updates tooltip.
+    await page.keyboard.press("ArrowRight");
+    const wed10 = panel.locator('button[role="gridcell"][data-row="2"][data-col="10"]');
+    await expect(wed10).toBeFocused();
+    await expect(wed10).toHaveAttribute("tabindex", "0");
+    await expect(wed09).toHaveAttribute("tabindex", "-1");
+    await expect(tooltip).toContainText("Wed 10:00");
+
+    // Home jumps to start of row (Wed 00:00), End jumps to end of row (Wed 23:00).
+    await page.keyboard.press("Home");
+    const wed00 = panel.locator('button[role="gridcell"][data-row="2"][data-col="0"]');
+    await expect(wed00).toBeFocused();
+    await page.keyboard.press("End");
+    const wed23 = panel.locator('button[role="gridcell"][data-row="2"][data-col="23"]');
+    await expect(wed23).toBeFocused();
+
+    // Escape dismisses tooltip while keeping focus on active cell (WCAG 2.2 SC 1.4.13).
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await expect(wed23).toBeFocused();
+    await expect(wed23).not.toHaveAttribute("aria-describedby");
+
+    // Pointer hover opens tooltip and moving pointer onto tooltip keeps it visible.
+    await wed09.hover();
+    await expect(tooltip).toBeVisible();
+    await tooltip.hover();
+    await page.waitForTimeout(220);
+    await expect(tooltip).toBeVisible();
+
+    // Clean axe-core WCAG 2.2 AA scan with heatmap and tooltip rendered.
+    const axe = await new AxeBuilder({ page })
+      .include(".heatmap-panel")
+      .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+      .analyze();
+    expect(axe.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+  });
+
+  test("DependencyGraph uses roving focus, visible focus outline, and VizTooltip instead of SVG title", async ({
+    page,
+  }) => {
+    await page.goto("/dependencies", { waitUntil: "networkidle" });
+
+    const svg = page.locator(".graph-canvas svg");
+    await expect(svg).toBeVisible();
+    await expect(svg.locator("title")).toHaveCount(0);
+
+    const edges = svg.locator('g.g-edge-group[role="button"]');
+    expect(await edges.count()).toBeGreaterThan(1);
+
+    // Roving tabIndex: only one edge has tabindex="0".
+    await expect(svg.locator('g.g-edge-group[tabindex="0"]')).toHaveCount(1);
+
+    // Tab into the first edge from the graph canvas so :focus-visible is active.
+    await page.locator(".graph-canvas").focus();
+    await page.keyboard.press("Tab");
+    const firstEdge = edges.first();
+    await expect(firstEdge).toBeFocused();
+
+    const outline = await firstEdge.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { style: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset };
+    });
+    expect(outline.style).not.toBe("none");
+    expect(outline.width).toBe("2px");
+    expect(outline.offset).toBe("2px");
+
+    const tooltip = page.locator('[role="tooltip"].viz-tooltip');
+    await expect(tooltip).toBeVisible();
+    const tipId = await tooltip.getAttribute("id");
+    expect(tipId).toBeTruthy();
+    await expect(firstEdge).toHaveAttribute("aria-describedby", tipId!);
+
+    // ArrowRight moves focus to the next edge.
+    await page.keyboard.press("ArrowRight");
+    await expect(edges.nth(1)).toBeFocused();
+
+    // Escape closes tooltip without moving focus.
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await expect(edges.nth(1)).toBeFocused();
+  });
+
+  test("/calls and /accounts use VizTooltip without native HTML title attributes", async ({ page }) => {
+    await page.goto("/calls", { waitUntil: "networkidle" });
+    await expect(page.locator("main [title]")).toHaveCount(0);
+
+    const syncTrigger = page.locator("td .viz-tooltip-trigger").first();
+    if ((await syncTrigger.count()) > 0) {
+      await syncTrigger.focus();
+      const tooltip = page.locator('[role="tooltip"].viz-tooltip');
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText("Last synced");
+      const tipId = await tooltip.getAttribute("id");
+      await expect(syncTrigger).toHaveAttribute("aria-describedby", tipId!);
+      await page.keyboard.press("Escape");
+      await expect(tooltip).toHaveCount(0);
+      await expect(syncTrigger).toBeFocused();
+    }
+
+    await page.goto("/accounts", { waitUntil: "networkidle" });
+    await expect(page.locator("main [title]")).toHaveCount(0);
+
+    const selfDeactivate = page.locator('button[aria-disabled="true"]', { hasText: "Deactivate" }).first();
+    if ((await selfDeactivate.count()) > 0) {
+      await selfDeactivate.focus();
+      const tooltip = page.locator('[role="tooltip"].viz-tooltip');
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText("Cannot deactivate your own account");
+      await page.keyboard.press("Escape");
+      await expect(tooltip).toHaveCount(0);
+      await expect(selfDeactivate).toBeFocused();
+    }
+  });
+
+  test("prefers-reduced-motion renders static VoiceDeck bars and disables visualization transitions", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+
+    await page.goto("/ask?previewState=listening", { waitUntil: "networkidle" });
+    const deck = page.locator(".deck-card");
+    await expect(deck).toHaveAttribute("data-reduced-motion", "true");
+    await expect(page.locator(".eq-stage")).toHaveAttribute("data-reduced-motion", "true");
+
+    const barMotion = await page.locator(".eq-bar").first().evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { animationName: s.animationName, transitionDuration: s.transitionDuration };
+    });
+    expect(barMotion.animationName).toBe("none");
+    expect(barMotion.transitionDuration).toBe("0s");
+
+    await page.goto("/", { waitUntil: "networkidle" });
+    await expect(page.locator(".heatmap-panel")).toHaveAttribute("data-reduced-motion", "true");
+    const cellTransition = await page.locator(".heatmap-cell").first().evaluate((el) => {
+      return getComputedStyle(el).transitionDuration;
+    });
+    expect(cellTransition).toBe("0s");
+  });
+
+  test("all icon-only buttons across core routes have accessible names (WCAG 2.2 SC 4.1.2)", async ({ page }) => {
+    for (const path of ["/", "/calls", "/dependencies", "/ask"]) {
+      await page.goto(path, { waitUntil: "networkidle" });
+      const unlabeled = await page.evaluate((route) => {
+        const bad: string[] = [];
+        for (const btn of Array.from(document.querySelectorAll("button"))) {
+          const hasIcon = Boolean(btn.querySelector("svg, [data-icon]"));
+          if (!hasIcon) continue;
+          const ariaLabel = btn.getAttribute("aria-label")?.trim() ?? "";
+          const ariaLabelledBy = btn.getAttribute("aria-labelledby")?.trim() ?? "";
+          const visibleText = (btn.textContent ?? "").trim();
+          if (!ariaLabel && !ariaLabelledBy && !visibleText) {
+            bad.push(`${route}: ${btn.outerHTML.slice(0, 120)}`);
+          }
+        }
+        return bad;
+      }, path);
+      expect(unlabeled).toEqual([]);
+    }
+  });
+});
+
+

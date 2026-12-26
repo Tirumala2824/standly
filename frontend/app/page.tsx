@@ -8,6 +8,7 @@ import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
+import StandupActivityHeatmap from "@/components/StandupActivityHeatmap";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
@@ -308,6 +309,8 @@ export default async function DashboardPage({ searchParams }: Props) {
           </section>
         </div>
       </div>
+
+      <StandupActivityHeatmap />
 
       <section className="panel" style={{ marginTop: 24 }} aria-labelledby="graph-h">
         <div className="panel-head">

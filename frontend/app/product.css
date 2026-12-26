@@ -245,9 +245,9 @@
 
 /* ---- Dependency graph --------------------------------------------- */
 .graph-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-4); align-items: start; }
-.graph-canvas { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--bg); overflow: auto; }
+.graph-canvas { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--bg); overflow: auto; padding: 6px; }
 .graph-canvas:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.graph-canvas svg { display: block; min-width: 640px; }
+.graph-canvas svg { display: block; min-width: 640px; overflow: visible; }
 .g-node rect { fill: var(--surface); stroke: var(--line-strong); }
 .g-node text { font: 500 12px var(--f-body); fill: var(--ink); }
 .g-node[data-hot="true"] rect { stroke: var(--neg); stroke-width: 1.5; }
@@ -256,9 +256,11 @@
 .g-edge[data-mutual="true"] { stroke: var(--neg); stroke-width: 2; stroke-dasharray: 6 3; opacity: 0.95; }
 .g-edge[data-active="true"] { opacity: 1; stroke-width: 2.5; }
 .g-edge-hit { fill: none; stroke: transparent; stroke-width: 24; cursor: pointer; }
-.g-edge-group:focus-visible { outline: none; }
-.g-edge-group:focus-visible .g-edge { stroke: var(--ink); stroke-width: 3.5; opacity: 1; filter: drop-shadow(0 0 3px var(--ink)); }
-.g-edge-group:focus-visible .g-edge[data-mutual="true"] { stroke: var(--neg); filter: drop-shadow(0 0 3px var(--neg)); }
+.g-edge-group:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
+.viz-dark .g-edge-group:focus-visible,
+[data-surface="dark"] .g-edge-group:focus-visible { outline: 2px solid var(--viz-focus-ring); outline-offset: 2px; }
+.g-edge-group:focus-visible .g-edge { stroke: var(--ink); stroke-width: 3.5; opacity: 1; }
+.g-edge-group:focus-visible .g-edge[data-mutual="true"] { stroke: var(--neg); stroke-width: 3.5; opacity: 1; }
 .graph-side { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); padding: 16px; font-size: 13px; }
 .graph-side h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
 .edge-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; }

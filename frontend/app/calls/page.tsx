@@ -9,6 +9,7 @@ import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
 import { Tag, callTone } from "@/components/Tags";
+import VizTooltip from "@/components/VizTooltip";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
@@ -123,8 +124,18 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                       </td>
                       <td className="mono">{c.duration_seconds != null ? `${Math.round(c.duration_seconds)}s` : "–"}</td>
                       <td className="mono">{formatShortDate(c.call_date)}</td>
-                      <td className="mono cell-muted" title={c.last_synced_at ? `last synced ${formatStamp(c.last_synced_at)}` : undefined}>
-                        {c.execution_id}
+                      <td className="mono cell-muted">
+                        {c.last_synced_at ? (
+                          <VizTooltip
+                            title="Execution sync"
+                            content={`Last synced ${formatStamp(c.last_synced_at)}`}
+                            focusable
+                          >
+                            {c.execution_id}
+                          </VizTooltip>
+                        ) : (
+                          c.execution_id
+                        )}
                       </td>
                       <td>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>

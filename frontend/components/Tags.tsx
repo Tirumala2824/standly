@@ -1,11 +1,29 @@
 import type { CSSProperties, ReactNode } from "react";
+import VizTooltip from "@/components/VizTooltip";
 
 export type Tone = "neg" | "warn" | "pos" | "quiet" | "none";
 
 /** Quiet text tag. Colour only ever comes from a small dot that carries meaning. */
-export function Tag({ tone = "none", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
+export function Tag({
+  tone = "none",
+  children,
+  tooltip,
+}: {
+  tone?: Tone;
+  children: ReactNode;
+  tooltip?: ReactNode;
+}) {
+  if (tooltip) {
+    return (
+      <VizTooltip content={tooltip} focusable>
+        <span className="tag" data-tone={tone}>
+          {children}
+        </span>
+      </VizTooltip>
+    );
+  }
   return (
-    <span className="tag" data-tone={tone} title={title}>
+    <span className="tag" data-tone={tone}>
       {children}
     </span>
   );

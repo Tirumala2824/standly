@@ -1,8 +1,11 @@
 "use client";
 
 import ActionLink from "@/components/ActionLink";
+import { VizTooltipCard, useVizTooltip } from "@/components/VizTooltip";
 import { useMemo, useState } from "react";
 import { formatShortDate } from "@/lib/brief";
+import { useReducedMotion } from "@/lib/useReducedMotion";
+import { useRovingFocus } from "@/lib/useRovingFocus";
 import type { DependencyGraphData, GraphEdge } from "@/lib/types";
 
 const NODE_W = 140;
@@ -32,6 +35,9 @@ export default function DependencyGraph({
 }) {
   const firstMutual = graph.edges.find((e) => e.mutual);
   const [selected, setSelected] = useState<string | null>(firstMutual ? key(firstMutual) : graph.edges[0] ? key(graph.edges[0]) : null);
+  const roving = useRovingFocus<SVGGElement>({ count: graph.edges.length, initialIndex: 0, loop: true });
+  const tooltip = useVizTooltip<string>();
+  const reducedMotion = useReducedMotion();
 
   const layout = useMemo(() => {
     const teams = new Map<string, { id: number; name: string }[]>();
@@ -58,6 +64,10 @@ export default function DependencyGraph({
 
   const hot = useMemo(() => new Set(graph.edges.filter((e) => e.mutual).flatMap((e) => [e.from_id, e.to_id])), [graph.edges]);
   const active = graph.edges.find((e) => key(e) === selected) ?? null;
+  const tooltipEdge = useMemo(
+    () => (tooltip.target ? graph.edges.find((e) => key(e) === tooltip.target?.key) ?? null : null),
+    [graph.edges, tooltip.target],
+  );
 
   if (graph.edges.length === 0) {
     return <div className="empty-box">No one reported waiting on a teammate in the last three days.</div>;
@@ -115,23 +125,39 @@ export default function DependencyGraph({
               {c.name.toUpperCase()}
             </text>
           ))}
-          {graph.edges.map((e) => {
+          {graph.edges.map((e, idx) => {
             const k = key(e);
             const label = `${e.from} is waiting on ${e.to} (${e.mutual ? "mutual wait" : "one-way wait"}): ${e.subject || "their input"}`;
             return (
               <g
                 key={k}
+                ref={roving.registerItem(idx)}
                 className="g-edge-group"
                 role="button"
-                tabIndex={0}
+                tabIndex={roving.getTabIndex(idx)}
                 aria-pressed={selected === k}
                 aria-label={label}
-                onClick={() => setSelected(k)}
+                aria-describedby={tooltip.getDescribedBy(k)}
+                onClick={(ev) => {
+                  setSelected(k);
+                  roving.setActiveIndex(idx);
+                  tooltip.openFor(k, ev.currentTarget);
+                }}
+                onMouseEnter={(ev) => tooltip.onTriggerEnter(k, ev.currentTarget)}
+                onMouseLeave={() => tooltip.onTriggerLeave()}
+                onFocus={(ev) => {
+                  roving.setActiveIndex(idx);
+                  tooltip.onTriggerFocus(k, ev.currentTarget);
+                }}
+                onBlur={() => tooltip.onTriggerBlur()}
                 onKeyDown={(ev) => {
                   if (ev.key === "Enter" || ev.key === " ") {
                     ev.preventDefault();
                     setSelected(k);
+                    tooltip.openFor(k, ev.currentTarget);
+                    return;
                   }
+                  roving.handleKeyDown(idx, ev);
                 }}
               >
                 <path className="g-edge-hit" d={path(e)} />
@@ -141,9 +167,7 @@ export default function DependencyGraph({
                   data-mutual={e.mutual}
                   data-active={selected === k}
                   markerEnd={e.mutual ? "url(#arrow-hot)" : "url(#arrow)"}
-                >
-                  <title>{label}</title>
-                </path>
+                />
               </g>
             );
           })}
@@ -221,6 +245,24 @@ export default function DependencyGraph({
         </ul>
         </details>
       </aside>
+      <VizTooltipCard
+        id={tooltip.tooltipId}
+        open={tooltip.open && tooltipEdge !== null}
+        anchorEl={tooltip.target?.anchor ?? null}
+        title={tooltipEdge ? `${tooltipEdge.from} → ${tooltipEdge.to}` : undefined}
+        meta={
+          tooltipEdge
+            ? tooltipEdge.mutual
+              ? "Mutual wait · potential circular dependency"
+              : "One-way wait · unconfirmed until reviewed"
+            : undefined
+        }
+        reducedMotion={reducedMotion}
+        onMouseEnter={tooltip.onTooltipEnter}
+        onMouseLeave={tooltip.onTooltipLeave}
+      >
+        {tooltipEdge ? `Waiting on ${tooltipEdge.subject || "their input"}` : null}
+      </VizTooltipCard>
     </div>
   );
 }
