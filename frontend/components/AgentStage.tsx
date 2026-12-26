@@ -29,6 +29,7 @@ import type {
   UpdateRow,
 } from "@/lib/types";
 import { useVoice } from "@/lib/voice";
+import { useDisclosureFocus } from "@/lib/useDisclosureFocus";
 
 const SHORTCUTS_STORAGE_KEY = "standly.ask.shortcutsEnabled";
 let inMemoryShortcutsEnabled = true;
@@ -139,6 +140,7 @@ export default function AgentStage({
   previewState,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const answerCardRef = useRef<HTMLElement>(null);
   const shortcutsEnabled = useSyncExternalStore(
     subscribeShortcuts,
     readShortcutsEnabled,
@@ -185,6 +187,17 @@ export default function AgentStage({
   const [lastHeard, setLastHeard] = useState<string>("");
   const [reply, setReply] = useState<AgentReply | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
+
+  useDisclosureFocus({
+    open: reply !== null,
+    containerRef: answerCardRef,
+    returnFocus: inputRef,
+    focusOnOpen: false,
+    onClose: () => {
+      setReply(null);
+      setActiveItemId(null);
+    },
+  });
   const [speakTypedReplies, setSpeakTypedReplies] = useState(false);
   const filterMountedRef = useRef(false);
   const filterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -646,7 +659,7 @@ export default function AgentStage({
 
       {/* Live Answer Panel (always cites source updates on screen) */}
       {reply && (
-        <section className="answer-card" aria-label="Cited answer">
+        <section ref={answerCardRef} className="answer-card" aria-label="Cited answer">
           <div className="answer-top">
             <span className="answer-question">You asked “{capitalize(reply.question)}”</span>
             <button
