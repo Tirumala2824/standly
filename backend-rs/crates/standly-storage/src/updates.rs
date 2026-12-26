@@ -34,36 +34,42 @@ pub async fn list_updates(
         }
     }
 
-    let rows = sqlx::query(
+    let mut clauses: Vec<String> = Vec::new();
+    let mut emp_ids: Vec<i64> = Vec::new();
+    if let Some(eid) = employee_id {
+        clauses.push("u.employee_id = ?".to_string());
+        emp_ids.push(eid);
+    } else {
+        if dir.allowed_backend_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        emp_ids = dir.allowed_backend_ids.into_iter().collect();
+        emp_ids.sort_unstable();
+        let placeholders = vec!["?"; emp_ids.len()].join(",");
+        clauses.push(format!("u.employee_id IN ({placeholders})"));
+    }
+    if date.is_some() {
+        clauses.push("u.update_date = ?".to_string());
+    }
+
+    let sql = format!(
         "SELECT u.*, e.name AS employee_name, c.source AS call_source
          FROM updates u JOIN employees e ON e.id = u.employee_id
          LEFT JOIN calls c ON c.id = u.call_id
+         WHERE {}
          ORDER BY u.update_date DESC, u.id DESC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(map_sqlx_err)?;
-
-    let mut out = Vec::new();
-    for r in rows {
-        let eid: i64 = r.get("employee_id");
-        if !dir.allowed_backend_ids.contains(&eid) {
-            continue;
-        }
-        if let Some(feid) = employee_id {
-            if eid != feid {
-                continue;
-            }
-        }
-        let udate: String = r.get("update_date");
-        if let Some(fdate) = date {
-            if udate != fdate {
-                continue;
-            }
-        }
-        out.push(row_to_update(&r));
+        clauses.join(" AND ")
+    );
+    let mut q = sqlx::query(&sql);
+    for id in &emp_ids {
+        q = q.bind(*id);
     }
-    Ok(out)
+    if let Some(fdate) = date {
+        q = q.bind(fdate);
+    }
+    let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    Ok(rows.iter().map(row_to_update).collect())
 }
 
 pub async fn correct_update(
@@ -293,18 +299,58 @@ pub async fn list_updates_for_ai(
     pool: &SqlitePool,
     as_of: &str,
 ) -> AppResult<(Vec<Value>, HashMap<String, Value>)> {
-    let rows = sqlx::query(
-        "SELECT u.id, u.employee_id, e.name AS employee_name, u.update_date, u.blockers, u.dependencies
-         FROM updates u JOIN employees e ON e.id = u.employee_id
-         WHERE u.update_date <= ? ORDER BY u.update_date, u.id",
+    let cutoff = chrono::NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
+        .map(|d| {
+            (d - chrono::Duration::days(3))
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_else(|_| as_of.to_string());
+
+    // Preserve cross-team employee names for all employees with history <= as_of
+    // so dependency-detection can resolve mentions to any teammate.
+    let name_rows = sqlx::query(
+        "SELECT e.id, e.name
+         FROM employees e
+         WHERE EXISTS (
+             SELECT 1 FROM updates u WHERE u.employee_id = e.id AND u.update_date <= ?
+         )",
     )
     .bind(as_of)
     .fetch_all(pool)
     .await
     .map_err(map_sqlx_err)?;
 
+    let mut names_map: HashMap<String, Value> = HashMap::with_capacity(name_rows.len());
+    for r in name_rows {
+        let eid: i64 = r.get("id");
+        let name: String = r.get("name");
+        names_map.insert(eid.to_string(), serde_json::json!(name));
+    }
+
+    // Fetch only the single latest update per employee within [as_of - 3 days, as_of]
+    // matching WINDOW_DAYS = 3 in ai-service/app/services/dependencies.py.
+    let rows = sqlx::query(
+        "SELECT u.id, u.employee_id, e.name AS employee_name, u.update_date, u.blockers, u.dependencies
+         FROM employees e
+         JOIN updates u ON u.id = (
+             SELECT u2.id
+             FROM updates u2
+             WHERE u2.employee_id = e.id
+               AND u2.update_date >= ?
+               AND u2.update_date <= ?
+             ORDER BY u2.update_date DESC, u2.id DESC
+             LIMIT 1
+         )
+         ORDER BY u.update_date, u.id",
+    )
+    .bind(&cutoff)
+    .bind(as_of)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+
     let mut updates_json = Vec::with_capacity(rows.len());
-    let mut names_map: HashMap<String, Value> = HashMap::new();
     for r in rows {
         let eid: i64 = r.get("employee_id");
         let name: String = r.get("employee_name");
@@ -322,34 +368,217 @@ pub async fn list_updates_for_ai(
     Ok((updates_json, names_map))
 }
 
+pub async fn list_updates_for_blocker_clustering(
+    pool: &SqlitePool,
+    as_of: &str,
+    allowed_ids: &HashSet<i64>,
+) -> AppResult<(Vec<Value>, HashMap<String, Value>)> {
+    if allowed_ids.is_empty() {
+        return Ok((Vec::new(), HashMap::new()));
+    }
+
+    let mut ids: Vec<i64> = allowed_ids.iter().copied().collect();
+    ids.sort_unstable();
+    let placeholders = vec!["?"; ids.len()].join(",");
+
+    let blocker_sql = format!(
+        "SELECT u.id, u.employee_id, e.name AS employee_name, u.update_date, u.blockers
+         FROM updates u
+         JOIN employees e ON e.id = u.employee_id
+         WHERE u.employee_id IN ({placeholders})
+           AND u.update_date <= ?
+           AND u.blockers != '[]'
+           AND u.blockers != ''
+         ORDER BY u.update_date, u.id"
+    );
+    let mut bq = sqlx::query(&blocker_sql);
+    for id in &ids {
+        bq = bq.bind(*id);
+    }
+    bq = bq.bind(as_of);
+    let blocker_rows = bq.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    // Also include each scoped employee's latest update <= as_of so blocker-clustering
+    // can determine `unresolved` status even when the latest update has no blockers.
+    let latest_sql = format!(
+        "SELECT u.id, u.employee_id, e.name AS employee_name, u.update_date, u.blockers
+         FROM employees e
+         JOIN updates u ON u.id = (
+             SELECT u2.id
+             FROM updates u2
+             WHERE u2.employee_id = e.id AND u2.update_date <= ?
+             ORDER BY u2.update_date DESC, u2.id DESC
+             LIMIT 1
+         )
+         WHERE e.id IN ({placeholders})"
+    );
+    let mut lq = sqlx::query(&latest_sql).bind(as_of);
+    for id in &ids {
+        lq = lq.bind(*id);
+    }
+    let latest_rows = lq.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    let mut names_map: HashMap<String, Value> = HashMap::new();
+    let mut seen_ids: HashSet<i64> = HashSet::new();
+    let mut merged: Vec<(String, i64, i64, Vec<String>)> = Vec::new();
+
+    for r in blocker_rows {
+        let uid: i64 = r.get("id");
+        let eid: i64 = r.get("employee_id");
+        let name: String = r.get("employee_name");
+        let udate: String = r.get("update_date");
+        let b: String = r.get("blockers");
+        let blockers: Vec<String> = serde_json::from_str(&b).unwrap_or_default();
+        if blockers.is_empty() {
+            continue;
+        }
+        names_map.insert(eid.to_string(), serde_json::json!(name));
+        if seen_ids.insert(uid) {
+            merged.push((udate, uid, eid, blockers));
+        }
+    }
+
+    for r in latest_rows {
+        let uid: i64 = r.get("id");
+        let eid: i64 = r.get("employee_id");
+        let name: String = r.get("employee_name");
+        let udate: String = r.get("update_date");
+        let b: String = r.get("blockers");
+        let blockers: Vec<String> = serde_json::from_str(&b).unwrap_or_default();
+        names_map.insert(eid.to_string(), serde_json::json!(name));
+        if seen_ids.insert(uid) {
+            merged.push((udate, uid, eid, blockers));
+        }
+    }
+
+    merged.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let updates_json = merged
+        .into_iter()
+        .map(|(udate, uid, eid, blockers)| {
+            serde_json::json!({
+                "id": uid,
+                "employee_id": eid,
+                "update_date": udate,
+                "blockers": blockers,
+            })
+        })
+        .collect();
+
+    Ok((updates_json, names_map))
+}
+
+fn push_voice_row(by_id: &mut HashMap<i64, (String, Value)>, r: &sqlx::sqlite::SqliteRow) {
+    let uid: i64 = r.get("id");
+    if by_id.contains_key(&uid) {
+        return;
+    }
+    let udate: String = r.get("update_date");
+    let b: String = r.get("blockers");
+    let val = serde_json::json!({
+        "id": uid,
+        "employee_id": r.get::<i64, _>("employee_id"),
+        "employee_name": r.get::<String, _>("employee_name"),
+        "call_id": r.get::<Option<i64>, _>("call_id"),
+        "update_date": udate,
+        "yesterday_update": r.get::<Option<String>, _>("yesterday_update"),
+        "today_plan": r.get::<Option<String>, _>("today_plan"),
+        "blockers": serde_json::from_str::<Vec<String>>(&b).unwrap_or_default(),
+    });
+    by_id.insert(uid, (udate, val));
+}
+
 pub async fn list_scoped_updates_for_voice(
     pool: &SqlitePool,
     allowed_ids: &HashSet<i64>,
+    day: &str,
+    cited_update_ids: &HashSet<i64>,
 ) -> AppResult<Vec<Value>> {
-    let rows = sqlx::query(
-        "SELECT u.*, e.name AS employee_name FROM updates u JOIN employees e ON e.id = u.employee_id ORDER BY u.update_date DESC, u.id DESC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(map_sqlx_err)?;
+    if allowed_ids.is_empty() {
+        return Ok(Vec::new());
+    }
 
-    Ok(rows
+    let mut emp_ids: Vec<i64> = allowed_ids.iter().copied().collect();
+    emp_ids.sort_unstable();
+    let emp_placeholders = vec!["?"; emp_ids.len()].join(",");
+
+    let mut by_id: HashMap<i64, (String, Value)> = HashMap::new();
+
+    // 1. All updates on `day` for scoped employees.
+    let day_sql = format!(
+        "SELECT u.id, u.employee_id, e.name AS employee_name, u.call_id, u.update_date,
+                u.yesterday_update, u.today_plan, u.blockers
+         FROM updates u
+         JOIN employees e ON e.id = u.employee_id
+         WHERE u.update_date = ? AND u.employee_id IN ({emp_placeholders})
+         ORDER BY u.update_date DESC, u.id DESC"
+    );
+    let mut dq = sqlx::query(&day_sql).bind(day);
+    for id in &emp_ids {
+        dq = dq.bind(*id);
+    }
+    for r in dq.fetch_all(pool).await.map_err(map_sqlx_err)? {
+        push_voice_row(&mut by_id, &r);
+    }
+
+    // 2. The 6 most recent updates <= `day` per scoped employee (uses idx_updates_emp_date).
+    for eid in &emp_ids {
+        let rows = sqlx::query(
+            "SELECT u.id, u.employee_id, e.name AS employee_name, u.call_id, u.update_date,
+                    u.yesterday_update, u.today_plan, u.blockers
+             FROM updates u
+             JOIN employees e ON e.id = u.employee_id
+             WHERE u.employee_id = ? AND u.update_date <= ?
+             ORDER BY u.update_date DESC, u.id DESC
+             LIMIT 6",
+        )
+        .bind(*eid)
+        .bind(day)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+        for r in rows {
+            push_voice_row(&mut by_id, &r);
+        }
+    }
+
+    // 3. Any update_id cited by insights or commitments within scoped employees and <= `day`.
+    let mut missing_cited: Vec<i64> = cited_update_ids
+        .iter()
+        .copied()
+        .filter(|uid| !by_id.contains_key(uid))
+        .collect();
+    if !missing_cited.is_empty() {
+        missing_cited.sort_unstable();
+        let cited_placeholders = vec!["?"; missing_cited.len()].join(",");
+        let cited_sql = format!(
+            "SELECT u.id, u.employee_id, e.name AS employee_name, u.call_id, u.update_date,
+                    u.yesterday_update, u.today_plan, u.blockers
+             FROM updates u
+             JOIN employees e ON e.id = u.employee_id
+             WHERE u.id IN ({cited_placeholders})
+               AND u.employee_id IN ({emp_placeholders})
+               AND u.update_date <= ?"
+        );
+        let mut cq = sqlx::query(&cited_sql);
+        for uid in &missing_cited {
+            cq = cq.bind(*uid);
+        }
+        for eid in &emp_ids {
+            cq = cq.bind(*eid);
+        }
+        cq = cq.bind(day);
+        for r in cq.fetch_all(pool).await.map_err(map_sqlx_err)? {
+            push_voice_row(&mut by_id, &r);
+        }
+    }
+
+    let mut entries: Vec<(i64, String, Value)> = by_id
         .into_iter()
-        .filter(|r| allowed_ids.contains(&r.get::<i64, _>("employee_id")))
-        .map(|r| {
-            let b: String = r.get("blockers");
-            serde_json::json!({
-                "id": r.get::<i64, _>("id"),
-                "employee_id": r.get::<i64, _>("employee_id"),
-                "employee_name": r.get::<String, _>("employee_name"),
-                "call_id": r.get::<Option<i64>, _>("call_id"),
-                "update_date": r.get::<String, _>("update_date"),
-                "yesterday_update": r.get::<Option<String>, _>("yesterday_update"),
-                "today_plan": r.get::<Option<String>, _>("today_plan"),
-                "blockers": serde_json::from_str::<Vec<String>>(&b).unwrap_or_default(),
-            })
-        })
-        .collect())
+        .map(|(uid, (udate, val))| (uid, udate, val))
+        .collect();
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    Ok(entries.into_iter().map(|(_, _, v)| v).collect())
 }
 
 pub fn row_to_update(r: &sqlx::sqlite::SqliteRow) -> UpdateRow {

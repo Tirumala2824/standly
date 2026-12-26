@@ -63,31 +63,73 @@ pub async fn load_report_context(
         }
     }
 
-    let updates_rows =
-        sqlx::query("SELECT * FROM updates WHERE update_date <= ? ORDER BY update_date, id")
-            .bind(day)
-            .fetch_all(pool)
-            .await
-            .map_err(map_sqlx_err)?;
+    if scoped_ids.is_empty() {
+        return Ok(ReportContext {
+            scoped_ids,
+            allowed_names: dir.allowed_names,
+            eligible,
+            skipped,
+            latest_by_emp: HashMap::new(),
+            updates_today: 0,
+            blockers_today: 0,
+            reported_today: HashSet::new(),
+            incomplete_commitments: 0,
+            awaiting_verification: 0,
+        });
+    }
 
-    let mut latest_by_emp: HashMap<i64, ReportTeamMember> = HashMap::new();
+    let mut ids: Vec<i64> = scoped_ids.iter().copied().collect();
+    ids.sort_unstable();
+    let placeholders = vec!["?"; ids.len()].join(",");
+
+    let today_sql = format!(
+        "SELECT employee_id, blockers
+         FROM updates
+         WHERE update_date = ? AND employee_id IN ({placeholders})"
+    );
+    let mut tq = sqlx::query(&today_sql).bind(day);
+    for id in &ids {
+        tq = tq.bind(*id);
+    }
+    let today_rows = tq.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
     let mut updates_today = 0usize;
     let mut blockers_today = 0usize;
     let mut reported_today: HashSet<i64> = HashSet::new();
-
-    for r in updates_rows {
+    for r in today_rows {
         let eid: i64 = r.get("employee_id");
-        if !scoped_ids.contains(&eid) {
-            continue;
-        }
+        let b_s: String = r.get("blockers");
+        let blockers: Vec<String> = serde_json::from_str(&b_s).unwrap_or_default();
+        updates_today += 1;
+        blockers_today += blockers.len();
+        reported_today.insert(eid);
+    }
+
+    let latest_sql = format!(
+        "SELECT u.id, u.employee_id, u.update_date, u.yesterday_update, u.today_plan, u.blockers, u.call_id
+         FROM employees e
+         JOIN updates u ON u.id = (
+             SELECT u2.id
+             FROM updates u2
+             WHERE u2.employee_id = e.id AND u2.update_date <= ?
+             ORDER BY u2.update_date DESC, u2.id DESC
+             LIMIT 1
+         )
+         WHERE e.id IN ({placeholders})"
+    );
+    let mut lq = sqlx::query(&latest_sql).bind(day);
+    for id in &ids {
+        lq = lq.bind(*id);
+    }
+    let latest_rows = lq.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    let mut latest_by_emp: HashMap<i64, ReportTeamMember> =
+        HashMap::with_capacity(latest_rows.len());
+    for r in latest_rows {
+        let eid: i64 = r.get("employee_id");
         let udate: String = r.get("update_date");
         let b_s: String = r.get("blockers");
         let blockers: Vec<String> = serde_json::from_str(&b_s).unwrap_or_default();
-        if udate == day {
-            updates_today += 1;
-            blockers_today += blockers.len();
-            reported_today.insert(eid);
-        }
         latest_by_emp.insert(
             eid,
             ReportTeamMember {

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 const INIT_SQL: &str = include_str!("../../../migrations/001_init.sql");
 const CONNECTOR_SCOPING_SQL: &str = include_str!("../../../migrations/002_connector_scoping.sql");
+const UPDATES_DATE_EMP_INDEX_SQL: &str =
+    include_str!("../../../migrations/003_updates_date_emp_index.sql");
 
 pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     if let Some(parent) = db_path.parent() {
@@ -89,6 +91,23 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         }
         sqlx::query(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('002_connector_scoping')",
+        )
+        .execute(pool)
+        .await?;
+    }
+
+    let applied_003: Option<(String,)> = sqlx::query_as(
+        "SELECT version FROM schema_migrations WHERE version = '003_updates_date_emp_index'",
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    if applied_003.is_none() {
+        sqlx::raw_sql(UPDATES_DATE_EMP_INDEX_SQL)
+            .execute(pool)
+            .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('003_updates_date_emp_index')",
         )
         .execute(pool)
         .await?;
