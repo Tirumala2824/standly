@@ -35,7 +35,8 @@ export type UseVoiceReturn = {
   notice: string | null;
   error: VoiceError | null;
   interimTranscript: string;
-  level: number;
+  getLevel: () => number;
+  subscribeLevel: (listener: () => void) => () => void;
   startListening: () => Promise<void>;
   stopListening: () => void;
   toggleListening: () => Promise<void>;
@@ -197,27 +198,47 @@ export function useVoice({
   const interrupt = useCallback(() => controller.interrupt(), [controller]);
   const clearNotice = useCallback(() => controller.clearNotice(), [controller]);
 
-  return {
-    state: snapshot.state,
-    setState,
-    providerMode: snapshot.providerMode,
-    setProviderMode,
-    activeSttId: snapshot.activeSttId,
-    activeTtsId: snapshot.activeTtsId,
-    autoSpeak,
-    setAutoSpeak,
-    recognitionSupported: snapshot.recognitionSupported,
-    synthesisSupported: snapshot.synthesisSupported,
-    micDenied: snapshot.micDenied,
-    notice: snapshot.notice,
-    error: snapshot.error,
-    interimTranscript: snapshot.interimTranscript,
-    level: snapshot.level,
-    startListening,
-    stopListening,
-    toggleListening,
-    speak,
-    interrupt,
-    clearNotice,
-  };
+  const getLevel = controller.getLevel;
+  const subscribeLevel = controller.subscribeLevel;
+
+  return useMemo(
+    () => ({
+      state: snapshot.state,
+      setState,
+      providerMode: snapshot.providerMode,
+      setProviderMode,
+      activeSttId: snapshot.activeSttId,
+      activeTtsId: snapshot.activeTtsId,
+      autoSpeak,
+      setAutoSpeak,
+      recognitionSupported: snapshot.recognitionSupported,
+      synthesisSupported: snapshot.synthesisSupported,
+      micDenied: snapshot.micDenied,
+      notice: snapshot.notice,
+      error: snapshot.error,
+      interimTranscript: snapshot.interimTranscript,
+      getLevel,
+      subscribeLevel,
+      startListening,
+      stopListening,
+      toggleListening,
+      speak,
+      interrupt,
+      clearNotice,
+    }),
+    [
+      snapshot,
+      setState,
+      setProviderMode,
+      autoSpeak,
+      getLevel,
+      subscribeLevel,
+      startListening,
+      stopListening,
+      toggleListening,
+      speak,
+      interrupt,
+      clearNotice,
+    ],
+  );
 }

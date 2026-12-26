@@ -5,6 +5,7 @@ export class BrowserSpeechSynthesisTtsProvider implements TtsProvider {
   readonly label = "Browser Speech Synthesis";
 
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private speechSeq = 0;
 
   isSupported(): boolean {
     return typeof window !== "undefined" && "speechSynthesis" in window;
@@ -12,12 +13,14 @@ export class BrowserSpeechSynthesisTtsProvider implements TtsProvider {
 
   async speak(text: string, options?: TtsOptions): Promise<void> {
     this.cancel();
+    const seq = this.speechSeq;
     if (!this.isSupported()) {
       options?.onStart?.();
-      this.timer = setTimeout(() => {
+      this.timer = globalThis.setTimeout(() => {
         this.timer = null;
+        if (this.speechSeq !== seq) return;
         options?.onEnd?.();
-      }, 1600);
+      }, 1800);
       return;
     }
 
@@ -33,13 +36,18 @@ export class BrowserSpeechSynthesisTtsProvider implements TtsProvider {
       if (settled) return;
       settled = true;
       if (this.timer !== null) {
-        clearTimeout(this.timer);
+        globalThis.clearTimeout(this.timer);
         this.timer = null;
       }
+      if (this.speechSeq !== seq) return;
       options?.onEnd?.();
     };
 
-    utterance.onstart = () => options?.onStart?.();
+    utterance.onstart = () => {
+      if (this.speechSeq === seq) {
+        options?.onStart?.();
+      }
+    };
     utterance.onend = finish;
     utterance.onerror = finish;
 
@@ -48,15 +56,16 @@ export class BrowserSpeechSynthesisTtsProvider implements TtsProvider {
       window.speechSynthesis.speak(utterance);
       // Safety fallback for headless / muted browsers that never fire onend.
       const maxMs = Math.min(14000, Math.max(2600, text.length * 85));
-      this.timer = setTimeout(finish, maxMs);
+      this.timer = globalThis.setTimeout(finish, maxMs);
     } catch {
       finish();
     }
   }
 
   cancel(): void {
+    this.speechSeq += 1;
     if (this.timer !== null) {
-      clearTimeout(this.timer);
+      globalThis.clearTimeout(this.timer);
       this.timer = null;
     }
     if (this.isSupported()) {

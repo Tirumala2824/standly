@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useSyncExternalStore, type CSSProperties } from "react";
 import type { VoiceProviderMode } from "@standly/voice";
 import type { AgentState } from "@/lib/types";
 
@@ -17,7 +17,8 @@ const PEAKS = RESTING.map((h, i) => Math.min(0.96, h * 2.1 + 0.18 + ((i * 7) % 5
 
 export default function VoiceDeck({
   state,
-  level,
+  getLevel,
+  subscribeLevel,
   speakerTag,
   caption,
   notice,
@@ -33,7 +34,8 @@ export default function VoiceDeck({
   onReadToggle,
 }: {
   state: AgentState;
-  level: number;
+  getLevel: () => number;
+  subscribeLevel: (listener: () => void) => () => void;
   speakerTag: string;
   caption: string;
   notice: string | null;
@@ -48,6 +50,7 @@ export default function VoiceDeck({
   shortcutsEnabled?: boolean;
   onReadToggle: () => void;
 }) {
+  const level = useSyncExternalStore(subscribeLevel, getLevel, getLevel);
   const statusLabel: Record<AgentState, string> = {
     idle: "Standby",
     connecting: "Connecting mic…",

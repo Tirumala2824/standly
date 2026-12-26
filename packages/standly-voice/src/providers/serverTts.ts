@@ -15,6 +15,7 @@ export class ServerApiTtsProvider implements TtsProvider {
   readonly label = "Server TTS (with Browser Fallback)";
 
   private audio: HTMLAudioElement | null = null;
+  private speechSeq = 0;
   private readonly synthesizeFn: SynthesizeEndpointFn;
   private readonly fallback: TtsProvider;
 
@@ -29,19 +30,25 @@ export class ServerApiTtsProvider implements TtsProvider {
 
   async speak(text: string, options?: TtsOptions): Promise<void> {
     this.cancel();
+    const seq = this.speechSeq;
     try {
       const res = await this.synthesizeFn({ text, speed: options?.rate ?? 1.0 });
+      if (this.speechSeq !== seq) return;
       if (res.audio_base64 && res.mime_type && this.isSupported()) {
         const audio = new Audio(`data:${res.mime_type};base64,${res.audio_base64}`);
         this.audio = audio;
-        audio.onplay = () => options?.onStart?.();
+        audio.onplay = () => {
+          if (this.speechSeq === seq) options?.onStart?.();
+        };
         audio.onended = () => {
-          this.audio = null;
-          options?.onEnd?.();
+          if (this.audio === audio) this.audio = null;
+          if (this.speechSeq === seq) options?.onEnd?.();
         };
         audio.onerror = () => {
-          this.audio = null;
-          void this.fallback.speak(res.text || text, options);
+          if (this.audio === audio) this.audio = null;
+          if (this.speechSeq === seq) {
+            void this.fallback.speak(res.text || text, options);
+          }
         };
         options?.onStart?.();
         await audio.play();
@@ -50,11 +57,13 @@ export class ServerApiTtsProvider implements TtsProvider {
       // Clean transparent fallback to browser TTS when server credentials are not configured.
       await this.fallback.speak(res.text || text, options);
     } catch {
+      if (this.speechSeq !== seq) return;
       await this.fallback.speak(text, options);
     }
   }
 
   cancel(): void {
+    this.speechSeq += 1;
     if (this.audio) {
       try {
         this.audio.pause();

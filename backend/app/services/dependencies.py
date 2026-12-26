@@ -51,9 +51,10 @@ def edges(
     latest = _latest_in_window(updates, as_of, window_days)
     resolved: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
     ambiguous: dict[tuple[int, str], dict[str, Any]] = {}
+    matcher = people.PersonMatcher(names, aliases)
     for emp_id, u in latest.items():
         for item in list(u["blockers"]) + list(u["dependencies"]):
-            for m in people.resolve(item, names, emp_id, aliases):
+            for m in matcher.resolve(item, emp_id):
                 ev = {
                     "update_id": u["id"],
                     "employee": names[emp_id],

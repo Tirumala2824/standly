@@ -158,4 +158,42 @@ describe("@standly/voice VoiceController", () => {
     assert.equal(controller.getSnapshot().activeSttId, "server-stt");
     assert.equal(controller.getSnapshot().activeTtsId, "server-tts");
   });
+
+  it("decouples level updates from snapshot subscribers and ignores stale speech callbacks", () => {
+    const stt = makeMockStt("browser-stt");
+    const tts = makeMockTts("browser-tts");
+    const controller = new VoiceController({
+      initialState: "listening",
+      browserStt: stt,
+      browserTts: tts,
+      onFinalTranscript: () => {},
+    });
+
+    assert.equal(controller.getLevel(), 0.58);
+
+    let snapshotNotifications = 0;
+    let levelNotifications = 0;
+    controller.subscribe(() => {
+      snapshotNotifications += 1;
+    });
+    controller.subscribeLevel(() => {
+      levelNotifications += 1;
+    });
+
+    controller.setLevel(0.25);
+    controller.setLevel(0.75);
+    assert.equal(controller.getLevel(), 0.75);
+    assert.equal(levelNotifications, 2);
+    assert.equal(snapshotNotifications, 0);
+
+    let staleDoneFired = false;
+    controller.speak("First utterance", () => {
+      staleDoneFired = true;
+    });
+    controller.interrupt();
+    // Simulate a late onEnd callback from the interrupted utterance.
+    tts.finish();
+    assert.equal(staleDoneFired, false);
+    assert.equal(controller.getSnapshot().state, "idle");
+  });
 });

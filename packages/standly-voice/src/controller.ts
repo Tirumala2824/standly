@@ -22,9 +22,12 @@ export class VoiceController {
   private onFinalTranscript: (transcript: string) => void;
 
   private listeners = new Set<Listener>();
+  private levelListeners = new Set<Listener>();
   private stopMeterFn: (() => void) | null = null;
   private activeStt: SttProvider;
   private activeTts: TtsProvider;
+  private level: number;
+  private speechSeq = 0;
   private snapshot: VoiceSnapshot;
 
   constructor(options: VoiceControllerOptions) {
@@ -40,6 +43,7 @@ export class VoiceController {
     this.activeStt = this.resolveStt(mode);
     this.activeTts = this.resolveTts(mode);
     const initialState = options.initialState ?? "idle";
+    this.level = initialState === "listening" ? 0.58 : 0;
 
     this.snapshot = {
       state: initialState,
@@ -52,7 +56,7 @@ export class VoiceController {
       notice: null,
       error: null,
       interimTranscript: "",
-      level: initialState === "listening" ? 0.58 : 0,
+      level: this.level,
     };
   }
 
@@ -88,6 +92,15 @@ export class VoiceController {
 
   getSnapshot = (): VoiceSnapshot => this.snapshot;
 
+  subscribeLevel = (listener: Listener): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => {
+      this.levelListeners.delete(listener);
+    };
+  };
+
+  getLevel = (): number => this.level;
+
   private update(patch: Partial<VoiceSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const l of this.listeners) {
@@ -104,7 +117,12 @@ export class VoiceController {
   }
 
   setLevel(level: number): void {
-    this.update({ level: Math.max(0, Math.min(1, level)) });
+    const clamped = Math.max(0, Math.min(1, level));
+    if (this.level === clamped) return;
+    this.level = clamped;
+    for (const l of this.levelListeners) {
+      l();
+    }
   }
 
   setProviderMode(mode: VoiceProviderMode): void {
@@ -133,12 +151,11 @@ export class VoiceController {
       }
       this.stopMeterFn = null;
     }
-    if (this.snapshot.level !== 0) {
-      this.update({ level: 0 });
-    }
+    this.setLevel(0);
   }
 
   interrupt(): void {
+    this.speechSeq += 1;
     this.activeTts.cancel();
     this.activeStt.abort();
     this.stopMeter();
@@ -154,6 +171,7 @@ export class VoiceController {
   }
 
   async startListening(): Promise<void> {
+    this.speechSeq += 1;
     this.activeTts.cancel();
     this.update({
       state: "connecting",
@@ -262,10 +280,11 @@ export class VoiceController {
   }
 
   speak(text: string, onDone?: () => void): void {
+    this.speechSeq += 1;
+    const seq = this.speechSeq;
     this.activeTts.cancel();
     this.activeTts = this.resolveTts(this.snapshot.providerMode);
     this.update({
-      state: "speaking",
       activeTtsId: this.activeTts.id,
       notice: null,
       error: null,
@@ -273,15 +292,18 @@ export class VoiceController {
     void this.activeTts.speak(text, {
       lang: this.lang,
       onStart: () => {
+        if (this.speechSeq !== seq) return;
         this.update({ state: "speaking" });
       },
       onEnd: () => {
+        if (this.speechSeq !== seq) return;
         if (this.snapshot.state === "speaking") {
           this.update({ state: "idle" });
         }
         onDone?.();
       },
       onError: (err) => {
+        if (this.speechSeq !== seq) return;
         this.update({ state: "error", error: err, notice: err.message });
         onDone?.();
       },
@@ -291,5 +313,6 @@ export class VoiceController {
   dispose(): void {
     this.interrupt();
     this.listeners.clear();
+    this.levelListeners.clear();
   }
 }
