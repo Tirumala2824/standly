@@ -1112,7 +1112,7 @@ pub fn map_bolna_status(raw_status: &str) -> String {
         "in-progress" => "in_progress".to_string(),
         "no-answer" => "no_answer".to_string(),
         "completed" => "completed".to_string(),
-        "canceled" => "cancelled".to_string(),
+        "canceled" | "cancelled" | "stopped" => "cancelled".to_string(),
         other => other.to_string(),
     }
 }

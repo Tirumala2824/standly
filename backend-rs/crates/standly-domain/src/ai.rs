@@ -57,8 +57,16 @@ pub struct SkillMetadata {
     pub output_schema: HashMap<String, Value>,
     #[serde(default)]
     pub config_schema: HashMap<String, Value>,
+    #[serde(default = "default_required_permissions")]
+    pub required_permissions: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub timeout_seconds: Option<f64>,
+}
+
+fn default_required_permissions() -> Vec<String> {
+    vec!["skills:run".to_string()]
 }
 
 fn default_skill_category() -> String {

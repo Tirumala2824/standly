@@ -1,4 +1,4 @@
-﻿use axum::body::Body;
+use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -1798,38 +1798,32 @@ async fn test_voice_provider_live_call_sync_and_context_population() {
     let (app, state) = build_app(cfg).await.unwrap();
     let (cto_token, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
 
-    // Configure Bolna via database connector (no env vars set)
+    // Configure Bolna via database connector (no env vars set).
+    // Seed directly into SQLite so the local loopback mock URL does not trip the API SSRF guard.
     let db_wh_sec = "db-wh-sec-1";
-    let create_conn = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/connectors")
-                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "kind": "bolna",
-                        "name": "Primary Bolna",
-                        "enabled": true,
-                        "config": {
-                            "base_url": mock_base_url,
-                            "agent_id": "agent-standup-1",
-                            "from_number": "+911234567890"
-                        },
-                        "secrets": {
-                            "api_key": "bolna-key-1",
-                            "webhook_secret": db_wh_sec
-                        }
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(create_conn.status(), StatusCode::CREATED);
+    let mut bolna_secrets = std::collections::HashMap::new();
+    bolna_secrets.insert("api_key".to_string(), "bolna-key-1".to_string());
+    bolna_secrets.insert("webhook_secret".to_string(), db_wh_sec.to_string());
+    let enc_bolna = standly_api::connectors::crypto::encrypt_secrets(
+        &state.config.connector_encryption_key,
+        &bolna_secrets,
+    )
+    .unwrap();
+    let cfg_bolna = json!({
+        "base_url": mock_base_url,
+        "agent_id": "agent-standup-1",
+        "from_number": "+911234567890"
+    })
+    .to_string();
+    sqlx::query(
+        "INSERT INTO connectors (id, kind, name, enabled, team_id, scopes, allowed_roles, require_approval, config_json, secrets_encrypted)
+         VALUES ('conn-bolna-sync', 'bolna', 'Primary Bolna', 1, '', '[\"health_check\",\"dispatch\"]', '[]', 0, ?, ?)",
+    )
+    .bind(&cfg_bolna)
+    .bind(&enc_bolna)
+    .execute(&state.pool)
+    .await
+    .unwrap();
 
     // GET /api/voice/status reflects DB-configured Bolna connector
     let status_res = app
@@ -1848,7 +1842,7 @@ async fn test_voice_provider_live_call_sync_and_context_population() {
     assert_eq!(status_body["provider"], "bolna");
     assert_eq!(status_body["mode"], "live");
     assert_eq!(status_body["configured"], true);
-    assert_eq!(status_body["config_source"], "connector");
+    assert_eq!(status_body["configSource"], "connector");
 
     // Seed two employees + coordination records (promise, actions, teammate blocker update)
     let rahul_id: i64 = sqlx::query(

@@ -37,10 +37,10 @@ def _skill_to_mcp_tool(meta: Any) -> mcp_types.Tool:
         "inputSchema": input_schema,
         "annotations": mcp_types.ToolAnnotations(
             title=meta.name,
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=False,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
         ),
     }
     if meta.output_schema:
@@ -142,8 +142,8 @@ class SkillMcpAdapter:
         text_payload = json.dumps(output, ensure_ascii=False)
         return mcp_types.CallToolResult(
             content=[mcp_types.TextContent(type="text", text=text_payload)],
-            structuredContent=output,
-            isError=False,
+            structured_content=output,
+            is_error=False,
         )
 
     def cancel_request(self, request_id: str | int | None) -> bool:
@@ -206,13 +206,13 @@ class SkillMcpAdapter:
             client_proto = params.get("protocolVersion")
             negotiated = client_proto if isinstance(client_proto, str) and client_proto else SUPPORTED_PROTOCOL_VERSION
             init_result = mcp_types.InitializeResult(
-                protocolVersion=negotiated,
+                protocol_version=negotiated,
                 capabilities=mcp_types.ServerCapabilities(
-                    tools=mcp_types.ToolsCapability(listChanged=False),
-                    resources=mcp_types.ResourcesCapability(subscribe=False, listChanged=False),
-                    prompts=mcp_types.PromptsCapability(listChanged=False),
+                    tools=mcp_types.ToolsCapability(list_changed=False),
+                    resources=mcp_types.ResourcesCapability(subscribe=False, list_changed=False),
+                    prompts=mcp_types.PromptsCapability(list_changed=False),
                 ),
-                serverInfo=mcp_types.Implementation(
+                server_info=mcp_types.Implementation(
                     name=SERVER_NAME,
                     version=SERVER_VERSION,
                 ),
@@ -232,8 +232,8 @@ class SkillMcpAdapter:
             return self._ok_response(req_id, res.model_dump(by_alias=True, exclude_none=True)), active_session
 
         if method == "prompts/list":
-            res = mcp_types.ListPromptsResult(prompts=[])
-            return self._ok_response(req_id, res.model_dump(by_alias=True, exclude_none=True)), active_session
+            prompts_res = mcp_types.ListPromptsResult(prompts=[])
+            return self._ok_response(req_id, prompts_res.model_dump(by_alias=True, exclude_none=True)), active_session
 
         if method == "tools/call":
             tool_name = params.get("name")
