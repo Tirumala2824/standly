@@ -164,7 +164,7 @@ export default function VoiceDeck({
               aria-label="Voice provider mode"
               value={providerMode}
               onChange={(ev) => onProviderModeChange(ev.target.value as VoiceProviderMode)}
-              style={{ fontSize: 12, padding: "2px 6px" }}
+              style={{ fontSize: 12, padding: "4px 8px", minHeight: 28 }}
             >
               <option value="auto">Auto (Server + Browser fallback)</option>
               <option value="browser">Browser local</option>
@@ -176,6 +176,7 @@ export default function VoiceDeck({
               type="checkbox"
               checked={autoSpeak}
               onChange={(ev) => onAutoSpeakChange(ev.target.checked)}
+              style={{ width: 24, height: 24, minWidth: 24, minHeight: 24, margin: 0, cursor: "pointer" }}
             />
             <span>Spoken replies</span>
           </label>
