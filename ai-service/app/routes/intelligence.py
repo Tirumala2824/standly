@@ -32,7 +32,7 @@ def _get_registry(request: Request) -> SkillRegistry:
 
 
 @router.post("/redact", response_model=RedactResponse)
-def redact_text(body: RedactRequest) -> RedactResponse:
+async def redact_text(body: RedactRequest) -> RedactResponse:
     return RedactResponse(redacted=privacy.redact(body.text) or "")
 
 

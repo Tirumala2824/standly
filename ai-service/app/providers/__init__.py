@@ -6,6 +6,8 @@ from . import gemini as _gemini  # noqa: F401
 from . import openai as _openai  # noqa: F401
 from . import rules as _rules  # noqa: F401
 from .base import (
+    DEFAULT_HTTP_LIMITS,
+    AsyncLLMFn,
     ModelProvider,
     ProviderError,
     ProviderNotFoundError,
@@ -13,11 +15,20 @@ from .base import (
     build_llm_fn,
     build_system_prompt,
     build_user_prompt,
+    clear_shared_http_client,
+    create_http_client,
+    get_shared_http_client,
     register_provider,
     registry,
+    reset_request_http_client,
+    resolve_http_client,
+    set_request_http_client,
+    set_shared_http_client,
 )
 
 __all__ = [
+    "DEFAULT_HTTP_LIMITS",
+    "AsyncLLMFn",
     "ModelProvider",
     "ProviderError",
     "ProviderNotFoundError",
@@ -25,6 +36,13 @@ __all__ = [
     "build_llm_fn",
     "build_system_prompt",
     "build_user_prompt",
+    "clear_shared_http_client",
+    "create_http_client",
+    "get_shared_http_client",
     "register_provider",
     "registry",
+    "reset_request_http_client",
+    "resolve_http_client",
+    "set_request_http_client",
+    "set_shared_http_client",
 ]

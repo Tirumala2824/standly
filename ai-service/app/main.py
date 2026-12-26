@@ -13,6 +13,13 @@ from standly_extensions import plugin_registry
 
 from .config import load_settings, validate_production_config
 from .mcp_adapter import SkillMcpAdapter
+from .providers import (
+    clear_shared_http_client,
+    create_http_client,
+    reset_request_http_client,
+    set_request_http_client,
+    set_shared_http_client,
+)
 from .routes import intelligence, mcp, mcp_server, plugins, skills, voice
 from .skills import SkillRegistry, registry
 
@@ -31,24 +38,30 @@ def _plugins_loaded() -> int:
 
 def _make_lifespan(skill_registry: SkillRegistry):
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cfg = load_settings()
         validate_production_config(cfg)
-        skill_registry.configure(default_timeout_seconds=cfg.skill_timeout_seconds)
-        await skill_registry.startup()
-        plugin_registry.discover_builtins()
-        plugin_registry.initialize_all()
-        logging.getLogger("standly.ai").info(
-            "started mode=%s skills=%d plugins=%d",
-            cfg.mode,
-            len(skill_registry.list_metadata()),
-            _plugins_loaded(),
-        )
+        http_client = create_http_client(timeout=cfg.llm_timeout_seconds)
+        app.state.llm_http_client = http_client
+        set_shared_http_client(http_client)
         try:
+            skill_registry.configure(default_timeout_seconds=cfg.skill_timeout_seconds)
+            await skill_registry.startup()
+            plugin_registry.discover_builtins()
+            plugin_registry.initialize_all()
+            logging.getLogger("standly.ai").info(
+                "started mode=%s skills=%d plugins=%d",
+                cfg.mode,
+                len(skill_registry.list_metadata()),
+                _plugins_loaded(),
+            )
             yield
         finally:
             plugin_registry.shutdown_all()
             await skill_registry.shutdown()
+            clear_shared_http_client(http_client)
+            app.state.llm_http_client = None
+            await http_client.aclose()
             logging.getLogger("standly.ai").info("shutdown complete")
 
     return lifespan
@@ -64,12 +77,19 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
     )
     app.state.skill_registry = active_registry
     app.state.mcp_adapter = SkillMcpAdapter(active_registry)
+    app.state.llm_http_client = None
 
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
         req_id = request.headers.get("x-request-id") or str(uuid.uuid4())
         started = time.perf_counter()
-        response = await call_next(request)
+        app_http_client = getattr(request.app.state, "llm_http_client", None)
+        token = set_request_http_client(app_http_client) if app_http_client is not None else None
+        try:
+            response = await call_next(request)
+        finally:
+            if token is not None:
+                reset_request_http_client(token)
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         response.headers["X-Request-Id"] = req_id
         # Never log raw transcripts or internal tokens (CLAUDE.md rule 8).

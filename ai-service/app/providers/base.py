@@ -8,14 +8,93 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar, Token
 from typing import Protocol, runtime_checkable
+
+import httpx
 
 from ..config import Settings
 
 logger = logging.getLogger("standly.ai.providers")
 
 LLMFn = Callable[[str, str], str]
+AsyncLLMFn = Callable[[str, str], Awaitable[str]]
+
+DEFAULT_HTTP_LIMITS = httpx.Limits(
+    max_connections=100,
+    max_keepalive_connections=50,
+    keepalive_expiry=30.0,
+)
+
+_shared_http_client: httpx.AsyncClient | None = None
+_request_http_client: ContextVar[httpx.AsyncClient | None] = ContextVar(
+    "standly_llm_http_client", default=None
+)
+
+
+def create_http_client(
+    *,
+    timeout: float | None = None,
+    limits: httpx.Limits | None = None,
+) -> httpx.AsyncClient:
+    """Create a configured httpx.AsyncClient for outbound LLM provider calls."""
+    return httpx.AsyncClient(
+        limits=limits if limits is not None else DEFAULT_HTTP_LIMITS,
+        timeout=httpx.Timeout(timeout) if timeout is not None else httpx.Timeout(15.0),
+    )
+
+
+def set_shared_http_client(client: httpx.AsyncClient | None) -> None:
+    """Register or clear the process-wide lifespan-managed httpx.AsyncClient."""
+    global _shared_http_client
+    _shared_http_client = client
+
+
+def clear_shared_http_client(client: httpx.AsyncClient) -> None:
+    """Clear the process-wide shared client only if it still references `client`."""
+    global _shared_http_client
+    if _shared_http_client is client:
+        _shared_http_client = None
+
+
+def set_request_http_client(client: httpx.AsyncClient | None) -> Token[httpx.AsyncClient | None]:
+    """Bind a request-scoped httpx.AsyncClient to the current async task context."""
+    return _request_http_client.set(client)
+
+
+def reset_request_http_client(token: Token[httpx.AsyncClient | None]) -> None:
+    """Restore the previous request-scoped httpx.AsyncClient context."""
+    _request_http_client.reset(token)
+
+
+def get_shared_http_client() -> httpx.AsyncClient | None:
+    """Return the active request-scoped or lifespan-managed httpx.AsyncClient, if open."""
+    req_client = _request_http_client.get()
+    if req_client is not None and not req_client.is_closed:
+        return req_client
+    if _shared_http_client is not None and not _shared_http_client.is_closed:
+        return _shared_http_client
+    return None
+
+
+@asynccontextmanager
+async def resolve_http_client(
+    http_client: httpx.AsyncClient | None = None,
+    *,
+    timeout: float | None = None,
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Yield an explicit or shared lifespan AsyncClient, or a transient client if none is active."""
+    if http_client is not None and not http_client.is_closed:
+        yield http_client
+        return
+    shared = get_shared_http_client()
+    if shared is not None and not shared.is_closed:
+        yield shared
+        return
+    async with create_http_client(timeout=timeout) as transient:
+        yield transient
 
 _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL | re.IGNORECASE)
 
@@ -56,7 +135,7 @@ class ModelProvider(Protocol):
         """Unique provider identifier (e.g. 'rules', 'openai', 'gemini', 'anthropic')."""
         ...
 
-    def extract_json(
+    async def extract_json(
         self,
         transcript: str,
         employee_name: str,
@@ -64,6 +143,7 @@ class ModelProvider(Protocol):
         *,
         known_names: list[str] | None = None,
         today: str | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> str | None:
         """Return a JSON string conforming to ExtractedUpdate, or None to defer to rules."""
         ...
@@ -140,20 +220,22 @@ def build_llm_fn(
     known_names: list[str] | None = None,
     today: str | None = None,
     provider_registry: ProviderRegistry | None = None,
-) -> LLMFn | None:
-    """Resolve the configured provider into an extraction LLMFn, or None for deterministic rules."""
+    http_client: httpx.AsyncClient | None = None,
+) -> AsyncLLMFn | None:
+    """Resolve the configured provider into an async extraction LLMFn, or None for deterministic rules."""
     reg = provider_registry or registry
     provider = reg.resolve(settings)
     if provider.name == "rules":
         return None
 
-    def _invoke(redacted_transcript: str, employee_name: str) -> str:
-        result = provider.extract_json(
+    async def _invoke(redacted_transcript: str, employee_name: str) -> str:
+        result = await provider.extract_json(
             redacted_transcript,
             employee_name,
             settings,
             known_names=known_names,
             today=today,
+            http_client=http_client,
         )
         if result is None:
             raise ProviderError(f"{provider.name} deferred to rules")

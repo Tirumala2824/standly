@@ -9,6 +9,7 @@ from .base import (
     build_system_prompt,
     build_user_prompt,
     register_provider,
+    resolve_http_client,
     strip_json_fences,
 )
 
@@ -24,7 +25,7 @@ class AnthropicProvider:
     def name(self) -> str:
         return "anthropic"
 
-    def extract_json(
+    async def extract_json(
         self,
         transcript: str,
         employee_name: str,
@@ -32,6 +33,7 @@ class AnthropicProvider:
         *,
         known_names: list[str] | None = None,
         today: str | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> str:
         if not settings.llm_api_key:
             raise ProviderError("anthropic api key is not configured")
@@ -62,12 +64,15 @@ class AnthropicProvider:
         }
 
         try:
-            response = httpx.post(
-                url,
-                headers=headers,
-                json=payload,
-                timeout=settings.llm_timeout_seconds,
-            )
+            async with resolve_http_client(
+                http_client, timeout=settings.llm_timeout_seconds
+            ) as client:
+                response = await client.post(
+                    url,
+                    headers=headers,
+                    json=payload,
+                    timeout=settings.llm_timeout_seconds,
+                )
             response.raise_for_status()
             data = response.json()
         except httpx.TimeoutException as exc:
