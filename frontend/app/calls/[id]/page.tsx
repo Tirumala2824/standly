@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
 import ActionLink from "@/components/ActionLink";
 import CancelCallButton from "@/components/CancelCallButton";
+import RetryCallButton from "@/components/RetryCallButton";
 import { Tag, callTone } from "@/components/Tags";
 import TextCheckInForm from "@/components/TextCheckInForm";
 import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
@@ -12,6 +13,7 @@ import { getCookieHeader, getSessionFromBackend, requireSession } from "@/lib/au
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { SOURCE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
+import { getAppContext } from "@/lib/server";
 import type { CallDetail } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -45,6 +47,7 @@ const METHOD: Record<string, string> = {
 
 const TERMINAL_STATUSES = new Set(["completed", "failed", "no_answer", "busy", "no_response", "cancelled"]);
 const FALLBACK_STATUSES = new Set(["failed", "no_answer", "busy", "no_response", "cancelled", "dry_run"]);
+const RETRY_ELIGIBLE_STATUSES = new Set(["failed", "no_answer", "busy", "no_response"]);
 
 function Turns({ transcript }: { transcript: string }) {
   const turns = transcript.split("\n").filter((l) => l.trim());
@@ -82,8 +85,14 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
   if (!Number.isFinite(callId)) notFound();
 
   let call: CallDetail;
+  let today: string;
   try {
-    call = await getJSON<CallDetail>(`/api/calls/${callId}`, cookieHeader);
+    const [fetchedCall, appCtx] = await Promise.all([
+      getJSON<CallDetail>(`/api/calls/${callId}`, cookieHeader),
+      getAppContext(cookieHeader),
+    ]);
+    call = fetchedCall;
+    today = appCtx.today;
   } catch (err) {
     if (err instanceof ApiError && err.status === 403) {
       return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all" resource={`Call #${callId}`} />;
@@ -95,10 +104,14 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
   }
   const u = call.update;
   const own = call.employee_name.toLowerCase() === session.name.toLowerCase();
+  const canCall = hasPermission(session.permissions, "calls:initiate");
   const canCorrect = own || hasPermission(session.permissions, "commitments:verify");
-  const canCancel =
-    !TERMINAL_STATUSES.has(call.status) &&
-    (own || hasPermission(session.permissions, "calls:initiate"));
+  const canCancel = !TERMINAL_STATUSES.has(call.status) && (own || canCall);
+  const canRetry =
+    canCall &&
+    !u &&
+    call.call_date === today &&
+    RETRY_ELIGIBLE_STATUSES.has(call.status);
   const fallbackEligible = !u && FALLBACK_STATUSES.has(call.status);
 
   return (
@@ -123,9 +136,15 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
               : "Live call placed through Bolna."}
           </p>
         </div>
-        {canCancel ? (
+        {canCancel || canRetry ? (
           <div className="head-controls no-print">
-            <CancelCallButton callId={call.id} />
+            {canRetry ? (
+              <RetryCallButton
+                employeeId={call.employee_id}
+                employeeName={call.employee_name}
+              />
+            ) : null}
+            {canCancel ? <CancelCallButton callId={call.id} /> : null}
           </div>
         ) : null}
       </header>
@@ -184,6 +203,14 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
                   ? "This call was cancelled before a voice standup was recorded."
                   : "No update: nobody spoke, or the call did not complete."}
               </div>
+              {canRetry ? (
+                <div style={{ marginTop: 12 }}>
+                  <RetryCallButton
+                    employeeId={call.employee_id}
+                    employeeName={call.employee_name}
+                  />
+                </div>
+              ) : null}
               {fallbackEligible ? (
                 own ? (
                   <div style={{ marginTop: 12 }}>

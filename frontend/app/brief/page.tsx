@@ -62,7 +62,11 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
           <div><b>{conflicts.length}</b><span>dependency conflicts</span></div>
         </section>
         <p className="explain">
-          {s.calls_pending} pending · {s.calls_failed} missed · {s.not_called_yet} not called yet · {s.skipped_today} skipped today ·{" "}
+          <Link href={`/calls?status=pending&date=${date}`}>{s.calls_pending} pending</Link>
+          {" · "}
+          <Link href={`/calls?status=missed&date=${date}`}>{s.calls_failed} missed</Link>
+          {" · "}
+          {s.not_called_yet} not called yet · {s.skipped_today} skipped today ·{" "}
           {s.awaiting_verification} reported done awaiting verification
         </p>
 

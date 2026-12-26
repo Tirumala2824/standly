@@ -56,7 +56,7 @@ export default async function DashboardPage({ searchParams }: Props) {
   const recurring = report.insights.filter((i) => i.kind === "recurring_blocker");
   const proposed = actions.filter((a) => a.state === "proposed");
   const dayDates = [-2, -1, 0, 1].map((d) => shiftDate(today, d)).filter((d) => d <= today);
-  const hasData = s.updates_today > 0 || s.calls_pending > 0 || report.insights.length > 0;
+  const hasData = s.updates_today > 0 || s.calls_pending > 0 || s.calls_failed > 0 || report.insights.length > 0;
   const latestData = meta?.latest_update_date ?? undefined;
   const promises = graph.promises ?? [];
   const graphForTeam = team
@@ -135,7 +135,11 @@ export default async function DashboardPage({ searchParams }: Props) {
             <span style={{ width: pct(s.calls_failed, s.eligible_engineers), background: "var(--neg)" }} />
           </span>
           <span className="kpi-note">
-            {s.calls_pending} pending · {s.calls_failed} missed · {s.not_called_yet} not called · {s.skipped_today} skipped
+            <Link href={`/calls?status=pending&date=${date}`}>{s.calls_pending} pending</Link>
+            {" · "}
+            <Link href={`/calls?status=missed&date=${date}`}>{s.calls_failed} missed</Link>
+            {" · "}
+            {s.not_called_yet} not called · {s.skipped_today} skipped
           </span>
         </div>
         <div className="kpi" data-tone={s.needs_review ? "neg" : undefined}>

@@ -2852,3 +2852,156 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_daily_report_aggregates_pending_missed_and_completed_calls() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+    let (bearer, _, _, _) = login_as(&app, "cto@technova.example", "exec-cto").await;
+
+    let report_day = "2026-06-15";
+
+    // Pick eligible consented employees from the seeded DB (no skip_date on report_day).
+    let emp_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM employees WHERE consent = 1 AND (skip_date IS NULL OR skip_date != ?) ORDER BY id",
+    )
+    .bind(report_day)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap();
+    assert!(
+        emp_ids.len() >= 6,
+        "expected at least 6 eligible seeded employees, got {}",
+        emp_ids.len()
+    );
+
+    let emp_completed_after_fail = emp_ids[0];
+    let emp_pending_queued = emp_ids[1];
+    let emp_pending_retried = emp_ids[2];
+    let emp_missed_no_answer = emp_ids[3];
+    let emp_missed_cancelled = emp_ids[4];
+
+    // 1. Failed call followed by a completed daily update -> counts ONLY in calls_completed.
+    sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'agg-fail-then-done', 'failed', 'simulated', ?)",
+    )
+    .bind(emp_completed_after_fail)
+    .bind(report_day)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, yesterday_update, today_plan, blockers, dependencies)
+         VALUES (?, ?, 'Finished migration', 'Shipping tests', '[]', '[]')",
+    )
+    .bind(emp_completed_after_fail)
+    .bind(report_day)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // 2. Pending call (queued) -> calls_pending.
+    sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'agg-queued', 'queued', 'live', ?)",
+    )
+    .bind(emp_pending_queued)
+    .bind(report_day)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // 3. Earlier failed call superseded by a later dry_run retry -> latest call is pending.
+    sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'agg-fail-first', 'failed', 'simulated', ?)",
+    )
+    .bind(emp_pending_retried)
+    .bind(report_day)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'agg-retry-second', 'dry_run', 'simulated', ?)",
+    )
+    .bind(emp_pending_retried)
+    .bind(report_day)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // 4. Missed call (no_answer) -> calls_failed.
+    sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'agg-no-answer', 'no_answer', 'live', ?)",
+    )
+    .bind(emp_missed_no_answer)
+    .bind(report_day)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // 5. Missed call (cancelled) -> calls_failed.
+    sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'agg-cancelled', 'cancelled', 'simulated', ?)",
+    )
+    .bind(emp_missed_cancelled)
+    .bind(report_day)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/reports/daily?date={report_day}"))
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    let summary = &body["summary"];
+
+    let eligible = summary["eligible_engineers"].as_u64().unwrap();
+    let completed = summary["calls_completed"].as_u64().unwrap();
+    let pending = summary["calls_pending"].as_u64().unwrap();
+    let failed = summary["calls_failed"].as_u64().unwrap();
+    let not_called = summary["not_called_yet"].as_u64().unwrap();
+
+    assert_eq!(completed, 1, "completed-after-fail should count once");
+    assert_eq!(pending, 2, "queued + retried dry_run should be pending");
+    assert_eq!(failed, 2, "no_answer + cancelled should be missed/failed");
+    assert_eq!(
+        completed + pending + failed + not_called,
+        eligible,
+        "four buckets must cleanly partition eligible_engineers"
+    );
+
+    let not_called_ids: Vec<i64> = body["not_called_yet"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["employee_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(not_called_ids.len() as u64, not_called);
+    for excluded in [
+        emp_completed_after_fail,
+        emp_pending_queued,
+        emp_pending_retried,
+        emp_missed_no_answer,
+        emp_missed_cancelled,
+    ] {
+        assert!(
+            !not_called_ids.contains(&excluded),
+            "employee {excluded} should not appear in not_called_yet"
+        );
+    }
+}
