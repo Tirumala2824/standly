@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from pydantic import ValidationError
 
 from ..providers.base import ProviderError
-from ..schemas import ExtractedUpdate
+from ..schemas import CommitmentStatus, ExtractedUpdate
 from . import people
 from .text import dedupe
 
@@ -120,7 +120,7 @@ def extract_rules(
     parts = sentences(text)
     names, speaker = _people(known_names, employee_name, roster)
 
-    status = "unknown"
+    status: CommitmentStatus = "unknown"
     if any(NOT_DONE.search(s) for s in parts):
         status = "not_completed"
     elif any(PARTIAL.search(s) for s in parts):
