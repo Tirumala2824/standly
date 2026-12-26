@@ -143,7 +143,7 @@ async fn simulate_call(
     let (emp_name, roster) =
         standly_storage::webhooks::load_employee_and_roster(&state.pool, body.employee_id).await?;
 
-    let extracted = state
+    let extracted = match state
         .ai
         .extract_standup(&ExtractRequest {
             transcript: redacted.clone(),
@@ -155,7 +155,19 @@ async fn simulate_call(
             today: Some(today.clone()),
         })
         .await
-        .ok();
+    {
+        Ok(resp) => Some(resp),
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/demo/simulate-call",
+                skill = "standup-extraction",
+                call_id = call_id,
+                error = %err,
+                "ai-service standup extraction failed; falling back to redacted transcript"
+            );
+            None
+        }
+    };
 
     let update_id = standly_storage::webhooks::insert_update_from_extraction(
         &state.pool,

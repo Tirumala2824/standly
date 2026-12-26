@@ -167,7 +167,7 @@ async fn bolna_webhook(
         .and_then(|v| v.as_object())
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
 
-    let extracted = state
+    let extracted = match state
         .ai
         .extract_standup(&ExtractRequest {
             transcript: redacted.as_deref().unwrap_or("").to_string(),
@@ -179,7 +179,19 @@ async fn bolna_webhook(
             today: Some(call_date.clone()),
         })
         .await
-        .ok();
+    {
+        Ok(resp) => Some(resp),
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/webhooks/bolna",
+                skill = "standup-extraction",
+                call_id = call.id,
+                error = %err,
+                "ai-service standup extraction failed; falling back to redacted transcript"
+            );
+            None
+        }
+    };
 
     standly_storage::webhooks::insert_update_from_extraction(
         &state.pool,

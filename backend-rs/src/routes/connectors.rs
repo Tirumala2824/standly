@@ -51,7 +51,18 @@ async fn load_connector_row(
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
-    let secrets = decrypt_secrets(&state.config.session_secret, &enc_s).unwrap_or_default();
+    let secrets = match decrypt_secrets(&state.config.session_secret, &enc_s) {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::error!(
+                route = "/api/connectors",
+                connector_id = %id,
+                error = %err,
+                "failed to decrypt connector secrets; returning empty secrets"
+            );
+            HashMap::new()
+        }
+    };
     let masked = mask_secrets(&secrets);
     let last_test_ok: Option<i64> = r.get("last_test_ok");
     let view = ConnectorView {

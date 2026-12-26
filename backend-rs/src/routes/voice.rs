@@ -79,7 +79,7 @@ async fn voice_query(
         serde_json::to_value(&commits).unwrap_or(Value::Array(vec![])),
     );
 
-    if let Ok(res) = state
+    match state
         .ai
         .execute_skill(
             "ask-standly",
@@ -90,10 +90,21 @@ async fn voice_query(
         )
         .await
     {
-        if let Ok(reply) =
-            serde_json::from_value::<AgentReply>(Value::Object(res.output.into_iter().collect()))
-        {
-            return Ok(Json(reply));
+        Ok(res) => {
+            if let Ok(reply) = serde_json::from_value::<AgentReply>(Value::Object(
+                res.output.into_iter().collect(),
+            )) {
+                return Ok(Json(reply));
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/voice/query",
+                skill = "ask-standly",
+                date = %day,
+                error = %err,
+                "ai-service skill execution failed; returning fallback voice query response"
+            );
         }
     }
 

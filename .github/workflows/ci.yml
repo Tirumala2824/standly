@@ -40,7 +40,10 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: ai-service/pyproject.toml
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev]" ruff mypy pip-audit
+      - run: pip-audit -r requirements.txt
+      - run: ruff check app
+      - run: mypy --ignore-missing-imports app
       - run: pytest -q
 
   contracts:
