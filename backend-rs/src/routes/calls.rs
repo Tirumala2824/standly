@@ -101,7 +101,12 @@ async fn initiate(
         .into());
     }
 
-    let context = standly_storage::calls::build_call_context(&state.pool, body.employee_id).await?;
+    let (context, action_ids) = standly_storage::calls::build_call_context_with_actions(
+        &state.pool,
+        body.employee_id,
+        &today,
+    )
+    .await?;
     let phone: String = emp.get("phone");
     let resolved = resolve_active_voice_provider(&state).await;
     let init_res = resolved
@@ -126,6 +131,15 @@ async fn initiate(
     .await?;
 
     let call_id = res.last_insert_rowid();
+    for action_id in action_ids {
+        let _ = sqlx::query(
+            "UPDATE actions SET state = 'delivered', delivered_call_id = ? WHERE id = ? AND state = 'approved'",
+        )
+        .bind(call_id)
+        .bind(action_id)
+        .execute(&state.pool)
+        .await;
+    }
     let cid_str = call_id.to_string();
     audit_log(
         &state.pool,
@@ -330,7 +344,10 @@ async fn context_preview(
     if !dir.allowed_backend_ids.contains(&employee_id) {
         return Err(AppError::NotFound("employee not found".into()).into());
     }
-    let user_data = standly_storage::calls::build_call_context(&state.pool, employee_id).await?;
+    let today = state.config.today_ist();
+    let (user_data, _) =
+        standly_storage::calls::build_call_context_with_actions(&state.pool, employee_id, &today)
+            .await?;
     let resolved = resolve_active_voice_provider(&state).await;
     Ok(Json(CallContextPreviewResponse {
         as_of: state.config.today_ist(),
