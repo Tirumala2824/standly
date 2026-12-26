@@ -5,6 +5,7 @@ import DependencyGraph from "@/components/DependencyGraph";
 import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import OpsRefreshHeader from "@/components/OpsRefreshHeader";
 import { Tag, severityTone } from "@/components/Tags";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
@@ -49,6 +50,7 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
   const recurring = insights.filter((i) => i.kind === "recurring_blocker");
   const ambiguous = insights.filter((i) => i.kind === "ambiguous_dependency");
   const newToday = dayUpdates.filter((u) => u.blockers.length > 0);
+  const renderedAt = new Date().toISOString();
 
   return (
     <>
@@ -63,6 +65,8 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
           </p>
         </div>
       </header>
+
+      <OpsRefreshHeader initialUpdatedAt={renderedAt} route="/dependencies" />
 
       <section className="panel" aria-labelledby="map-h">
         <div className="panel-head">
