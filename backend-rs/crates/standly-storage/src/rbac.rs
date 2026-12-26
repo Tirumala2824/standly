@@ -191,6 +191,100 @@ pub async fn resolve_role(pool: &SqlitePool, role_id: &str) -> AppResult<Option<
     Ok(resolve_from_map(&map, role_id))
 }
 
+fn scope_rank(scope: &str) -> Option<u8> {
+    match scope {
+        "self" => Some(1),
+        "team" => Some(2),
+        "all" => Some(3),
+        _ => None,
+    }
+}
+
+pub fn check_role_domination(actor: &AuthUser, target: &ResolvedRole) -> AppResult<()> {
+    let is_top_tier_superadmin = actor.role.id == "c_level"
+        && actor.role.tier >= 100
+        && actor.has_permission("roles:manage")
+        && actor.has_permission("accounts:manage");
+
+    let tier_ok = if is_top_tier_superadmin {
+        actor.role.tier >= target.tier
+    } else {
+        actor.role.tier > target.tier
+    };
+    if !tier_ok {
+        return Err(AppError::Forbidden(format!(
+            "Forbidden: role \"{}\" (tier {}) cannot manage role \"{}\" (tier {})",
+            actor.role.label, actor.role.tier, target.label, target.tier
+        )));
+    }
+
+    let actor_perms: HashSet<&str> = actor
+        .role
+        .effective_permissions
+        .iter()
+        .map(String::as_str)
+        .collect();
+    if let Some(missing_perm) = target
+        .effective_permissions
+        .iter()
+        .find(|perm| !actor_perms.contains(perm.as_str()))
+    {
+        return Err(AppError::Forbidden(format!(
+            "Forbidden: role \"{}\" cannot manage role \"{}\" without permission \"{}\"",
+            actor.role.label, target.label, missing_perm
+        )));
+    }
+
+    let scope_ok = match (scope_rank(&actor.role.scope), scope_rank(&target.scope)) {
+        (Some(actor_rank), Some(target_rank)) => actor_rank >= target_rank,
+        _ => false,
+    };
+    if !scope_ok {
+        return Err(AppError::Forbidden(format!(
+            "Forbidden: role \"{}\" (scope \"{}\") cannot manage role \"{}\" (scope \"{}\")",
+            actor.role.label, actor.role.scope, target.label, target.scope
+        )));
+    }
+
+    let actor_sees_all = actor
+        .role
+        .effective_visible_role_ids
+        .iter()
+        .any(|id| id == "*");
+    if !actor_sees_all {
+        let actor_visible: HashSet<&str> = actor
+            .role
+            .effective_visible_role_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        if target
+            .effective_visible_role_ids
+            .iter()
+            .any(|id| id == "*" || !actor_visible.contains(id.as_str()))
+        {
+            return Err(AppError::Forbidden(format!(
+                "Forbidden: role \"{}\" cannot manage role \"{}\" with broader role visibility",
+                actor.role.label, target.label
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+pub async fn require_can_manage_role(
+    pool: &SqlitePool,
+    actor: &AuthUser,
+    target_role_id: &str,
+) -> AppResult<ResolvedRole> {
+    let target = resolve_role(pool, target_role_id).await?.ok_or_else(|| {
+        AppError::Unprocessable(format!("Role '{target_role_id}' does not exist"))
+    })?;
+    check_role_domination(actor, &target)?;
+    Ok(target)
+}
+
 pub async fn resolve_all_roles(pool: &SqlitePool) -> AppResult<Vec<ResolvedRole>> {
     let map = load_raw_roles(pool).await?;
     let mut out: Vec<ResolvedRole> = map
@@ -340,4 +434,146 @@ pub async fn delete_role(
     )
     .await;
     resolve_all_roles(pool).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_role(
+        id: &str,
+        tier: i64,
+        scope: &str,
+        effective_permissions: &[&str],
+        effective_visible_role_ids: &[&str],
+    ) -> ResolvedRole {
+        ResolvedRole {
+            id: id.into(),
+            label: id.into(),
+            group: "custom".into(),
+            tier,
+            inherits: vec![],
+            scope: scope.into(),
+            visible_role_ids: effective_visible_role_ids
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            tone: "#c8ff3e".into(),
+            permissions: effective_permissions
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            effective_permissions: effective_permissions
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            effective_visible_role_ids: effective_visible_role_ids
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+        }
+    }
+
+    fn make_user(role: ResolvedRole) -> AuthUser {
+        AuthUser {
+            session_id: "sess-1".into(),
+            account_id: "acc-1".into(),
+            email: "actor@example.com".into(),
+            name: "Actor".into(),
+            title: "Admin".into(),
+            team: "Platform".into(),
+            role,
+        }
+    }
+
+    #[test]
+    fn domination_allows_lower_tier_subset() {
+        let actor = make_user(make_role(
+            "acct_subadmin",
+            50,
+            "team",
+            &["dashboard:view", "brief:read", "accounts:manage"],
+            &["acct_subadmin", "team"],
+        ));
+        let target = make_role(
+            "team",
+            20,
+            "self",
+            &["dashboard:view", "brief:read"],
+            &["team"],
+        );
+        assert!(check_role_domination(&actor, &target).is_ok());
+    }
+
+    #[test]
+    fn domination_blocks_non_top_tier_peer_and_higher_tier() {
+        let actor = make_user(make_role(
+            "acct_subadmin",
+            50,
+            "all",
+            &["dashboard:view", "accounts:manage"],
+            &["*"],
+        ));
+        let peer = make_role("peer_admin", 50, "self", &["dashboard:view"], &["team"]);
+        let higher = make_role("vp", 90, "all", &["dashboard:view"], &["*"]);
+        assert!(matches!(
+            check_role_domination(&actor, &peer),
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            check_role_domination(&actor, &higher),
+            Err(AppError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn domination_allows_c_level_peer_and_lower_tier() {
+        let c_level = make_role(
+            "c_level",
+            100,
+            "all",
+            &["dashboard:view", "accounts:manage", "roles:manage"],
+            &["*"],
+        );
+        let actor = make_user(c_level.clone());
+        assert!(check_role_domination(&actor, &c_level).is_ok());
+    }
+
+    #[test]
+    fn domination_blocks_unowned_permissions_scope_and_visibility() {
+        let actor = make_user(make_role(
+            "acct_subadmin",
+            50,
+            "team",
+            &["dashboard:view", "accounts:manage"],
+            &["acct_subadmin", "team"],
+        ));
+        let extra_perm = make_role(
+            "team_plus",
+            20,
+            "self",
+            &["dashboard:view", "calls:initiate"],
+            &["team"],
+        );
+        let broader_scope = make_role("org_viewer", 20, "all", &["dashboard:view"], &["team"]);
+        let broader_vis = make_role("wide_vis", 20, "self", &["dashboard:view"], &["*"]);
+        let unknown_scope = make_role("weird", 20, "global", &["dashboard:view"], &["team"]);
+
+        assert!(matches!(
+            check_role_domination(&actor, &extra_perm),
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            check_role_domination(&actor, &broader_scope),
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            check_role_domination(&actor, &broader_vis),
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            check_role_domination(&actor, &unknown_scope),
+            Err(AppError::Forbidden(_))
+        ));
+    }
 }

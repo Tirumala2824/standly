@@ -5,7 +5,7 @@ use standly_domain::{
 };
 use uuid::Uuid;
 
-use crate::{db::audit_log, map_sqlx_err, password, sessions};
+use crate::{db::audit_log, map_sqlx_err, password, rbac, sessions};
 
 fn require_account_admin(user: &AuthUser) -> AppResult<()> {
     if user.has_permission("accounts:manage") || user.has_permission("roles:manage") {
@@ -89,17 +89,7 @@ pub async fn create_account(
             "passcode must be at least 8 characters".into(),
         ));
     }
-    let role_exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM roles WHERE id = ?")
-        .bind(&body.role_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(map_sqlx_err)?;
-    if role_exists.is_none() {
-        return Err(AppError::Unprocessable(format!(
-            "Role '{}' does not exist",
-            body.role_id
-        )));
-    }
+    rbac::require_can_manage_role(pool, user, &body.role_id).await?;
 
     let id = format!("acc-{}", &Uuid::new_v4().to_string()[..8]);
     let hash = password::hash_passcode(passcode)
@@ -142,6 +132,23 @@ pub async fn update_account(
     require_account_admin(user)?;
     let existing = fetch_account(pool, account_id).await?;
 
+    if account_id == user.account_id {
+        if let Some(ref rid) = body.role_id {
+            if rid != &existing.role_id {
+                return Err(AppError::Forbidden(
+                    "Forbidden: you cannot change your own role".into(),
+                ));
+            }
+        }
+    }
+
+    rbac::require_can_manage_role(pool, user, &existing.role_id).await?;
+    if let Some(ref rid) = body.role_id {
+        if rid != &existing.role_id {
+            rbac::require_can_manage_role(pool, user, rid).await?;
+        }
+    }
+
     let new_name = body
         .name
         .as_deref()
@@ -161,19 +168,6 @@ pub async fn update_account(
         .unwrap_or(&existing.team);
     let new_role = body.role_id.as_deref().unwrap_or(&existing.role_id);
     let new_active = body.active.unwrap_or(existing.active);
-
-    if let Some(ref rid) = body.role_id {
-        let role_exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM roles WHERE id = ?")
-            .bind(rid)
-            .fetch_optional(pool)
-            .await
-            .map_err(map_sqlx_err)?;
-        if role_exists.is_none() {
-            return Err(AppError::Unprocessable(format!(
-                "Role '{rid}' does not exist"
-            )));
-        }
-    }
 
     if !new_active && account_id == user.account_id {
         return Err(AppError::Conflict(
@@ -224,7 +218,8 @@ pub async fn deactivate_account(
             "You cannot deactivate your own active account".into(),
         ));
     }
-    let _ = fetch_account(pool, account_id).await?;
+    let existing = fetch_account(pool, account_id).await?;
+    rbac::require_can_manage_role(pool, user, &existing.role_id).await?;
     sqlx::query("UPDATE auth_accounts SET active = 0, updated_at = datetime('now') WHERE id = ?")
         .bind(account_id)
         .execute(pool)
@@ -253,7 +248,8 @@ pub async fn reset_passcode(
     new_passcode: &str,
 ) -> AppResult<ResetPasscodeResponse> {
     require_account_admin(user)?;
-    let _ = fetch_account(pool, account_id).await?;
+    let existing = fetch_account(pool, account_id).await?;
+    rbac::require_can_manage_role(pool, user, &existing.role_id).await?;
     let new_pw = new_passcode.trim();
     if new_pw.len() < 8 {
         return Err(AppError::Unprocessable(
