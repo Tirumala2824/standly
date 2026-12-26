@@ -102,6 +102,19 @@ export default function TeamRoster({
       <section className="panel">
         <DataTableContainer
           label="Team roster"
+          isEmpty={filtered.length === 0}
+          statusAnnouncement={`Showing ${filtered.length} of ${users.length} people.`}
+          emptyState={{
+            title: "No directory records match these filters",
+            description: "Clear the role, team, or search filters to show all visible records.",
+            resetLabel: "Reset filters",
+            hideReset: roleFilter === "all" && teamFilter === "all" && query.trim() === "",
+            onReset: () => {
+              setRoleFilter("all");
+              setTeamFilter("all");
+              setQuery("");
+            },
+          }}
           columns={[
             { label: "Name" },
             { label: "Role" },

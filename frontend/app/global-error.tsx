@@ -23,21 +23,21 @@ export default function GlobalError({
                 <span />
                 <span />
               </span>
-              <span className="brand-word">Standly</span>
+              <span className="brand-word">Verdo</span>
             </a>
           </div>
         </header>
         <main className="shell">
-          <section className="hero-panel" role="alert" aria-label="Application error">
+          <section className="hero-panel verdo-error-panel" role="alert" aria-live="assertive" aria-atomic="true" aria-label="Application error">
             <div className="context-tags">
               <span className="tag" data-tone="neg">
-                Service issue
+                Workspace error
               </span>
               {error.digest ? <span className="tag">Ref {error.digest}</span> : null}
             </div>
-            <h1>Standly could not finish loading</h1>
+            <h1>Verdo could not finish loading</h1>
             <p>
-              Something unexpected interrupted the page. Try reloading the view or return to the morning brief.
+              An unexpected error interrupted the carbon desk shell. Reload this view or return to the Verdo overview.
             </p>
             <div className="hero-actions form-actions">
               <button type="button" className="btn-ink" onClick={() => reset()}>
@@ -45,7 +45,7 @@ export default function GlobalError({
               </button>
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
               <a href="/" className="back-pill">
-                ← Back to the brief
+                ← Back to Verdo overview
               </a>
             </div>
           </section>
