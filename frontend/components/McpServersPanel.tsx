@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { McpPolicyInfo, McpServerView, McpToolView } from "@/lib/types";
+import StatusMessage from "./StatusMessage";
 import { Tag } from "./Tags";
 
 export default function McpServersPanel({
@@ -185,11 +186,10 @@ export default function McpServersPanel({
 
   return (
     <div className="stack-lg">
-      {msg ? (
-        <div role="status" aria-live="polite" className={msg.kind === "err" ? "callout-warn" : "callout-dashed"}>
-          {msg.text}
-        </div>
-      ) : null}
+      <StatusMessage
+        message={msg}
+        className={msg?.kind === "err" ? "callout-warn" : "callout-dashed"}
+      />
 
       <section className="panel">
         <div className="panel-head">

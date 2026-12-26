@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PluginExecuteResult, PluginManifest } from "@/lib/types";
+import StatusMessage from "./StatusMessage";
 import { Tag } from "./Tags";
 
 const SAMPLE_PLUGIN_INPUTS: Record<string, string> = {
@@ -232,24 +233,34 @@ export default function PluginsPanel({
             </div>
           </form>
 
-          {err ? <div className="callout-warn" role="alert">{err}</div> : null}
+          <StatusMessage
+            message={err ? { kind: "err", text: err } : null}
+            className="callout-warn"
+          />
 
-          {result?.approval_required && result.approval_proposal ? (
-            <div className="callout-warn" role="status">
-              <p style={{ margin: "0 0 8px" }}>
-                <strong>Human approval required:</strong> {result.approval_proposal.summary}
-              </p>
-              <p style={{ margin: "0 0 10px", fontSize: 13 }}>{result.approval_proposal.reason}</p>
-              <button
-                type="button"
-                className="btn-ink"
-                disabled={running}
-                onClick={() => void runPlugin(true)}
-              >
-                Approve &amp; execute as signed-in lead
-              </button>
-            </div>
-          ) : null}
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={result?.approval_required && result.approval_proposal ? undefined : "sr-only"}
+          >
+            {result?.approval_required && result.approval_proposal ? (
+              <div className="callout-warn">
+                <p style={{ margin: "0 0 8px" }}>
+                  <strong>Human approval required:</strong> {result.approval_proposal.summary}
+                </p>
+                <p style={{ margin: "0 0 10px", fontSize: 13 }}>{result.approval_proposal.reason}</p>
+                <button
+                  type="button"
+                  className="btn-ink"
+                  disabled={running}
+                  onClick={() => void runPlugin(true)}
+                >
+                  Approve &amp; execute as signed-in lead
+                </button>
+              </div>
+            ) : null}
+          </div>
 
           {result && !result.approval_required ? (
             <div className="callout-dashed">

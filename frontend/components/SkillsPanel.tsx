@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { SkillMetadata, SkillRunResult } from "@/lib/types";
+import StatusMessage from "./StatusMessage";
 import { Tag } from "./Tags";
 
 const DEFAULT_SAMPLE_INPUTS: Record<string, string> = {
@@ -345,11 +346,10 @@ export default function SkillsPanel({
             </div>
           </form>
 
-          {err ? (
-            <div className="callout-warn" role="alert">
-              {err}
-            </div>
-          ) : null}
+          <StatusMessage
+            message={err ? { kind: "err", text: err } : null}
+            className="callout-warn"
+          />
           {result ? (
             <div className="callout-dashed">
               <div style={{ marginBottom: 8 }}>
