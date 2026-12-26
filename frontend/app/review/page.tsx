@@ -3,6 +3,7 @@ import ActionQueue from "@/components/ActionQueue";
 import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import InsightCard from "@/components/InsightCard";
+import MetricStrip from "@/components/MetricStrip";
 import ModeBanner from "@/components/ModeBanner";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
@@ -48,7 +49,10 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const counts = new Map<string, number>();
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
+  const proposed = actions.filter((a) => a.state === "proposed");
   const decided = actions.filter((a) => a.state !== "proposed");
+  const openCount = counts.get("open") ?? 0;
+  const clarificationCount = counts.get("clarification_requested") ?? 0;
 
   return (
     <>
@@ -63,6 +67,44 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           </p>
         </div>
       </header>
+
+      <MetricStrip
+        label="Review queue in numbers"
+        items={[
+          {
+            id: "open-insights",
+            label: "Open insights",
+            value: openCount,
+            tone: openCount > 0 ? "neg" : "pos",
+            note: `${insights.length} total insights for ${formatDayMonth(date)}`,
+            href: `/review?date=${date}&state=open`,
+          },
+          {
+            id: "clarification-requested",
+            label: "Clarification requested",
+            value: clarificationCount,
+            tone: clarificationCount > 0 ? "warn" : "pos",
+            note: "waiting on engineer follow-up",
+            href: `/review?date=${date}&state=clarification_requested`,
+          },
+          {
+            id: "approval-queue",
+            label: "Approval queue",
+            value: proposed.length,
+            tone: proposed.length > 0 ? "warn" : "pos",
+            note: "proposed actions awaiting decision",
+            href: "#review-approval-h",
+          },
+          {
+            id: "decided-actions",
+            label: "Decided actions",
+            value: decided.length,
+            tone: decided.length > 0 || proposed.length === 0 ? "pos" : "warn",
+            note: `of ${actions.length} total recorded actions`,
+            href: "#review-decided-h",
+          },
+        ]}
+      />
 
       <FilterLinkTabs
         label="Filter by decision"
@@ -91,16 +133,16 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           )}
         </section>
         <div className="dash-col">
-          <section className="panel">
+          <section className="panel" aria-labelledby="review-approval-h">
             <div className="panel-head">
-              <h2>Approval queue</h2>
-              <span className="count">{actions.filter((a) => a.state === "proposed").length} proposed</span>
+              <h2 id="review-approval-h">Approval queue</h2>
+              <span className="count">{proposed.length} proposed</span>
             </div>
-            <ActionQueue actions={actions.filter((a) => a.state === "proposed")} canDecide={canReview} date={date} />
+            <ActionQueue actions={proposed} canDecide={canReview} date={date} />
           </section>
-          <section className="panel">
+          <section className="panel" aria-labelledby="review-decided-h">
             <div className="panel-head">
-              <h2>Decided</h2>
+              <h2 id="review-decided-h">Decided</h2>
               <span className="count">{decided.length}</span>
             </div>
             <ActionQueue actions={decided.slice(0, 8)} canDecide={false} date={date} />

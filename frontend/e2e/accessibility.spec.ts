@@ -1032,5 +1032,57 @@ test.describe("table semantics and heading hierarchy", () => {
     await page.goto("/me");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
+
+  test("shared MetricStrip renders threshold tones, non-color status cues, and focus-visible links on /, /calls, and /review", async ({
+    page,
+  }) => {
+    const routes = [
+      { path: "/", expectedCount: 6, regionName: "Today in numbers" },
+      { path: "/calls", expectedCount: 4, regionName: "Calls in numbers" },
+      { path: "/review", expectedCount: 4, regionName: "Review queue in numbers" },
+    ];
+
+    for (const { path, expectedCount, regionName } of routes) {
+      await page.goto(path);
+      const strip = page.locator("section.kpi-strip");
+      await expect(strip).toBeVisible();
+      await expect(strip).toHaveAttribute("aria-label", regionName);
+
+      const tiles = strip.locator(".kpi");
+      await expect(tiles).toHaveCount(expectedCount);
+
+      for (let i = 0; i < expectedCount; i++) {
+        const tile = tiles.nth(i);
+        const tone = await tile.getAttribute("data-tone");
+        expect(["pos", "warn", "neg"]).toContain(tone);
+        const expectedCue = tone === "neg" ? "Action" : tone === "warn" ? "Watch" : "OK";
+        await expect(tile.locator(".kpi-status")).toHaveText(expectedCue);
+        await expect(tile.locator(".kpi-status-icon")).toHaveAttribute("aria-hidden", "true");
+      }
+
+      const firstLink = strip.locator("a.kpi-link").first();
+      await expect(firstLink).toBeVisible();
+      const box = await firstLink.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(24);
+      expect(box!.height).toBeGreaterThanOrEqual(24);
+
+      await firstLink.focus();
+      await page.keyboard.press("Tab");
+      const secondLink = strip.locator("a.kpi-link").nth(1);
+      await expect(secondLink).toBeFocused();
+      const outline = await secondLink.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return {
+          outlineStyle: style.outlineStyle,
+          outlineWidth: style.outlineWidth,
+          outlineOffset: style.outlineOffset,
+        };
+      });
+      expect(outline.outlineStyle).toBe("solid");
+      expect(outline.outlineWidth).toBe("2px");
+      expect(outline.outlineOffset).toBe("2px");
+    }
+  });
 });
 
