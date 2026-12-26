@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS updates (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_updates_emp_date ON updates(employee_id, update_date);
+CREATE INDEX IF NOT EXISTS idx_updates_emp_date_id_desc ON updates(employee_id, update_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_updates_date_emp ON updates(update_date, employee_id);
+CREATE INDEX IF NOT EXISTS idx_updates_blockers_emp_date ON updates(employee_id, update_date, id) WHERE blockers != '[]';
 
 CREATE TABLE IF NOT EXISTS commitments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,6 +80,7 @@ CREATE TABLE IF NOT EXISTS commitments (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_commitments_employee_id ON commitments(employee_id, id);
 
 CREATE TABLE IF NOT EXISTS commitment_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

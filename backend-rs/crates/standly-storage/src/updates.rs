@@ -289,6 +289,162 @@ pub async fn update_corrections(
         .collect())
 }
 
+pub async fn list_employee_names(pool: &SqlitePool) -> AppResult<HashMap<String, Value>> {
+    let rows: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM employees")
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name)| (id.to_string(), serde_json::json!(name)))
+        .collect())
+}
+
+/// Returns only each employee's latest update within `[as_of - window_days, as_of]`
+/// using a SQLite window query, avoiding scanning full historical `updates`.
+pub async fn list_latest_updates_for_dependencies(
+    pool: &SqlitePool,
+    as_of: &str,
+    window_days: i64,
+) -> AppResult<Vec<Value>> {
+    let cutoff = chrono::NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
+        .ok()
+        .map(|d| {
+            (d - chrono::Duration::days(window_days))
+                .format("%Y-%m-%d")
+                .to_string()
+        });
+
+    let rows = if let Some(ref cutoff_date) = cutoff {
+        sqlx::query(
+            "SELECT id, employee_id, call_id, update_date, blockers, dependencies
+             FROM (
+                 SELECT id, employee_id, call_id, update_date, blockers, dependencies,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY employee_id
+                            ORDER BY update_date DESC, id DESC
+                        ) AS rn
+                 FROM updates
+                 WHERE update_date >= ? AND update_date <= ?
+             )
+             WHERE rn = 1
+             ORDER BY update_date, id",
+        )
+        .bind(cutoff_date)
+        .bind(as_of)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?
+    } else {
+        sqlx::query(
+            "SELECT id, employee_id, call_id, update_date, blockers, dependencies
+             FROM (
+                 SELECT id, employee_id, call_id, update_date, blockers, dependencies,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY employee_id
+                            ORDER BY update_date DESC, id DESC
+                        ) AS rn
+                 FROM updates
+                 WHERE update_date <= ?
+             )
+             WHERE rn = 1
+             ORDER BY update_date, id",
+        )
+        .bind(as_of)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_err)?
+    };
+
+    let mut updates_json = Vec::with_capacity(rows.len());
+    for r in rows {
+        let b: String = r.get("blockers");
+        let d: String = r.get("dependencies");
+        let blockers: Vec<String> = if b == "[]" {
+            Vec::new()
+        } else {
+            serde_json::from_str(&b).unwrap_or_default()
+        };
+        let dependencies: Vec<String> = if d == "[]" {
+            Vec::new()
+        } else {
+            serde_json::from_str(&d).unwrap_or_default()
+        };
+        updates_json.push(serde_json::json!({
+            "id": r.get::<i64, _>("id"),
+            "employee_id": r.get::<i64, _>("employee_id"),
+            "call_id": r.get::<Option<i64>, _>("call_id"),
+            "update_date": r.get::<String, _>("update_date"),
+            "blockers": blockers,
+            "dependencies": dependencies,
+        }));
+    }
+    Ok(updates_json)
+}
+
+/// Returns historical non-empty blocker rows (`update_date <= as_of AND blockers != '[]'`)
+/// scoped strictly to employees who have at least one non-empty blocker on their latest
+/// `update_date <= as_of`. Decodes only `blockers` (skips `dependencies` and `uncertain_dependencies`).
+pub async fn list_blocker_history_for_ai(pool: &SqlitePool, as_of: &str) -> AppResult<Vec<Value>> {
+    let active_emp_rows: Vec<(i64,)> = sqlx::query_as(
+        "SELECT e.id
+         FROM employees e
+         WHERE EXISTS (
+             SELECT 1
+             FROM updates u
+             WHERE u.employee_id = e.id
+               AND u.update_date = (
+                   SELECT u2.update_date
+                   FROM updates u2
+                   WHERE u2.employee_id = e.id AND u2.update_date <= ?
+                   ORDER BY u2.update_date DESC, u2.id DESC
+                   LIMIT 1
+               )
+               AND u.blockers != '[]'
+         )",
+    )
+    .bind(as_of)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+
+    if active_emp_rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut active_ids: Vec<i64> = active_emp_rows.into_iter().map(|(id,)| id).collect();
+    active_ids.sort_unstable();
+    let placeholders = vec!["?"; active_ids.len()].join(",");
+    let sql = format!(
+        "SELECT id, employee_id, call_id, update_date, blockers
+         FROM updates
+         WHERE employee_id IN ({placeholders})
+           AND update_date <= ?
+           AND blockers != '[]'
+         ORDER BY update_date, id"
+    );
+    let mut q = sqlx::query(&sql);
+    for id in &active_ids {
+        q = q.bind(*id);
+    }
+    q = q.bind(as_of);
+    let rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+    let mut updates_json = Vec::with_capacity(rows.len());
+    for r in rows {
+        let b: String = r.get("blockers");
+        let blockers: Vec<String> = serde_json::from_str(&b).unwrap_or_default();
+        updates_json.push(serde_json::json!({
+            "id": r.get::<i64, _>("id"),
+            "employee_id": r.get::<i64, _>("employee_id"),
+            "call_id": r.get::<Option<i64>, _>("call_id"),
+            "update_date": r.get::<String, _>("update_date"),
+            "blockers": blockers,
+        }));
+    }
+    Ok(updates_json)
+}
+
 pub async fn list_updates_for_ai(
     pool: &SqlitePool,
     as_of: &str,

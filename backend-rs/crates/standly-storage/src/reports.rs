@@ -1,6 +1,6 @@
 use sqlx::{Row, SqlitePool};
 use standly_domain::{
-    AppResult, AuthUser, DailyReport, EffectiveCommitmentStatus, Insight, MetaSummary,
+    AppResult, AuthUser, Commitment, DailyReport, EffectiveCommitmentStatus, Insight, MetaSummary,
     ReportEmployeeRef, ReportSummary, ReportTeamMember, TimelineEvent, TimelineEventType,
 };
 use std::collections::{HashMap, HashSet};
@@ -16,6 +16,7 @@ pub struct ReportContext {
     pub updates_today: usize,
     pub blockers_today: usize,
     pub reported_today: HashSet<i64>,
+    pub commits: Vec<Commitment>,
     pub incomplete_commitments: usize,
     pub awaiting_verification: usize,
 }
@@ -63,45 +64,84 @@ pub async fn load_report_context(
         }
     }
 
-    let updates_rows =
-        sqlx::query("SELECT * FROM updates WHERE update_date <= ? ORDER BY update_date, id")
-            .bind(day)
-            .fetch_all(pool)
-            .await
-            .map_err(map_sqlx_err)?;
-
     let mut latest_by_emp: HashMap<i64, ReportTeamMember> = HashMap::new();
     let mut updates_today = 0usize;
     let mut blockers_today = 0usize;
     let mut reported_today: HashSet<i64> = HashSet::new();
 
-    for r in updates_rows {
-        let eid: i64 = r.get("employee_id");
-        if !scoped_ids.contains(&eid) {
-            continue;
+    if !scoped_ids.is_empty() {
+        let mut sorted_ids: Vec<i64> = scoped_ids.iter().copied().collect();
+        sorted_ids.sort_unstable();
+        let placeholders = vec!["?"; sorted_ids.len()].join(",");
+
+        // 1. Targeted latest-per-employee query: uses idx_updates_emp_date_id_desc with LIMIT 1
+        //    so SQLite performs a single B-tree seek per scoped employee (O(E log N)), never
+        //    scanning historical rows as standup history grows.
+        let latest_sql = format!(
+            "SELECT u.id, u.employee_id, u.call_id, u.update_date, u.yesterday_update, u.today_plan, u.blockers
+             FROM employees e
+             JOIN updates u ON u.id = (
+                 SELECT u2.id
+                 FROM updates u2
+                 WHERE u2.employee_id = e.id AND u2.update_date <= ?
+                 ORDER BY u2.update_date DESC, u2.id DESC
+                 LIMIT 1
+             )
+             WHERE e.id IN ({placeholders})"
+        );
+        let mut latest_q = sqlx::query(&latest_sql).bind(day);
+        for id in &sorted_ids {
+            latest_q = latest_q.bind(*id);
         }
-        let udate: String = r.get("update_date");
-        let b_s: String = r.get("blockers");
-        let blockers: Vec<String> = serde_json::from_str(&b_s).unwrap_or_default();
-        if udate == day {
+        let latest_rows = latest_q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+        for r in latest_rows {
+            let eid: i64 = r.get("employee_id");
+            let udate: String = r.get("update_date");
+            let b_s: String = r.get("blockers");
+            let blockers: Vec<String> = if b_s == "[]" {
+                Vec::new()
+            } else {
+                serde_json::from_str(&b_s).unwrap_or_default()
+            };
+            latest_by_emp.insert(
+                eid,
+                ReportTeamMember {
+                    employee_id: eid,
+                    employee: emp_names.get(&eid).cloned().unwrap_or_default(),
+                    latest_update_date: udate.clone(),
+                    yesterday_update: r.get("yesterday_update"),
+                    today_plan: r.get("today_plan"),
+                    blockers,
+                    source_update_id: r.get("id"),
+                    call_id: r.get("call_id"),
+                    reported_today: udate == day,
+                },
+            );
+        }
+
+        // 2. Targeted today-only query: only rows where `update_date = day`.
+        let today_sql = format!(
+            "SELECT employee_id, blockers
+             FROM updates
+             WHERE update_date = ? AND employee_id IN ({placeholders})"
+        );
+        let mut today_q = sqlx::query(&today_sql).bind(day);
+        for id in &sorted_ids {
+            today_q = today_q.bind(*id);
+        }
+        let today_rows = today_q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+
+        for r in today_rows {
+            let eid: i64 = r.get("employee_id");
+            let b_s: String = r.get("blockers");
             updates_today += 1;
-            blockers_today += blockers.len();
+            if b_s != "[]" {
+                let blockers: Vec<String> = serde_json::from_str(&b_s).unwrap_or_default();
+                blockers_today += blockers.len();
+            }
             reported_today.insert(eid);
         }
-        latest_by_emp.insert(
-            eid,
-            ReportTeamMember {
-                employee_id: eid,
-                employee: emp_names.get(&eid).cloned().unwrap_or_default(),
-                latest_update_date: udate.clone(),
-                yesterday_update: r.get("yesterday_update"),
-                today_plan: r.get("today_plan"),
-                blockers,
-                source_update_id: r.get("id"),
-                call_id: r.get("call_id"),
-                reported_today: udate == day,
-            },
-        );
     }
 
     let commits = commitments::fetch_commitments(pool, day, &scoped_ids, None, false).await?;
@@ -130,6 +170,7 @@ pub async fn load_report_context(
         updates_today,
         blockers_today,
         reported_today,
+        commits,
         incomplete_commitments,
         awaiting_verification,
     })

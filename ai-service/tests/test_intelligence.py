@@ -203,3 +203,36 @@ def test_daily_brief_synthesis_and_ask_standly() -> None:
     assert ask.status_code == 200
     assert ask.json()["output"]["grounded"] is True
     assert ask.json()["output"]["sources"][0]["update_id"] == 10
+
+
+def test_blockers_and_dependencies_skip_sort_parity() -> None:
+    from app.services import blockers, dependencies
+
+    names = {1: "Rahul Mehta", 2: "Priya Nair"}
+    sorted_updates = [
+        {"id": 1, "employee_id": 1, "call_id": 10, "update_date": "2026-12-16", "blockers": ["Waiting for staging keys"], "dependencies": []},
+        {"id": 2, "employee_id": 1, "call_id": 11, "update_date": "2026-12-17", "blockers": ["Still waiting for staging keys"], "dependencies": []},
+        {"id": 3, "employee_id": 1, "call_id": 12, "update_date": "2026-12-18", "blockers": ["Waiting on Priya Nair for API spec"], "dependencies": []},
+        {"id": 4, "employee_id": 2, "call_id": 13, "update_date": "2026-12-18", "blockers": ["Blocked on Rahul Mehta for auth spec"], "dependencies": []},
+    ]
+    unsorted_updates = list(reversed(sorted_updates))
+
+    # Blockers parity between already_sorted=True, auto-detected sorted, and unsorted
+    c_sorted_flag = blockers.recurring(sorted_updates, names, already_sorted=True)
+    c_sorted_auto = blockers.recurring(sorted_updates, names)
+    c_unsorted = blockers.recurring(unsorted_updates, names)
+    assert c_sorted_flag == c_sorted_auto == c_unsorted
+    assert c_sorted_flag[0]["quotes"][0]["call_id"] == 10
+
+    # Dependencies parity between unsorted list and precomputed latest_by_emp
+    latest = {1: sorted_updates[2], 2: sorted_updates[3]}
+    d_unsorted = dependencies.detect(unsorted_updates, names, as_of="2026-12-18")
+    d_precomputed = dependencies.detect([], names, as_of="2026-12-18", latest_by_emp=latest)
+    assert d_unsorted == d_precomputed
+    assert d_precomputed[0]["kind"] == "circular_dependency"
+    assert d_precomputed[0]["evidence"][0]["call_id"] in (12, 13)
+
+    g_unsorted = dependencies.graph(unsorted_updates, names, as_of="2026-12-18")
+    g_precomputed = dependencies.graph([], names, as_of="2026-12-18", latest_by_emp=latest)
+    assert g_unsorted == g_precomputed
+

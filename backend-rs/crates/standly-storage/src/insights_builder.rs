@@ -199,7 +199,7 @@ pub fn delayed_commitment_insights(commits: Vec<Commitment>) -> Vec<Insight> {
                     candidates: None,
                     evidence: vec![Evidence {
                         update_id: src_uid,
-                        call_id: None,
+                        call_id: c.source_call_id,
                         employee: c.employee_name.clone(),
                         update_date: c.source_date.clone(),
                         quote: c.description.clone(),

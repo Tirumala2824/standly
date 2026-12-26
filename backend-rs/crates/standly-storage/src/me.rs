@@ -86,6 +86,7 @@ pub async fn build_self_record(
             verification_label: None,
             blocker: c.get("blocker"),
             source_update_id: c.get("source_update_id"),
+            source_call_id: None,
             source_date: c.get("source_date"),
             events: None,
         }
