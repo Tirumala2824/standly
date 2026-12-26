@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { errorText, getJSON, postJSON } from "@/lib/api";
+import { errorText, postJSON } from "@/lib/api";
 import type { PluginExecuteResult, PluginManifest } from "@/lib/types";
 import { Tag } from "./Tags";
 
@@ -120,9 +120,16 @@ export default function PluginsPanel({
     setRowBusy(p.id);
     setErr(null);
     try {
-      const h = await getJSON<{ ok: boolean; state: string; message: string }>(
-        `/api/plugins/${encodeURIComponent(p.id)}/health`,
-      );
+      const res = await fetch(`/api/plugins/${encodeURIComponent(p.id)}/health`, {
+        credentials: "include",
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErr(errorText(data, `Could not check health for ${p.name}`));
+        return;
+      }
+      const h = data as { ok: boolean; state: string; message: string };
       setHealthMsg(`${p.name}: ${h.ok ? "healthy" : "unhealthy"} (${h.state}) — ${h.message}`);
     } catch {
       setErr(`Could not check health for ${p.name}`);

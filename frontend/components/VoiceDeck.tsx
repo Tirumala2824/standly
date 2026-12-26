@@ -27,7 +27,9 @@ export default function VoiceDeck({
   autoSpeak = true,
   onProviderModeChange,
   onAutoSpeakChange,
+  onRetry,
   onFallbackToText,
+  shortcutsEnabled = true,
   onReadToggle,
 }: {
   state: AgentState;
@@ -41,7 +43,9 @@ export default function VoiceDeck({
   autoSpeak?: boolean;
   onProviderModeChange?: (mode: VoiceProviderMode) => void;
   onAutoSpeakChange?: (enabled: boolean) => void;
+  onRetry?: () => void;
   onFallbackToText?: () => void;
+  shortcutsEnabled?: boolean;
   onReadToggle: () => void;
 }) {
   const statusLabel: Record<AgentState, string> = {
@@ -68,7 +72,11 @@ export default function VoiceDeck({
           aria-label={state === "speaking" ? "Stop audio" : "Read brief aloud"}
         >
           {state === "speaking" ? "Stop" : "Read aloud"}
-          <kbd>{state === "speaking" ? "Esc" : "R"}</kbd>
+          {state === "speaking" ? (
+            <kbd>Esc</kbd>
+          ) : shortcutsEnabled ? (
+            <kbd>R</kbd>
+          ) : null}
         </button>
       </div>
 
@@ -96,6 +104,19 @@ export default function VoiceDeck({
         {notice ? (
           <div className="deck-notice" role={isError ? "alert" : "status"}>
             <span>{notice}</span>
+            {isError && onRetry ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="clear-btn"
+                  onClick={onRetry}
+                  style={{ marginLeft: 6 }}
+                >
+                  Retry
+                </button>
+              </>
+            ) : null}
             {isError && onFallbackToText ? (
               <>
                 {" "}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import VoiceDeck from "./VoiceDeck";
 import { Tag, severityTone } from "./Tags";
 import {
@@ -27,6 +27,83 @@ import type {
   UpdateRow,
 } from "@/lib/types";
 import { useVoice } from "@/lib/voice";
+
+const SHORTCUTS_STORAGE_KEY = "standly.ask.shortcutsEnabled";
+let inMemoryShortcutsEnabled = true;
+const shortcutListeners = new Set<() => void>();
+
+function readShortcutsEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const stored = window.localStorage.getItem(SHORTCUTS_STORAGE_KEY);
+    if (stored === "false") return false;
+    if (stored === "true") return true;
+  } catch {
+    return inMemoryShortcutsEnabled;
+  }
+  return inMemoryShortcutsEnabled;
+}
+
+function writeShortcutsEnabled(next: boolean): void {
+  inMemoryShortcutsEnabled = next;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(SHORTCUTS_STORAGE_KEY, String(next));
+    } catch {
+      // Fall back to in-memory state when storage is unavailable (e.g. private browsing).
+    }
+  }
+  shortcutListeners.forEach((listener) => listener());
+}
+
+function subscribeShortcuts(listener: () => void): () => void {
+  shortcutListeners.add(listener);
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key === SHORTCUTS_STORAGE_KEY) listener();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
+  return () => {
+    shortcutListeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
+    }
+  };
+}
+
+const INTERACTIVE_TARGET_SELECTOR = [
+  "input",
+  "textarea",
+  "select",
+  "button",
+  "a[href]",
+  "summary",
+  "[contenteditable='']",
+  "[contenteditable='true']",
+  "[role='button']",
+  "[role='link']",
+  "[role='textbox']",
+  "[role='searchbox']",
+  "[role='combobox']",
+  "[role='listbox']",
+  "[role='menuitem']",
+  "[role='menuitemcheckbox']",
+  "[role='menuitemradio']",
+  "[role='option']",
+  "[role='radio']",
+  "[role='checkbox']",
+  "[role='switch']",
+  "[role='tab']",
+  "[role='slider']",
+  "[role='spinbutton']",
+].join(", ");
+
+function isEditableOrInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  return target.closest(INTERACTIVE_TARGET_SELECTOR) !== null;
+}
 
 type Props = {
   date: string;
@@ -60,6 +137,11 @@ export default function AgentStage({
   previewState,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const shortcutsEnabled = useSyncExternalStore(
+    subscribeShortcuts,
+    readShortcutsEnabled,
+    () => true
+  );
 
   const dedupedInsights = useMemo(() => uniqueInsights(report.insights), [report.insights]);
   const empMeta = useMemo(() => buildEmployeeMeta(employees), [employees]);
@@ -185,28 +267,26 @@ export default function AgentStage({
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
-      const tag = (ev.target as HTMLElement | null)?.tagName;
-      const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
       if (ev.key === "Escape") {
+        if (ev.isComposing) return;
         voice.interrupt();
         setActiveItemId(null);
         return;
       }
-      if (inField) return;
-      if (ev.code === "Space") {
-        ev.preventDefault();
-        void voice.toggleListening();
-      } else if (ev.key === "/") {
+      if (!shortcutsEnabled) return;
+      if (ev.defaultPrevented || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (isEditableOrInteractiveTarget(ev.target)) return;
+      if (ev.key === "/") {
         ev.preventDefault();
         inputRef.current?.focus();
-      } else if (ev.key.toLowerCase() === "r" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      } else if (ev.key.toLowerCase() === "r") {
         ev.preventDefault();
         readBriefAloud();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readBriefAloud, voice]);
+  }, [readBriefAloud, shortcutsEnabled, voice]);
 
   // Dynamically derive filter options strictly from today's live insights & employees
   const availableTeams = useMemo(() => {
@@ -372,10 +452,21 @@ export default function AgentStage({
           </form>
 
           <div className="kbd-strip">
-            <span><kbd>Space</kbd>talk</span>
-            <span><kbd>/</kbd>type</span>
-            <span><kbd>R</kbd>read</span>
+            {shortcutsEnabled && (
+              <>
+                <span><kbd>/</kbd>type</span>
+                <span><kbd>R</kbd>read</span>
+              </>
+            )}
             <span><kbd>Esc</kbd>stop</span>
+            <button
+              type="button"
+              className="kbd-toggle"
+              aria-pressed={shortcutsEnabled}
+              onClick={() => writeShortcutsEnabled(!shortcutsEnabled)}
+            >
+              Shortcuts: {shortcutsEnabled ? "On" : "Off"}
+            </button>
             {!voice.recognitionSupported && (
               <span>Typing only, no microphone in this browser</span>
             )}
@@ -394,11 +485,15 @@ export default function AgentStage({
           autoSpeak={voice.autoSpeak}
           onProviderModeChange={voice.setProviderMode}
           onAutoSpeakChange={voice.setAutoSpeak}
+          onRetry={() => {
+            void voice.startListening();
+          }}
           onFallbackToText={() => {
             voice.clearNotice();
             voice.setState("idle");
             inputRef.current?.focus();
           }}
+          shortcutsEnabled={shortcutsEnabled}
           onReadToggle={readBriefAloud}
         />
       </section>

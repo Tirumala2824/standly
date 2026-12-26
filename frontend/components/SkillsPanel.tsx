@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { SkillMetadata, SkillRunResult } from "@/lib/types";
@@ -30,21 +31,73 @@ const DEFAULT_SAMPLE_INPUTS: Record<string, string> = {
   ),
 };
 
-export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMetadata[]; aiReachable: boolean }) {
+export default function SkillsPanel({
+  skills,
+  aiReachable,
+  canManage = false,
+}: {
+  skills: SkillMetadata[];
+  aiReachable: boolean;
+  canManage?: boolean;
+}) {
+  const router = useRouter();
   const defaultSkill = skills.find((s) => s.id === "standup-extraction") ?? skills[0];
   const [selectedId, setSelectedId] = useState(defaultSkill?.id ?? "standup-extraction");
   const [inputJson, setInputJson] = useState(
     DEFAULT_SAMPLE_INPUTS[defaultSkill?.id ?? "standup-extraction"] ?? "{}",
   );
   const [running, setRunning] = useState(false);
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const [healthMsg, setHealthMsg] = useState<string | null>(null);
   const [result, setResult] = useState<SkillRunResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  const selectedSkill = skills.find((s) => s.id === selectedId) ?? defaultSkill;
 
   function onSelect(id: string) {
     setSelectedId(id);
     setInputJson(DEFAULT_SAMPLE_INPUTS[id] ?? "{}");
     setResult(null);
     setErr(null);
+  }
+
+  async function onCheckHealth(s: SkillMetadata) {
+    setRowBusy(s.id);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/skills/${encodeURIComponent(s.id)}/health`, {
+        credentials: "include",
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErr(errorText(data, `Could not check health for ${s.name}`));
+        return;
+      }
+      const h = data as { ok: boolean; state: string; message: string };
+      setHealthMsg(`${s.name}: ${h.ok ? "healthy" : "unhealthy"} (${h.state}) — ${h.message}`);
+    } catch {
+      setErr(`Could not check health for ${s.name}`);
+    } finally {
+      setRowBusy(null);
+    }
+  }
+
+  async function onToggle(s: SkillMetadata) {
+    setRowBusy(s.id);
+    setErr(null);
+    try {
+      const res = await postJSON(`/api/skills/${encodeURIComponent(s.id)}/toggle`, {
+        enabled: s.enabled === false,
+      });
+      if (!res.ok) {
+        setErr(errorText(res.data, "Could not update skill state"));
+        return;
+      }
+      router.refresh();
+    } finally {
+      setRowBusy(null);
+    }
   }
 
   async function onRun(ev: React.FormEvent) {
@@ -87,6 +140,12 @@ export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMeta
         orchestrated by the Rust API over an authenticated internal channel.
       </p>
 
+      {healthMsg ? (
+        <div className="callout-dashed" role="status">
+          {healthMsg}
+        </div>
+      ) : null}
+
       {skills.length === 0 ? (
         <div className="empty-box">
           No skills returned. Ensure <span className="mono">ai-service</span> is running on{" "}
@@ -97,7 +156,7 @@ export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMeta
           <ul className="side-list">
             {skills.map((s) => (
               <li key={s.id}>
-                <div className="side-row">
+                <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
                   <div>
                     <span className="side-title">
                       {s.name} <Tag tone="quiet">{s.id}</Tag> <Tag tone="quiet">v{s.version}</Tag>{" "}
@@ -106,13 +165,33 @@ export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMeta
                     </span>
                     <span className="side-sub">{s.description}</span>
                   </div>
-                  <button
-                    type="button"
-                    className={selectedId === s.id ? "btn-ink" : "btn-ghost"}
-                    onClick={() => onSelect(s.id)}
-                  >
-                    {selectedId === s.id ? "Selected" : "Inspect"}
-                  </button>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={rowBusy === s.id || !aiReachable}
+                      onClick={() => void onCheckHealth(s)}
+                    >
+                      Health
+                    </button>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={rowBusy === s.id || !aiReachable}
+                        onClick={() => void onToggle(s)}
+                      >
+                        {s.enabled === false ? "Enable" : "Disable"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={selectedId === s.id ? "btn-ink" : "btn-ghost"}
+                      onClick={() => onSelect(s.id)}
+                    >
+                      {selectedId === s.id ? "Selected" : "Inspect"}
+                    </button>
+                  </div>
                 </div>
               </li>
             ))}
@@ -129,13 +208,21 @@ export default function SkillsPanel({ skills, aiReachable }: { skills: SkillMeta
               />
             </label>
             <div>
-              <button type="submit" className="btn-ink" disabled={running || !aiReachable}>
+              <button
+                type="submit"
+                className="btn-ink"
+                disabled={running || !aiReachable || selectedSkill?.enabled === false}
+              >
                 {running ? "Running skill…" : `Run ${selectedId}`}
               </button>
             </div>
           </form>
 
-          {err ? <div className="callout-warn">{err}</div> : null}
+          {err ? (
+            <div className="callout-warn" role="alert">
+              {err}
+            </div>
+          ) : null}
           {result ? (
             <div className="callout-dashed">
               <div style={{ marginBottom: 8 }}>

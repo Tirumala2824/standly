@@ -109,7 +109,9 @@ export default async function IntegrationsPage() {
         />
       ) : null}
 
-      {canSkills ? <SkillsPanel skills={skillData.skills} aiReachable={aiReachable} /> : null}
+      {canSkills ? (
+        <SkillsPanel skills={skillData.skills} aiReachable={aiReachable} canManage={canConnectors} />
+      ) : null}
 
       {canSkills ? <McpPanel info={mcpData} /> : null}
     </div>

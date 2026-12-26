@@ -90,7 +90,7 @@ export class BrowserWebSpeechSttProvider implements SttProvider {
       } else if (ev.error === "no-speech") {
         callbacks.onError({
           code: "no_speech",
-          message: "Didn't catch anything. Press Space to try again, or type below.",
+          message: "Didn't catch anything. Use Push to talk to try again, or type below.",
           recoverable: true,
         });
       } else if (ev.error !== "aborted") {
