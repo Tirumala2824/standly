@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import AccessRestricted from "@/components/AccessRestricted";
+import DataTableContainer from "@/components/DataTableContainer";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
@@ -67,39 +68,35 @@ export default async function ExecutivePage() {
       </header>
 
       <section className="panel">
-        <h2>
+        <h2 id="role-coverage-h">
           Role coverage <span className="mono">{dir.roleCoverage.length}</span>
         </h2>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Group</th>
-                <th className="num">Tier</th>
-                <th className="num">Visible</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dir.roleCoverage.map((r) => (
-                <tr key={r.roleId}>
-                  <td>
-                    <RoleTag label={r.roleLabel} tone={r.roleTone} />
-                  </td>
-                  <td>{formatLabel(r.roleGroup)}</td>
-                  <td className="mono num">{r.roleTier}</td>
-                  <td className="mono num">
-                    {r.visibleCount} of {r.totalCount}
-                  </td>
-                  <td>
-                    {r.visible ? <Tag tone="quiet">Visible</Tag> : <Tag tone="neg">{r.reason}</Tag>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTableContainer
+          labelledBy="role-coverage-h"
+          columns={[
+            { label: "Role" },
+            { label: "Group" },
+            { label: "Tier", className: "num" },
+            { label: "Visible", className: "num" },
+            { label: "Status" },
+          ]}
+        >
+          {dir.roleCoverage.map((r) => (
+            <tr key={r.roleId}>
+              <td>
+                <RoleTag label={r.roleLabel} tone={r.roleTone} />
+              </td>
+              <td>{formatLabel(r.roleGroup)}</td>
+              <td className="mono num">{r.roleTier}</td>
+              <td className="mono num">
+                {r.visibleCount} of {r.totalCount}
+              </td>
+              <td>
+                {r.visible ? <Tag tone="quiet">Visible</Tag> : <Tag tone="neg">{r.reason}</Tag>}
+              </td>
+            </tr>
+          ))}
+        </DataTableContainer>
       </section>
 
       <section className="panel">
@@ -131,35 +128,31 @@ export default async function ExecutivePage() {
       </section>
 
       <section className="panel">
-        <h2>
+        <h2 id="visible-users-h">
           Everyone you can see <span className="mono">{dir.visibleUsers.length}</span>
         </h2>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Role</th>
-                <th>Team</th>
-                <th>Title</th>
-                <th>Source</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dir.visibleUsers.map((u) => (
-                <tr key={u.id}>
-                  <td className="cell-name">{u.name}</td>
-                  <td>
-                    <RoleTag label={u.roleLabel} tone={u.roleTone} />
-                  </td>
-                  <td>{u.team}</td>
-                  <td>{u.title}</td>
-                  <td className="mono">{u.source}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTableContainer
+          labelledBy="visible-users-h"
+          columns={[
+            { label: "Name" },
+            { label: "Role" },
+            { label: "Team" },
+            { label: "Title" },
+            { label: "Source" },
+          ]}
+        >
+          {dir.visibleUsers.map((u) => (
+            <tr key={u.id}>
+              <td className="cell-name">{u.name}</td>
+              <td>
+                <RoleTag label={u.roleLabel} tone={u.roleTone} />
+              </td>
+              <td>{u.team}</td>
+              <td>{u.title}</td>
+              <td className="mono">{u.source}</td>
+            </tr>
+          ))}
+        </DataTableContainer>
       </section>
     </div>
   );
