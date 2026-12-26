@@ -332,6 +332,15 @@ pub async fn ingest_call_execution(
     state: &AppState,
     input: CallExecutionInput<'_>,
 ) -> AppResult<&'static str> {
+    let current_status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM calls WHERE id = ?")
+            .bind(input.call_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if current_status.as_deref() == Some("cancelled") {
+        return Ok("ignored");
+    }
+
     let redacted = input.raw_transcript.map(redact_pii);
 
     sqlx::query(
