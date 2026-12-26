@@ -371,11 +371,16 @@ export type SkillMetadata = {
   category: string;
   input_schema: Record<string, unknown>;
   output_schema: Record<string, unknown>;
+  config_schema?: Record<string, unknown>;
+  enabled?: boolean;
+  timeout_seconds?: number | null;
 };
 
 export type SkillRunResult = {
-  skill: string;
+  skill_id: string;
   version: string;
+  ok: boolean;
   duration_ms: number;
   output: Record<string, unknown>;
+  warnings?: string[];
 };

@@ -91,9 +91,16 @@ export function deleteJSON<T>(path: string): Promise<SendResult<T>> {
 }
 
 export function errorText(data: unknown, fallback: string): string {
-  const detail = (data as { detail?: unknown })?.detail;
-  if (typeof detail === "string") return detail;
+  const payload = data as { detail?: unknown; errors?: Array<{ path?: string; message?: string }> };
+  const detail = payload?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
   if (Array.isArray(detail) && detail[0]?.msg) return String(detail[0].msg);
+  if (Array.isArray(payload?.errors)) {
+    const first = payload.errors[0];
+    if (first?.message) {
+      return first.path && first.path !== "$" ? `${first.path}: ${first.message}` : first.message;
+    }
+  }
   return fallback;
 }
 

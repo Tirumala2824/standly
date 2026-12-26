@@ -14,6 +14,17 @@ def _mode() -> str:
     return mode if mode in MODES else "local"
 
 
+def _skill_timeout_seconds() -> float:
+    raw = os.getenv("STANDLY_SKILL_TIMEOUT_SECONDS")
+    if not raw:
+        return 10.0
+    try:
+        val = float(raw)
+        return val if val > 0 else 10.0
+    except ValueError:
+        return 10.0
+
+
 class InsecureConfiguration(RuntimeError):
     """Raised at startup when production mode lacks required internal credentials."""
 
@@ -28,6 +39,7 @@ class Settings:
         default_factory=lambda: os.getenv("BOLNA_EXTRACTION_CATEGORY", "standup")
     )
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO").upper())
+    skill_timeout_seconds: float = field(default_factory=_skill_timeout_seconds)
 
     @property
     def is_production(self) -> bool:

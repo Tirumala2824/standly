@@ -44,6 +44,7 @@ class SkillMetadata(BaseModel):
     output_schema: dict[str, Any]
     config_schema: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
+    timeout_seconds: float | None = Field(default=None, gt=0)
 
 
 class SkillExecuteRequest(BaseModel):
