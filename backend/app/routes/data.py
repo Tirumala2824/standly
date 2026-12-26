@@ -65,15 +65,17 @@ def _sync_insight_days(conn: sqlite3.Connection, *dates: str | None) -> None:
 
 
 def _action_visible(conn: sqlite3.Connection, action: dict[str, Any], scope: dict[str, Any]) -> bool:
-    """Enforce target employee scope on targeted actions; fall back to insight visibility when untargeted."""
+    """Enforce target employee scope and, when linked to an insight, insight existence and visibility."""
     target_id = action.get("target_employee_id")
-    if target_id is not None:
-        return int(target_id) in scope["allowedBackendIds"]
     insight_id = action.get("insight_id")
+    if target_id is None and not insight_id:
+        return False
+    if target_id is not None and int(target_id) not in scope["allowedBackendIds"]:
+        return False
     if insight_id:
         row = conn.execute("SELECT employees FROM insights WHERE id = ?", (insight_id,)).fetchone()
         return row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
-    return False
+    return True
 
 
 @router.get("/meta/summary")
@@ -324,13 +326,15 @@ def list_actions(
     for a in actions:
         target_id = a["target_employee_id"]
         insight_id = a["insight_id"]
-        if target_id is not None:
-            visible = int(target_id) in scope["allowedBackendIds"]
+        if (target_id is None and not insight_id) or (
+            target_id is not None and int(target_id) not in scope["allowedBackendIds"]
+        ):
+            visible = False
         elif insight_id:
             emps = insight_employees.get(str(insight_id))
             visible = emps is not None and rbac.is_insight_visible(emps, scope["allowedNames"])
         else:
-            visible = False
+            visible = True
         if visible:
             a["target_name"] = names.get(a["target_employee_id"]) if a["target_employee_id"] else None
             out.append(a)
