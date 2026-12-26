@@ -203,7 +203,7 @@ export default function TeamRoster({
                       <button
                         type="button"
                         className="btn btn-ghost"
-                        style={{ padding: "2px 8px", fontSize: 12 }}
+                        style={{ padding: "4px 10px", fontSize: 12, minHeight: 28 }}
                         onClick={() => setEditingLinkEmpId(u.backendEmployeeId as number)}
                       >
                         Link account
