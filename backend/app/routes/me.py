@@ -11,6 +11,7 @@ import json
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from ..config import now_ist, today_ist
 from ..db import get_conn
@@ -54,6 +55,78 @@ def _record(conn: sqlite3.Connection, emp: sqlite3.Row) -> dict:
 @router.get("")
 def my_record(user: dict = Depends(rbac.require_session), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     return _record(conn, _employee(conn, user))
+
+
+class TextCheckIn(BaseModel):
+    yesterday_update: str
+    today_plan: str
+    blockers: list[str] = Field(default_factory=list)
+    call_id: int | None = None
+    previous_commitment_status: str | None = None
+
+
+@router.post("/check-in", status_code=201)
+def my_check_in(
+    body: TextCheckIn,
+    user: dict = Depends(rbac.require_session),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    emp = _employee(conn, user)
+    emp_id = int(emp["id"])
+    today = today_ist()
+
+    yesterday = body.yesterday_update.strip()
+    today_plan = body.today_plan.strip()
+    if not yesterday:
+        raise HTTPException(422, "yesterday_update is required")
+    if not today_plan:
+        raise HTTPException(422, "today_plan is required")
+
+    blockers = [b.strip() for b in body.blockers if b.strip()]
+    prev_status = (body.previous_commitment_status or "unknown").strip() or "unknown"
+    if prev_status not in ("completed", "partially_completed", "not_completed", "unknown"):
+        raise HTTPException(422, "invalid previous_commitment_status")
+
+    existing = conn.execute(
+        "SELECT id, extraction_method FROM updates WHERE employee_id = ? AND update_date = ? LIMIT 1",
+        (emp_id, today),
+    ).fetchone()
+    if existing is not None:
+        eid = int(existing["id"])
+        raise HTTPException(409, f"An update already exists for today (update #{eid}). Edit it instead.")
+
+    if body.call_id is not None:
+        call_row = conn.execute("SELECT employee_id FROM calls WHERE id = ?", (body.call_id,)).fetchone()
+        if call_row is None:
+            raise HTTPException(404, f"call #{body.call_id} not found")
+        if int(call_row["employee_id"]) != emp_id:
+            raise HTTPException(403, f"Forbidden: call #{body.call_id} does not belong to you")
+
+    cur = conn.execute(
+        "INSERT INTO updates (employee_id, call_id, update_date, yesterday_update, previous_commitment_status, "
+        "today_plan, blockers, dependencies, uncertain_dependencies, extraction_method) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 'text_checkin')",
+        (emp_id, body.call_id, today, yesterday, prev_status, today_plan, json.dumps(blockers)),
+    )
+    update_id = int(cur.lastrowid or 0)
+    detail = f"self-service text check-in for call #{body.call_id}" if body.call_id else "self-service text check-in"
+    privacy.audit(conn, user["name"], "text_checkin_submitted", "update", update_id, detail)
+    conn.commit()
+    return {
+        "id": update_id,
+        "employee_id": emp_id,
+        "employee_name": emp["name"],
+        "call_id": body.call_id,
+        "update_date": today,
+        "yesterday_update": yesterday,
+        "previous_commitment_status": prev_status,
+        "today_plan": today_plan,
+        "blockers": blockers,
+        "dependencies": [],
+        "uncertain_dependencies": [],
+        "extraction_method": "text_checkin",
+        "corrected": False,
+    }
 
 
 @router.post("/consent")

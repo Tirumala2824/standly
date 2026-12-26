@@ -12,7 +12,7 @@ from .. import config
 from ..config import today_ist
 from ..db import get_conn
 from ..schemas import CallInitiate
-from ..services import bolna_client, privacy, rbac
+from ..services import bolna_client, privacy, rbac, webhooks
 
 log = logging.getLogger("standly.calls")
 router = APIRouter(prefix="/api/calls", tags=["calls"])
@@ -158,3 +158,43 @@ def call_detail(
         "SELECT event_id, provider_status, result, received_at FROM webhook_events WHERE execution_id = ? ORDER BY received_at",
         (row["execution_id"],))]
     return out
+
+
+@router.post("/{call_id}/cancel")
+def cancel_call(
+    call_id: int,
+    user: dict = Depends(rbac.require_session),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    row = conn.execute(
+        "SELECT c.id, c.employee_id, c.status, e.name AS employee_name "
+        "FROM calls c JOIN employees e ON e.id = c.employee_id WHERE c.id = ?",
+        (call_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "call not found")
+    eid = int(row["employee_id"])
+    is_owner = str(row["employee_name"]).lower() == str(user["name"]).lower() and (
+        rbac.has_permission(user, "calls:read_own") or rbac.has_permission(user, "calls:read_all")
+    )
+    can_lead_cancel = rbac.has_permission(user, "calls:initiate") and (
+        eid in rbac.build_directory(conn, user)["allowedBackendIds"]
+    )
+    if not is_owner and not can_lead_cancel:
+        raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot cancel call #{call_id}')
+    prev_status = str(row["status"])
+    if prev_status in webhooks.TERMINAL:
+        raise HTTPException(409, f'call #{call_id} is already in terminal status "{prev_status}"')
+    conn.execute(
+        "UPDATE calls SET status = 'cancelled', processing_status = 'no_update', updated_at = datetime('now') WHERE id = ?",
+        (call_id,),
+    )
+    privacy.audit(conn, user["name"], "call_cancelled", "call", call_id, f"cancelled from {prev_status}")
+    conn.commit()
+    return {
+        "id": call_id,
+        "call_id": call_id,
+        "status": "cancelled",
+        "previous_status": prev_status,
+        "processing_status": "no_update",
+    }

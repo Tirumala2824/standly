@@ -802,3 +802,402 @@ async fn test_promise_state_enforces_rbac_scope() {
         json!({ "id": fe_promise_id, "state": "cancelled" })
     );
 }
+
+#[tokio::test]
+async fn test_call_cancel_lifecycle_rbac_and_webhook_guards() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    // Seed employees matching demo accounts: Divya Rao (FE), Kiran Patel (BE), Rahul Sharma (BE Lead)
+    let divya_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Divya Rao', '+91-91000-0101', 1, 'Frontend Developer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let kiran_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Kiran Patel', '+91-91000-0102', 1, 'Backend Engineer · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let (divya_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+    let (be_lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+
+    // Create calls in cancellable states: queued, ringing, in_progress, dry_run
+    let mut active_call_ids = Vec::new();
+    for (idx, status) in ["queued", "ringing", "in_progress", "dry_run"]
+        .iter()
+        .enumerate()
+    {
+        let cid: i64 = sqlx::query(
+            "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+             VALUES (?, ?, ?, 'live', '2026-12-18')",
+        )
+        .bind(divya_id)
+        .bind(format!("exec-divya-{idx}"))
+        .bind(status)
+        .execute(&state.pool)
+        .await
+        .unwrap()
+        .last_insert_rowid();
+        active_call_ids.push((cid, *status));
+    }
+
+    // Create a call for Kiran (BE)
+    let kiran_call_id: i64 = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'exec-kiran-1', 'ringing', 'live', '2026-12-18')",
+    )
+    .bind(kiran_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Divya (engineer) cannot cancel Kiran's call -> 403
+    let cross_eng_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/calls/{kiran_call_id}/cancel"))
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross_eng_res.status(), StatusCode::FORBIDDEN);
+
+    // Backend lead cannot cancel out-of-scope Frontend engineer's call -> 403
+    let cross_lead_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/calls/{}/cancel", active_call_ids[0].0))
+                .header(header::AUTHORIZATION, format!("Bearer {be_lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross_lead_res.status(), StatusCode::FORBIDDEN);
+
+    // Backend lead CAN cancel in-scope Kiran's call -> 200
+    let lead_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/calls/{kiran_call_id}/cancel"))
+                .header(header::AUTHORIZATION, format!("Bearer {be_lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_ok.status(), StatusCode::OK);
+    let lead_body = body_json(lead_ok).await;
+    assert_eq!(lead_body["status"], "cancelled");
+
+    // Divya cancels all four of her active/dry_run calls -> 200
+    for (cid, prev) in &active_call_ids {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/calls/{cid}/cancel"))
+                    .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "failed to cancel {prev} call");
+        let b = body_json(res).await;
+        assert_eq!(b["status"], "cancelled");
+        assert_eq!(b["previous_status"], *prev);
+    }
+
+    // Re-cancelling an already cancelled (terminal) call -> 409
+    let conflict_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/calls/{}/cancel", active_call_ids[0].0))
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_res.status(), StatusCode::CONFLICT);
+
+    // Audit log recorded call_cancelled
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'call_cancelled' AND target_type = 'call'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert!(audit_count >= 5);
+
+    // Late in-progress and completed webhooks for cancelled call must be ignored
+    for (raw_status, transcript) in [
+        ("in-progress", None),
+        (
+            "completed",
+            Some("user: Finished UI work yesterday. Starting tests today."),
+        ),
+    ] {
+        let payload = json!({
+            "execution_id": "exec-divya-0",
+            "status": raw_status,
+            "transcript": transcript,
+        });
+        let wh_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/webhooks/bolna")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-standly-webhook-secret", "wh-check-val-12345")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wh_res.status(), StatusCode::OK);
+        let wh_body = body_json(wh_res).await;
+        assert_eq!(wh_body["result"], "ignored");
+    }
+
+    let final_status: String = sqlx::query_scalar("SELECT status FROM calls WHERE id = ?")
+        .bind(active_call_ids[0].0)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(final_status, "cancelled");
+
+    let updates_for_cancelled: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM updates WHERE call_id = ?")
+            .bind(active_call_ids[0].0)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(updates_for_cancelled, 0);
+
+    // Provider statuses canceled, cancelled, stopped map to cancelled
+    for (idx, raw) in ["canceled", "cancelled", "stopped"].iter().enumerate() {
+        let exec_id = format!("exec-prov-cancel-{idx}");
+        let cid: i64 = sqlx::query(
+            "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+             VALUES (?, ?, 'ringing', 'live', '2026-12-18')",
+        )
+        .bind(divya_id)
+        .bind(&exec_id)
+        .execute(&state.pool)
+        .await
+        .unwrap()
+        .last_insert_rowid();
+
+        let wh_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/webhooks/bolna")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-standly-webhook-secret", "wh-check-val-12345")
+                    .body(Body::from(
+                        json!({ "execution_id": exec_id, "status": raw }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wh_res.status(), StatusCode::OK);
+        let st: String = sqlx::query_scalar("SELECT status FROM calls WHERE id = ?")
+            .bind(cid)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(st, "cancelled", "raw status {raw} should map to cancelled");
+    }
+}
+
+#[tokio::test]
+async fn test_text_checkin_fallback_and_overwrite_guard() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+
+    let divya_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Divya Rao', '+91-91000-0201', 1, 'Frontend Developer · Frontend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    let rahul_id: i64 = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, consent, role)
+         VALUES (1, 'Rahul Sharma', '+91-91000-0202', 1, 'Tech Lead · Backend Development')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let failed_call_id: i64 = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, 'exec-divya-failed', 'failed', 'live', ?)",
+    )
+    .bind(divya_id)
+    .bind(state.config.today_ist())
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let (divya_token, _, _, _) = login_as(&app, "divya.rao@technova.example", "team-fe").await;
+
+    // Missing required fields -> 422
+    let bad_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/check-in")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "yesterday_update": "   ", "today_plan": "Ship tests" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Valid text check-in -> 201 with extraction_method = 'text_checkin'
+    let ok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/check-in")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "yesterday_update": "Completed checkout UI refactor",
+                        "today_plan": "Add integration tests for voice cancellation",
+                        "blockers": ["Waiting on staging API credentials"],
+                        "call_id": failed_call_id,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::CREATED);
+    let created = body_json(ok_res).await;
+    assert_eq!(created["extraction_method"], "text_checkin");
+    assert_eq!(created["call_id"], failed_call_id);
+    assert_eq!(
+        created["yesterday_update"],
+        "Completed checkout UI refactor"
+    );
+    assert_eq!(
+        created["today_plan"],
+        "Add integration tests for voice cancellation"
+    );
+
+    // Visible in /api/me
+    let me_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_res.status(), StatusCode::OK);
+    let me_body = body_json(me_res).await;
+    let me_updates = me_body["updates"].as_array().unwrap();
+    assert_eq!(me_updates.len(), 1);
+    assert_eq!(me_updates[0]["extraction_method"], "text_checkin");
+
+    // Visible in /api/reports/daily
+    let rep_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/reports/daily")
+                .header(header::AUTHORIZATION, format!("Bearer {divya_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rep_res.status(), StatusCode::OK);
+    let rep_body = body_json(rep_res).await;
+    assert_eq!(rep_body["summary"]["updates_today"], 1);
+
+    // Audit log recorded text_checkin_submitted
+    let checkin_audit: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'text_checkin_submitted'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(checkin_audit, 1);
+
+    // Guardrail: cannot overwrite an existing completed voice update on the same day
+    sqlx::query(
+        "INSERT INTO updates (employee_id, update_date, yesterday_update, today_plan, extraction_method)
+         VALUES (?, ?, 'Voice yesterday', 'Voice today', 'bolna')",
+    )
+    .bind(rahul_id)
+    .bind(state.config.today_ist())
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let (rahul_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let overwrite_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/me/check-in")
+                .header(header::AUTHORIZATION, format!("Bearer {rahul_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "yesterday_update": "Attempted overwrite",
+                        "today_plan": "Should be rejected",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(overwrite_res.status(), StatusCode::CONFLICT);
+}

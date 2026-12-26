@@ -668,6 +668,12 @@ kbd {
 .deck-card[data-state="speaking"] .deck-status-dot {
   background: var(--lime);
 }
+.deck-card[data-state="cancelled"] .deck-status-dot {
+  background: var(--deck-muted);
+}
+.deck-card[data-state="error"] .deck-status-dot {
+  background: var(--neg, #e5534b);
+}
 .deck-line {
   font-family: var(--f-mono);
   font-size: 12px;

@@ -53,13 +53,13 @@ STATUS_MAP = {
     "no-answer": "no_answer",
     "busy": "busy",
     "balance-low": "failed",
-    "canceled": "failed",
-    "cancelled": "failed",
+    "canceled": "cancelled",
+    "cancelled": "cancelled",
     "failed": "failed",
-    "stopped": "failed",
+    "stopped": "cancelled",
     "error": "failed",
 }
-TERMINAL = frozenset({"completed", "no_answer", "busy", "failed", "no_response"})
+TERMINAL = frozenset({"completed", "no_answer", "busy", "failed", "no_response", "cancelled"})
 USER_TURN = re.compile(r"^\s*(user|employee|engineer)\s*:\s*\S", re.IGNORECASE | re.MULTILINE)
 ANY_TURN = re.compile(r"^\s*(user|employee|engineer|assistant|agent|standly|ai)\s*:", re.IGNORECASE | re.MULTILINE)
 
@@ -186,6 +186,8 @@ def apply_execution(
 ) -> str:
     """Write a normalized execution onto its call. Shared by webhooks and `/api/calls/sync`.
     Returns processed | ignored | already_processed. Does not commit."""
+    if call["status"] in TERMINAL:
+        return "ignored"
     status = event["status"]
     transcript = privacy.redact(event["transcript"])
     if status == "completed" and transcript and not has_user_turn(transcript):
@@ -268,6 +270,8 @@ def ingest_event(
         call = conn.execute("SELECT * FROM calls WHERE execution_id = ?", (event["execution_id"],)).fetchone()
         if call is None:
             return finish("unknown_call")
+        if call["status"] in TERMINAL:
+            return finish("ignored")
 
         if fetch is not None and event["status"] == "completed" and call["source"] != "simulated":
             try:

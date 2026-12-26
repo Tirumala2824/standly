@@ -182,7 +182,10 @@ export default function AgentStage({
   });
   const [lastHeard, setLastHeard] = useState<string>("");
   const [reply, setReply] = useState<AgentReply | null>(null);
+  const [speakTypedReplies, setSpeakTypedReplies] = useState(false);
 
+  const abortRef = useRef<AbortController | null>(null);
+  const querySeqRef = useRef(0);
   const runQueryRef = useRef<(q: string, shouldSpeak: boolean) => void>(() => {});
 
   const voice = useVoice({
@@ -193,10 +196,47 @@ export default function AgentStage({
     },
   });
 
+  const cancelActiveQuery = useCallback(
+    (caption = "Query cancelled.") => {
+      const wasActive =
+        abortRef.current !== null ||
+        voice.state === "thinking" ||
+        voice.state === "speaking" ||
+        voice.state === "listening";
+      querySeqRef.current += 1;
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+      voice.interrupt();
+      setActiveItemId(null);
+      if (wasActive) {
+        voice.setState("cancelled");
+        setAgentCaption(caption);
+      }
+    },
+    [voice]
+  );
+
+  useEffect(() => {
+    return () => {
+      querySeqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
   const runQuery = useCallback(
     (raw: string, shouldSpeak: boolean) => {
       const cleaned = raw.trim();
       if (!cleaned) return;
+      const seq = ++querySeqRef.current;
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       voice.interrupt();
       voice.clearNotice();
       setLastHeard(cleaned);
@@ -206,12 +246,23 @@ export default function AgentStage({
 
       void (async () => {
         let startedSpeaking = false;
+        let endedWithStatus = false;
         try {
-          const res = await postJSON<AgentReply>("/api/voice/query", {
-            question: cleaned,
-            date,
-          });
+          const res = await postJSON<AgentReply>(
+            "/api/voice/query",
+            {
+              question: cleaned,
+              date,
+            },
+            { signal: controller.signal }
+          );
+          if (seq !== querySeqRef.current || controller.signal.aborted || res.aborted) {
+            endedWithStatus = true;
+            return;
+          }
           if (!res.ok) {
+            endedWithStatus = true;
+            voice.setState("error");
             setAgentCaption(errorText(res.data, `Voice query failed (${res.status})`));
             return;
           }
@@ -224,9 +275,23 @@ export default function AgentStage({
             voice.speak(result.spoken, () => setActiveItemId(null));
           }
         } catch {
+          if (seq !== querySeqRef.current || controller.signal.aborted) {
+            endedWithStatus = true;
+            return;
+          }
+          endedWithStatus = true;
+          voice.setState("error");
           setAgentCaption("Could not reach the voice service. Please try again.");
         } finally {
-          if (!startedSpeaking) {
+          if (abortRef.current === controller) {
+            abortRef.current = null;
+          }
+          if (
+            !startedSpeaking &&
+            !endedWithStatus &&
+            seq === querySeqRef.current &&
+            !controller.signal.aborted
+          ) {
             voice.setState("idle");
           }
         }
@@ -269,8 +334,7 @@ export default function AgentStage({
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         if (ev.isComposing) return;
-        voice.interrupt();
-        setActiveItemId(null);
+        cancelActiveQuery();
         return;
       }
       if (!shortcutsEnabled) return;
@@ -286,7 +350,7 @@ export default function AgentStage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readBriefAloud, shortcutsEnabled, voice]);
+  }, [cancelActiveQuery, readBriefAloud, shortcutsEnabled]);
 
   // Dynamically derive filter options strictly from today's live insights & employees
   const availableTeams = useMemo(() => {
@@ -365,6 +429,10 @@ export default function AgentStage({
       ? "Checking"
       : voice.state === "speaking"
       ? "Standly"
+      : voice.state === "cancelled"
+      ? "Cancelled"
+      : voice.state === "error"
+      ? "Error"
       : reply
       ? "Answer"
       : lastHeard
@@ -379,6 +447,8 @@ export default function AgentStage({
   const pttText =
     voice.state === "listening"
       ? "Stop listening"
+      : voice.state === "thinking"
+      ? "Cancel"
       : voice.state === "speaking"
       ? "Interrupt"
       : "Push to talk";
@@ -404,7 +474,7 @@ export default function AgentStage({
                   key={p}
                   type="button"
                   className="prompt-chip"
-                  onClick={() => runQuery(p, true)}
+                  onClick={() => runQuery(p, speakTypedReplies)}
                 >
                   {capitalize(p)}
                 </button>
@@ -416,7 +486,7 @@ export default function AgentStage({
             className="command-dock"
             onSubmit={(ev) => {
               ev.preventDefault();
-              runQuery(question, true);
+              runQuery(question, speakTypedReplies);
             }}
           >
             <button
@@ -424,6 +494,10 @@ export default function AgentStage({
               className="ptt-btn"
               data-mode={voice.state}
               onClick={() => {
+                if (voice.state === "thinking") {
+                  cancelActiveQuery();
+                  return;
+                }
                 void voice.toggleListening();
               }}
               aria-pressed={voice.state === "listening"}
@@ -453,6 +527,14 @@ export default function AgentStage({
               </>
             )}
             <span><kbd>Esc</kbd>stop</span>
+            <button
+              type="button"
+              className="kbd-toggle"
+              aria-pressed={speakTypedReplies}
+              onClick={() => setSpeakTypedReplies((prev) => !prev)}
+            >
+              Spoken replies: {speakTypedReplies ? "On" : "Off"}
+            </button>
             <button
               type="button"
               className="kbd-toggle"

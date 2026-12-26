@@ -38,6 +38,8 @@ export default function VoiceDeck({
     listening: `Listening · ${Math.round(level * 100)}%`,
     thinking: "Checking updates",
     speaking: "Speaking",
+    cancelled: "Cancelled",
+    error: "Error",
   };
 
   return (

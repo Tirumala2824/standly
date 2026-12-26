@@ -1,4 +1,5 @@
 use axum::{
+    body::Bytes,
     extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
@@ -22,6 +23,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/calls/sync", post(sync_calls))
         .route("/api/calls/context/:employee_id", get(context_preview))
         .route("/api/calls/:call_id", get(call_detail))
+        .route("/api/calls/:call_id/cancel", post(cancel_call))
+}
+
+pub(crate) fn is_terminal_call_status(status: &str) -> bool {
+    matches!(
+        status,
+        "completed" | "failed" | "no_answer" | "busy" | "no_response" | "cancelled"
+    )
 }
 
 fn require_call_read(user: &AuthUser) -> AppResult<bool> {
@@ -414,5 +423,98 @@ async fn call_detail(
         "promises": [],
         "corrections": [],
         "webhook_events": webhooks,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct CancelCallIn {
+    reason: Option<String>,
+}
+
+async fn cancel_call(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(call_id): Path<i64>,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let row = sqlx::query(
+        "SELECT c.id, c.employee_id, c.status, c.execution_id, c.source, e.name AS employee_name
+         FROM calls c JOIN employees e ON e.id = c.employee_id
+         WHERE c.id = ?",
+    )
+    .bind(call_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("call not found".into()))?;
+
+    let eid: i64 = row.get("employee_id");
+    let emp_name: String = row.get("employee_name");
+    let is_owner = emp_name.eq_ignore_ascii_case(&user.name)
+        && (user.has_permission("calls:read_own") || user.has_permission("calls:read_all"));
+    let can_lead_cancel = if user.has_permission("calls:initiate") {
+        let dir = rbac::build_directory(&state.pool, &user).await?;
+        dir.allowed_backend_ids.contains(&eid)
+    } else {
+        false
+    };
+
+    if !is_owner && !can_lead_cancel {
+        return Err(AppError::Forbidden(format!(
+            "Forbidden: role \"{}\" cannot cancel call #{call_id}",
+            user.role.label
+        )));
+    }
+
+    let current_status: String = row.get("status");
+    if is_terminal_call_status(&current_status) {
+        return Err(AppError::Conflict(format!(
+            "call #{call_id} is already in terminal status \"{current_status}\""
+        )));
+    }
+
+    let reason = if body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice::<CancelCallIn>(&body)
+            .ok()
+            .and_then(|b| b.reason)
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty())
+    };
+
+    sqlx::query(
+        "UPDATE calls
+         SET status = 'cancelled',
+             processing_status = 'no_update',
+             error = COALESCE(?, error),
+             updated_at = datetime('now')
+         WHERE id = ?",
+    )
+    .bind(&reason)
+    .bind(call_id)
+    .execute(&state.pool)
+    .await?;
+
+    let cid_str = call_id.to_string();
+    let audit_detail = reason
+        .as_deref()
+        .map(|r| format!("cancelled from {current_status}: {r}"))
+        .unwrap_or_else(|| format!("cancelled from {current_status}"));
+    audit_log(
+        &state.pool,
+        &user.name,
+        "call_cancelled",
+        "call",
+        Some(&cid_str),
+        Some(&audit_detail),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "id": call_id,
+        "call_id": call_id,
+        "status": "cancelled",
+        "previous_status": current_status,
+        "processing_status": "no_update",
     })))
 }

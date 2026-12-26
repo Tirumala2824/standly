@@ -33,7 +33,8 @@ def test_documented_bolna_payload_is_normalized_and_redacted(conn, add_employee)
     assert upd["previous_commitment_status"] == "not_completed" and "API credentials" in upd["blockers"]
 
 
-@pytest.mark.parametrize("raw,mapped", [("stopped", "failed"), ("error", "failed"), ("balance-low", "failed"),
+@pytest.mark.parametrize("raw,mapped", [("stopped", "cancelled"), ("canceled", "cancelled"), ("cancelled", "cancelled"),
+                                        ("error", "failed"), ("balance-low", "failed"),
                                         ("no-answer", "no_answer"), ("busy", "busy"), ("call-disconnected", "disconnected"),
                                         ("rescheduled", "rescheduled"), ("initiated", "initiated")])
 def test_every_documented_bolna_status_maps(raw, mapped):

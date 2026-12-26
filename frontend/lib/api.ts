@@ -47,9 +47,32 @@ export async function getJSONOr<T>(path: string, cookieHeader: string, fallback:
   }
 }
 
-type SendResult<T> = { ok: boolean; status: number; data: T | { detail: string } };
+type SendOptions = { signal?: AbortSignal };
+type SendResult<T> = { ok: boolean; status: number; aborted?: boolean; data: T | { detail: string } };
 
-async function send<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<SendResult<T>> {
+function combineSignals(callerSignal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(CLIENT_TIMEOUT_MS);
+  if (!callerSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([callerSignal, timeoutSignal]);
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (callerSignal.aborted || timeoutSignal.aborted) {
+    controller.abort();
+  } else {
+    callerSignal.addEventListener("abort", onAbort, { once: true });
+    timeoutSignal.addEventListener("abort", onAbort, { once: true });
+  }
+  return controller.signal;
+}
+
+async function send<T>(
+  method: "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+  options?: SendOptions
+): Promise<SendResult<T>> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const csrf = readCsrfToken();
   if (csrf) headers["X-CSRF-Token"] = csrf;
@@ -59,11 +82,19 @@ async function send<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?:
       credentials: "include",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS),
+      signal: combineSignals(options?.signal),
     });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
+    if (options?.signal?.aborted) {
+      return {
+        ok: false,
+        status: 499,
+        aborted: true,
+        data: { detail: "Request cancelled." },
+      };
+    }
     const isTimeout =
       err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
     return {
@@ -78,16 +109,16 @@ async function send<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?:
   }
 }
 
-export function postJSON<T>(path: string, body?: unknown): Promise<SendResult<T>> {
-  return send<T>("POST", path, body);
+export function postJSON<T>(path: string, body?: unknown, options?: SendOptions): Promise<SendResult<T>> {
+  return send<T>("POST", path, body, options);
 }
 
-export function patchJSON<T>(path: string, body: unknown): Promise<SendResult<T>> {
-  return send<T>("PATCH", path, body);
+export function patchJSON<T>(path: string, body: unknown, options?: SendOptions): Promise<SendResult<T>> {
+  return send<T>("PATCH", path, body, options);
 }
 
-export function deleteJSON<T>(path: string): Promise<SendResult<T>> {
-  return send<T>("DELETE", path);
+export function deleteJSON<T>(path: string, options?: SendOptions): Promise<SendResult<T>> {
+  return send<T>("DELETE", path, undefined, options);
 }
 
 export function errorText(data: unknown, fallback: string): string {

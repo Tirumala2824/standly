@@ -289,7 +289,7 @@ export type SimulationResult = {
   update: UpdateRow | null;
 };
 
-export type AgentState = "idle" | "listening" | "thinking" | "speaking";
+export type AgentState = "idle" | "listening" | "thinking" | "speaking" | "cancelled" | "error";
 
 export type CitedSource = {
   update_id: number;

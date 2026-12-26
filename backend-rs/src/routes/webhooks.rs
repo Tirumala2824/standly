@@ -120,10 +120,11 @@ async fn bolna_webhook(
         return Ok(Json(json!({ "result": "unknown_call" })));
     };
 
-    let call = sqlx::query("SELECT id, employee_id, call_date FROM calls WHERE execution_id = ?")
-        .bind(exec_id)
-        .fetch_optional(&state.pool)
-        .await?;
+    let call =
+        sqlx::query("SELECT id, employee_id, call_date, status FROM calls WHERE execution_id = ?")
+            .bind(exec_id)
+            .fetch_optional(&state.pool)
+            .await?;
     let Some(call) = call else {
         let _ = sqlx::query("UPDATE webhook_events SET result = 'unknown_call' WHERE event_id = ?")
             .bind(&event_key)
@@ -137,12 +138,23 @@ async fn bolna_webhook(
     let call_date: String = call
         .get::<Option<String>, _>("call_date")
         .unwrap_or_else(|| state.config.today_ist());
+    let current_status: String = call.get("status");
+
+    if crate::routes::calls::is_terminal_call_status(&current_status) {
+        let _ = sqlx::query("UPDATE webhook_events SET result = 'ignored' WHERE event_id = ?")
+            .bind(&event_key)
+            .execute(&state.pool)
+            .await;
+        return Ok(Json(json!({ "result": "ignored" })));
+    }
 
     let mapped_status = match raw_status.as_str() {
         "call-disconnected" => "disconnected",
         "in-progress" => "in_progress",
         "no-answer" => "no_answer",
         "completed" => "completed",
+        "canceled" | "cancelled" | "stopped" => "cancelled",
+        "balance-low" | "error" => "failed",
         other => other,
     };
 
@@ -163,6 +175,14 @@ async fn bolna_webhook(
     .await?;
 
     if mapped_status != "completed" || redacted.as_deref().unwrap_or("").trim().is_empty() {
+        if crate::routes::calls::is_terminal_call_status(mapped_status)
+            && mapped_status != "completed"
+        {
+            let _ = sqlx::query("UPDATE calls SET processing_status = 'no_update' WHERE id = ?")
+                .bind(call_id)
+                .execute(&state.pool)
+                .await;
+        }
         let _ = sqlx::query("UPDATE webhook_events SET result = 'ignored' WHERE event_id = ?")
             .bind(&event_key)
             .execute(&state.pool)

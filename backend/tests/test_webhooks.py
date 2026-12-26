@@ -389,3 +389,35 @@ def test_unverified_and_processing_errors_remove_webhook_event_for_retry(conn, c
     ) == "processed"
     assert conn.execute("SELECT COUNT(*) FROM updates").fetchone()[0] == 1
 
+
+@pytest.mark.parametrize("raw_status", ["canceled", "cancelled", "stopped"])
+def test_provider_cancel_statuses_map_to_cancelled(conn, call, raw_status):
+    from app.services.webhooks import STATUS_MAP, TERMINAL
+
+    assert "cancelled" in TERMINAL
+    assert STATUS_MAP[raw_status] == "cancelled"
+    body = bolna_event(status=raw_status, transcript=None)
+    assert ingest_event(conn, body, None, SECRET, secret_header=SECRET) == "ignored"
+    row = conn.execute("SELECT status, processing_status FROM calls WHERE execution_id = 'exec-1'").fetchone()
+    assert row["status"] == "cancelled"
+    assert row["processing_status"] == "no_update"
+
+
+def test_late_webhook_cannot_overwrite_cancelled_call(conn, call):
+    conn.execute("UPDATE calls SET status = 'cancelled', processing_status = 'no_update' WHERE execution_id = 'exec-1'")
+    conn.commit()
+
+    # Late in-progress webhook
+    late_ip = bolna_event(status="in-progress", transcript=None)
+    assert ingest_event(conn, late_ip, None, SECRET, secret_header=SECRET) == "ignored"
+    assert conn.execute("SELECT status FROM calls WHERE execution_id = 'exec-1'").fetchone()[0] == "cancelled"
+
+    # Late completed webhook with transcript must also be ignored
+    late_done = bolna_event(status="completed", transcript="user: Finished API work. Working on tests.")
+    assert ingest_event(conn, late_done, None, SECRET, secret_header=SECRET, update_date="2026-12-15") == "ignored"
+    assert conn.execute("SELECT status FROM calls WHERE execution_id = 'exec-1'").fetchone()[0] == "cancelled"
+    assert conn.execute("SELECT COUNT(*) FROM updates").fetchone()[0] == 0
+    ev = conn.execute("SELECT result FROM webhook_events WHERE provider_status = 'completed'").fetchone()
+    assert ev["result"] == "ignored"
+
+

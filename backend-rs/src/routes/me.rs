@@ -16,6 +16,7 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/me", get(my_record))
+        .route("/api/me/check-in", post(my_check_in))
         .route("/api/me/consent", post(my_consent))
         .route("/api/me/skip-today", post(my_skip_today))
         .route("/api/me/export", get(my_export))
@@ -58,6 +59,7 @@ async fn build_self_record(state: &AppState, emp: &sqlx::sqlite::SqliteRow) -> A
                 "blockers": serde_json::from_str::<Value>(&b).unwrap_or_else(|_| json!([])),
                 "dependencies": serde_json::from_str::<Value>(&d).unwrap_or_else(|_| json!([])),
                 "uncertain_dependencies": serde_json::from_str::<Value>(&ud).unwrap_or_else(|_| json!([])),
+                "extraction_method": r.get::<String, _>("extraction_method"),
                 "corrected": r.get::<i64, _>("corrected") != 0,
             })
         })
@@ -140,6 +142,152 @@ async fn build_self_record(state: &AppState, emp: &sqlx::sqlite::SqliteRow) -> A
 async fn my_record(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
     let emp = find_self_employee(&state, &user).await?;
     Ok(Json(build_self_record(&state, &emp).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckInIn {
+    yesterday_update: String,
+    today_plan: String,
+    #[serde(default)]
+    blockers: Vec<String>,
+    call_id: Option<i64>,
+    previous_commitment_status: Option<String>,
+}
+
+async fn my_check_in(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CheckInIn>,
+) -> AppResult<(StatusCode, Json<Value>)> {
+    let emp = find_self_employee(&state, &user).await?;
+    let emp_id: i64 = emp.get("id");
+    let emp_name: String = emp.get("name");
+    let today = state.config.today_ist();
+
+    let yesterday = body.yesterday_update.trim().to_string();
+    let today_plan = body.today_plan.trim().to_string();
+    if yesterday.is_empty() {
+        return Err(AppError::Unprocessable(
+            "yesterday_update is required".into(),
+        ));
+    }
+    if today_plan.is_empty() {
+        return Err(AppError::Unprocessable("today_plan is required".into()));
+    }
+
+    let blockers: Vec<String> = body
+        .blockers
+        .into_iter()
+        .map(|b| b.trim().to_string())
+        .filter(|b| !b.is_empty())
+        .collect();
+
+    let prev_status = body
+        .previous_commitment_status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown");
+    if !matches!(
+        prev_status,
+        "completed" | "partially_completed" | "not_completed" | "unknown"
+    ) {
+        return Err(AppError::Unprocessable(
+            "previous_commitment_status must be completed, partially_completed, not_completed, or unknown".into(),
+        ));
+    }
+
+    // Do not overwrite an existing completed standup update for today.
+    let existing = sqlx::query(
+        "SELECT id, extraction_method FROM updates WHERE employee_id = ? AND update_date = ? LIMIT 1",
+    )
+    .bind(emp_id)
+    .bind(&today)
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some(row) = existing {
+        let existing_id: i64 = row.get("id");
+        let method: String = row.get("extraction_method");
+        let detail = if method == "text_checkin" {
+            format!(
+                "You already submitted a text check-in for today (update #{existing_id}). Edit it via PATCH /api/updates/{existing_id}."
+            )
+        } else {
+            format!(
+                "A completed voice standup update already exists for today (update #{existing_id}). Edit it via PATCH /api/updates/{existing_id}."
+            )
+        };
+        return Err(AppError::Conflict(detail));
+    }
+
+    if let Some(cid) = body.call_id {
+        let call_owner: Option<i64> =
+            sqlx::query_scalar("SELECT employee_id FROM calls WHERE id = ?")
+                .bind(cid)
+                .fetch_optional(&state.pool)
+                .await?;
+        match call_owner {
+            None => return Err(AppError::NotFound(format!("call #{cid} not found"))),
+            Some(owner_id) if owner_id != emp_id => {
+                return Err(AppError::Forbidden(format!(
+                    "Forbidden: call #{cid} does not belong to you"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+
+    let blockers_json = serde_json::to_string(&blockers).unwrap_or_else(|_| "[]".into());
+    let res = sqlx::query(
+        "INSERT INTO updates (
+            employee_id, call_id, update_date, yesterday_update, previous_commitment_status,
+            today_plan, blockers, dependencies, uncertain_dependencies, extraction_method
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 'text_checkin')",
+    )
+    .bind(emp_id)
+    .bind(body.call_id)
+    .bind(&today)
+    .bind(&yesterday)
+    .bind(prev_status)
+    .bind(&today_plan)
+    .bind(&blockers_json)
+    .execute(&state.pool)
+    .await?;
+
+    let update_id = res.last_insert_rowid();
+    let uid_str = update_id.to_string();
+    let detail = body
+        .call_id
+        .map(|cid| format!("self-service text check-in for call #{cid}"))
+        .unwrap_or_else(|| "self-service text check-in".to_string());
+    audit_log(
+        &state.pool,
+        &user.name,
+        "text_checkin_submitted",
+        "update",
+        Some(&uid_str),
+        Some(&detail),
+    )
+    .await;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": update_id,
+            "employee_id": emp_id,
+            "employee_name": emp_name,
+            "call_id": body.call_id,
+            "update_date": today,
+            "yesterday_update": yesterday,
+            "previous_commitment_status": prev_status,
+            "today_plan": today_plan,
+            "blockers": blockers,
+            "dependencies": [],
+            "uncertain_dependencies": [],
+            "extraction_method": "text_checkin",
+            "corrected": false,
+        })),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
