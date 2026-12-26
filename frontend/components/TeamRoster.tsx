@@ -1,11 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import CallButton from "./CallButton";
 import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
 import { RoleTag } from "./Tags";
 import type { DirectoryUser, HiddenRoleReport, RoleCoverageItem } from "@/lib/rbac";
+import { useUrlFilters } from "@/lib/useUrlFilters";
+
+const TEAM_FILTER_DEFAULTS = {
+  role: "all",
+  team: "all",
+  q: "",
+};
 
 export default function TeamRoster({
   users,
@@ -18,9 +25,10 @@ export default function TeamRoster({
   hiddenRoles: HiddenRoleReport[];
   canInitiateCall: boolean;
 }) {
-  const [roleFilter, setRoleFilter] = useState("all");
-  const [teamFilter, setTeamFilter] = useState("all");
-  const [query, setQuery] = useState("");
+  const { filters, setFilter, setFilters, toggleFilter } = useUrlFilters(TEAM_FILTER_DEFAULTS);
+  const roleFilter = filters.role;
+  const teamFilter = filters.team;
+  const query = filters.q;
 
   const visibleRoleTabs = useMemo(
     () => roleCoverage.filter((r) => r.visibleCount > 0),
@@ -61,8 +69,7 @@ export default function TeamRoster({
               count: users.length,
               pressed: roleFilter === "all" && teamFilter === "all",
               onToggle: () => {
-                setRoleFilter("all");
-                setTeamFilter("all");
+                setFilters({ role: "all", team: "all" });
               },
             },
             ...visibleRoleTabs.map((r) => ({
@@ -71,7 +78,7 @@ export default function TeamRoster({
               count: r.visibleCount,
               leading: <span className="role-dot" style={{ background: r.roleTone }} aria-hidden="true" />,
               pressed: roleFilter === r.roleId,
-              onToggle: () => setRoleFilter(roleFilter === r.roleId ? "all" : r.roleId),
+              onToggle: () => toggleFilter("role", r.roleId),
             })),
           ]}
         />
@@ -80,7 +87,7 @@ export default function TeamRoster({
           type="search"
           className="filter-search"
           value={query}
-          onChange={(ev) => setQuery(ev.target.value)}
+          onChange={(ev) => setFilter("q", ev.target.value)}
           placeholder="Search people"
           aria-label="Search people"
         />
@@ -94,7 +101,7 @@ export default function TeamRoster({
             label: name,
             count,
             pressed: teamFilter === name,
-            onToggle: () => setTeamFilter(teamFilter === name ? "all" : name),
+            onToggle: () => toggleFilter("team", name),
           }))}
         />
       )}

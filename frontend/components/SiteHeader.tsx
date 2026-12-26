@@ -67,6 +67,7 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
 
   const tabs: { href: string; label: string; count?: number; active: boolean; show: boolean }[] = [
     { href: "/", label: "Today", active: pathname === "/" || pathname.startsWith("/items/"), show: true },
+    { href: "/verdo", label: "Verdo", active: pathname.startsWith("/verdo"), show: true },
     { href: "/review", label: "Review", active: pathname.startsWith("/review"), show: true },
     { href: "/dependencies", label: "Blockers", active: pathname.startsWith("/dependencies"), show: true },
     { href: "/commitments", label: "Commitments", active: pathname.startsWith("/commitments"), show: true },
