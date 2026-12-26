@@ -32,7 +32,12 @@ type AccountsPayload = {
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const sp = await searchParams;
   const safeNext = sanitizeRedirectPath(sp.next);
-  const existing = await getSessionFromBackend();
+  let existing = null;
+  try {
+    existing = await getSessionFromBackend();
+  } catch {
+    // Allow login page to render even if backend is temporarily unreachable.
+  }
   if (existing) {
     redirect(safeNext);
   }

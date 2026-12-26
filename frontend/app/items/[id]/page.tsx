@@ -25,11 +25,11 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const sp = await searchParams;
-  const session = await getSessionFromBackend();
-  if (!session) {
-    return { title: "Insight Details" };
-  }
   try {
+    const session = await getSessionFromBackend();
+    if (!session) {
+      return { title: "Insight Details" };
+    }
     const cookieHeader = await getCookieHeader();
     const date = isIsoDate(sp.date) ? sp.date : (await getAppContext(cookieHeader)).today;
     const item = await getJSON<Insight>(`/api/insights/${encodeURIComponent(id)}?as_of=${date}`, cookieHeader);

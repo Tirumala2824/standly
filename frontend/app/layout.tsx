@@ -30,7 +30,12 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const session = await getSessionFromBackend();
+  let session = null;
+  try {
+    session = await getSessionFromBackend();
+  } catch {
+    // Keep shell resilient if backend is temporarily unreachable so route error.tsx can render.
+  }
   let visiblePeopleCount = 0;
   let callsCount = 0;
 
