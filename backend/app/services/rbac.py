@@ -560,9 +560,36 @@ def parse_team(role_text: str | None) -> str:
     return parts[-1] if len(parts) > 1 else ""
 
 
-def classify_employee_role(conn: sqlite3.Connection, role_text: str | None) -> dict[str, Any]:
+def _load_role_rules(conn: sqlite3.Connection) -> list[tuple[str, tuple[str, ...]]]:
     snapshot = _get_policy_snapshot(conn)
-    return _clone_role(_classify_role_from_snapshot(snapshot, role_text))
+    return list(snapshot.rules)
+
+
+def _classify_role_with_data(
+    role_text: str | None,
+    roles: dict[str, dict[str, Any]],
+    rules: Iterable[tuple[str, tuple[str, ...]]],
+) -> dict[str, Any]:
+    hay = (role_text or "").lower()
+    for role_id, terms in rules:
+        if any(t in hay for t in terms) and role_id in roles:
+            return roles[role_id]
+    return roles.get("team") or next(iter(roles.values()))
+
+
+def classify_employee_role(
+    conn: sqlite3.Connection,
+    role_text: str | None,
+    *,
+    roles: dict[str, dict[str, Any]] | None = None,
+    rules: list[tuple[str, tuple[str, ...]]] | None = None,
+) -> dict[str, Any]:
+    if roles is not None and rules is not None:
+        return _clone_role(_classify_role_with_data(role_text, roles, rules))
+    snapshot = _get_policy_snapshot(conn)
+    loaded_roles = roles if roles is not None else snapshot.roles
+    loaded_rules: Iterable[tuple[str, tuple[str, ...]]] = rules if rules is not None else snapshot.rules
+    return _clone_role(_classify_role_with_data(role_text, loaded_roles, loaded_rules))
 
 
 def has_permission(user: dict[str, Any], permission: str) -> bool:

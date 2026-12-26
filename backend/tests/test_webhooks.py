@@ -280,3 +280,112 @@ def test_health_stays_responsive_while_webhook_waits_on_slow_bolna_fetch(tmp_pat
             assert webhook_resp.json() == {"result": "processed"}
 
     asyncio.run(scenario())
+
+
+def test_sqlite_write_lock_released_during_fetch_and_inflight_duplicate_deduped(tmp_path):
+    from app.db import connect, init_db
+
+    db_path = tmp_path / "lock_check.db"
+    setup = connect(db_path)
+    init_db(setup)
+    emp = int(setup.execute(
+        "INSERT INTO employees (team_id, name, phone, consent) VALUES (1, 'Rahul Mehta', '+910099', 1)"
+    ).lastrowid)
+    setup.execute(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date) "
+        "VALUES (?, 'exec-1', 'queued', 'live', '2026-12-18')",
+        (emp,),
+    )
+    setup.commit()
+
+    body = bolna_event()
+    fetch_calls = 0
+
+    def fetch_during_concurrent_write(execution_id: str):
+        nonlocal fetch_calls
+        fetch_calls += 1
+
+        # Open a second connection with zero busy timeout: if ingest_event still held a
+        # SQLite write transaction across fetch, this write would immediately fail with
+        # sqlite3.OperationalError: database is locked.
+        writer = connect(db_path)
+        try:
+            writer.execute("PRAGMA busy_timeout = 0")
+            writer.execute(
+                "INSERT INTO employees (team_id, name, phone, consent) VALUES (1, 'Priya Nair', '+910100', 1)"
+            )
+            writer.commit()
+
+            # A duplicate webhook arriving while fetch is in flight must be deduplicated
+            # without calling Bolna a second time.
+            assert ingest_event(
+                writer,
+                body,
+                None,
+                SECRET,
+                secret_header=SECRET,
+                fetch=fetch_during_concurrent_write,
+                update_date="2026-12-18",
+            ) == "duplicate"
+        finally:
+            writer.close()
+
+        return {"id": execution_id, "status": "completed", "transcript": "assistant: Hi\nuser: Done with API."}
+
+    try:
+        result = ingest_event(
+            setup,
+            body,
+            None,
+            SECRET,
+            secret_header=SECRET,
+            fetch=fetch_during_concurrent_write,
+            update_date="2026-12-18",
+        )
+        assert result == "processed"
+        assert fetch_calls == 1
+        assert setup.execute("SELECT COUNT(*) FROM employees WHERE name = 'Priya Nair'").fetchone()[0] == 1
+    finally:
+        setup.close()
+
+
+def test_unverified_and_processing_errors_remove_webhook_event_for_retry(conn, call, monkeypatch):
+    from app.services import webhooks as webhooks_service
+
+    body = bolna_event()
+
+    # 1. fetch returning None ("unverified") must not consume the deduplication key.
+    assert ingest_event(conn, body, None, SECRET, secret_header=SECRET, fetch=lambda _: None) == "unverified"
+    assert conn.execute("SELECT COUNT(*) FROM webhook_events").fetchone()[0] == 0
+
+    # 2. Unexpected error inside apply_execution must roll back partial writes,
+    #    record processing_status='failed', and remove webhook_events so retry succeeds.
+    def broken_record_update(*_args, **_kwargs):
+        raise RuntimeError("record_update crashed")
+
+    monkeypatch.setattr(webhooks_service, "record_update", broken_record_update)
+    with pytest.raises(RuntimeError, match="record_update crashed"):
+        ingest_event(conn, body, None, SECRET, secret_header=SECRET, update_date="2026-12-15")
+
+    assert conn.execute("SELECT COUNT(*) FROM webhook_events").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM updates").fetchone()[0] == 0
+    call_row = conn.execute(
+        "SELECT status, processing_status, processing_error FROM calls WHERE execution_id = 'exec-1'"
+    ).fetchone()
+    assert call_row["status"] == "queued"
+    assert call_row["processing_status"] == "failed"
+    assert "record_update crashed" in (call_row["processing_error"] or "")
+
+    # 3. Redelivery after recovery succeeds rather than returning "duplicate".
+    monkeypatch.undo()
+    assert ingest_event(
+        conn,
+        body,
+        None,
+        SECRET,
+        secret_header=SECRET,
+        fetch=lambda _: json.loads(body),
+        update_date="2026-12-15",
+    ) == "processed"
+    assert conn.execute("SELECT COUNT(*) FROM updates").fetchone()[0] == 1
+
