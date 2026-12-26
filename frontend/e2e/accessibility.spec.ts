@@ -268,7 +268,7 @@ test.describe("live regions and error identification", () => {
 
   test("announces sync status on /calls without moving focus", async ({ page }) => {
     await page.goto("/calls");
-    const syncBtn = page.getByRole("button", { name: /Sync calls from Bolna/i });
+    const syncBtn = page.getByRole("button", { name: /Sync calls/i });
     await syncBtn.click();
     const statusRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"], [role="alert"][aria-live="assertive"][aria-atomic="true"]').first();
     await expect(statusRegion).not.toHaveText("", { timeout: 10000 });
