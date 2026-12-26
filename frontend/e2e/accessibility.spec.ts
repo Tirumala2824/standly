@@ -1032,5 +1032,68 @@ test.describe("table semantics and heading hierarchy", () => {
     await page.goto("/me");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
+
+  test("inline passcode reset on /accounts exposes disclosure state, label, hint, and passes axe", async ({
+    page,
+  }) => {
+    await page.goto("/accounts");
+    await expect(page.getByRole("heading", { level: 1, name: "Accounts & sessions" })).toBeVisible();
+
+    const firstRow = page.locator("ul.side-list > li").first();
+    await expect(firstRow).toBeVisible();
+
+    const resetBtn = firstRow.getByRole("button", { name: "Reset passcode" });
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(resetBtn).not.toHaveAttribute("aria-controls");
+
+    await resetBtn.click();
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "true");
+
+    const formId = await resetBtn.getAttribute("aria-controls");
+    expect(formId).toBeTruthy();
+
+    const resetForm = firstRow.locator("form");
+    await expect(resetForm).toBeVisible();
+    await expect(resetForm).toHaveAttribute("id", formId!);
+
+    const passwordInput = resetForm.locator('input[type="password"]');
+    await expect(passwordInput).toBeVisible();
+    await expect(passwordInput).toHaveAccessibleName(/^New passcode for .+/);
+    await expect(passwordInput).not.toHaveAttribute("placeholder");
+    await expect(passwordInput).toHaveAttribute("autocomplete", "new-password");
+
+    const hintId = await passwordInput.getAttribute("aria-describedby");
+    expect(hintId).toBeTruthy();
+
+    const hintEl = resetForm.locator(`[id="${hintId}"]`);
+    await expect(hintEl).toBeVisible();
+    await expect(hintEl).toHaveText("Minimum 8 characters.");
+    await expect(passwordInput).toHaveAccessibleDescription("Minimum 8 characters.");
+
+    // Ensure requirement hint is outside <label> so it is not duplicated in the accessible name.
+    const hintInsideLabel = await hintEl.evaluate((el) => Boolean(el.closest("label")));
+    expect(hintInsideLabel).toBe(false);
+
+    // Run axe-core WCAG 2.1/2.2 A/AA audit on the expanded passcode reset form.
+    const result = await new AxeBuilder({ page })
+      .include(`[id="${formId}"]`)
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+
+    // Also run full-page axe-core audit on /accounts with the form expanded.
+    const pageResult = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    const pageSerious = pageResult.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(pageSerious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+
+    // Collapsing via Cancel removes aria-controls and resets aria-expanded.
+    await resetForm.getByRole("button", { name: "Cancel" }).click();
+    await expect(resetForm).toHaveCount(0);
+    await expect(resetBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(resetBtn).not.toHaveAttribute("aria-controls");
+  });
 });
 
