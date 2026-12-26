@@ -9,7 +9,6 @@ use standly_domain::{
     AppError, AppMode, CallSource, DemoResetResponse, DemoScenario, DemoScenarioDetail, DemoStatus,
     ExtractRequest, SimulateCallRequest, SimulationResult, SimulationTraceStep,
 };
-use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::auth::rbac::{self, ApiAuthUser};
@@ -125,12 +124,37 @@ async fn simulate_call(
     }
 
     let today = state.config.today_ist();
+    let emp_guard: Option<(i64, Option<String>)> =
+        sqlx::query_as("SELECT consent, skip_date FROM employees WHERE id = ?")
+            .bind(body.employee_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((consent, skip_date)) = emp_guard else {
+        return Err(AppError::NotFound("employee not found".into()).into());
+    };
+    if consent == 0 {
+        return Err(
+            AppError::Conflict("employee has not given consent to be called".into()).into(),
+        );
+    }
+    if skip_date.as_deref() == Some(today.as_str()) {
+        return Err(AppError::Conflict("employee asked to skip today's call".into()).into());
+    }
+
+    let context_val = standly_storage::calls::build_call_context(&state.pool, body.employee_id)
+        .await
+        .ok()
+        .and_then(|c| serde_json::to_value(c).ok())
+        .and_then(|v| v.as_object().cloned())
+        .map(|m| m.into_iter().collect())
+        .unwrap_or_default();
+
     let redacted = redact_pii(&lines.join("\n"));
     let exec_id = format!("sim-{}", &Uuid::new_v4().simple().to_string()[..12]);
 
     let call_res = sqlx::query(
         "INSERT INTO calls (employee_id, execution_id, status, provider_status, source, call_date, transcript, duration_seconds, processing_status, updated_at)
-         VALUES (?, ?, 'completed', 'completed', 'simulated', ?, ?, 60.0, 'processed', datetime('now'))",
+         VALUES (?, ?, 'dry_run', 'dry_run', 'simulated', ?, ?, 60.0, 'pending', datetime('now'))",
     )
     .bind(body.employee_id)
     .bind(&exec_id)
@@ -140,6 +164,22 @@ async fn simulate_call(
     .await?;
     let call_id = call_res.last_insert_rowid();
 
+    let _ = crate::routes::webhooks::ingest_call_execution(
+        &state,
+        crate::routes::webhooks::CallExecutionInput {
+            call_id,
+            employee_id: body.employee_id,
+            call_date: &today,
+            status: "disconnected",
+            provider_status: "call-disconnected",
+            raw_transcript: None,
+            duration_seconds: None,
+            error: None,
+            extracted_data: None,
+        },
+    )
+    .await?;
+
     let (emp_name, roster) =
         standly_storage::webhooks::load_employee_and_roster(&state.pool, body.employee_id).await?;
 
@@ -147,7 +187,7 @@ async fn simulate_call(
         .ai
         .extract_standup(&ExtractRequest {
             transcript: redacted.clone(),
-            employee_name: emp_name,
+            employee_name: emp_name.clone(),
             known_names: roster,
             roster: None,
             aliases: None,
@@ -180,6 +220,61 @@ async fn simulate_call(
     )
     .await?;
 
+    let ext_update_json = extracted
+        .as_ref()
+        .and_then(|e| serde_json::to_value(&e.update).ok())
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "employee_name": emp_name,
+                "yesterday_update": redacted,
+                "previous_commitment_status": "unknown",
+                "today_plan": null,
+                "blockers": [],
+                "dependencies": [],
+                "uncertain_dependencies": [],
+            })
+        });
+    crate::routes::webhooks::process_update_skills(
+        &state,
+        body.employee_id,
+        &emp_name,
+        update_id,
+        &today,
+        &ext_update_json,
+    )
+    .await?;
+
+    sqlx::query(
+        "UPDATE calls SET status = 'completed', provider_status = 'completed', processing_status = 'processed', updated_at = datetime('now') WHERE id = ?",
+    )
+    .bind(call_id)
+    .execute(&state.pool)
+    .await?;
+
+    let dup_result = crate::routes::webhooks::ingest_call_execution(
+        &state,
+        crate::routes::webhooks::CallExecutionInput {
+            call_id,
+            employee_id: body.employee_id,
+            call_date: &today,
+            status: "completed",
+            provider_status: "completed",
+            raw_transcript: Some(&redacted),
+            duration_seconds: Some(60.0),
+            error: None,
+            extracted_data: None,
+        },
+    )
+    .await?;
+
+    let update_row = sqlx::query(
+        "SELECT u.*, e.name AS employee_name FROM updates u JOIN employees e ON e.id = u.employee_id WHERE u.id = ?",
+    )
+    .bind(update_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .map(|r| standly_storage::updates::row_to_update(&r));
+
     let cid_str = call_id.to_string();
     audit_log(
         &state.pool,
@@ -199,14 +294,35 @@ async fn simulate_call(
             update_id,
             source: CallSource::Simulated,
             status: "completed".into(),
-            context_sent: HashMap::new(),
-            trace: vec![SimulationTraceStep {
-                step: "simulated_call".into(),
-                status: Some("completed".into()),
-                result: Some("processed".into()),
-                detail: "Simulated standup transcript ingested".into(),
-            }],
-            update: None,
+            context_sent: context_val,
+            trace: vec![
+                SimulationTraceStep {
+                    step: "initiate".into(),
+                    status: Some("dry_run".into()),
+                    result: Some("ok".into()),
+                    detail: "Dry-run call initiated with consent, skip-today, and window guards"
+                        .into(),
+                },
+                SimulationTraceStep {
+                    step: "webhook".into(),
+                    status: Some("call-disconnected".into()),
+                    result: Some("ignored".into()),
+                    detail: "Intermediate disconnect webhook recorded".into(),
+                },
+                SimulationTraceStep {
+                    step: "webhook".into(),
+                    status: Some("completed".into()),
+                    result: Some("processed".into()),
+                    detail: "Completed transcript redacted, extracted, and skills executed".into(),
+                },
+                SimulationTraceStep {
+                    step: "webhook".into(),
+                    status: Some("completed (redelivery)".into()),
+                    result: Some(dup_result.into()),
+                    detail: "Duplicate webhook redelivery safely ignored".into(),
+                },
+            ],
+            update: update_row,
         }),
     ))
 }
