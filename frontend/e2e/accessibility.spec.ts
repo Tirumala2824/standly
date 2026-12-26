@@ -1083,9 +1083,19 @@ test.describe("disclosure focus management (WCAG 2.2 SC 2.4.3)", () => {
   test("AccountManager manages aria-expanded and restores focus on Escape, Cancel, and Confirm reset", async ({
     page,
   }) => {
+    // Intercept reset-passcode so we exercise the full pending -> closed -> refresh focus restoration
+    // lifecycle without mutating seeded demo credentials used by later E2E specs (e.g., Divya Rao).
+    await page.route("**/api/accounts/*/reset-passcode", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true }),
+      });
+    });
+
     await page.goto("/accounts");
 
-    // Pick a non-admin account row so resetting its passcode does not affect demo sign-ins.
+    // Pick a non-admin account row.
     const targetRow = page
       .locator(".side-list > li")
       .filter({ hasNotText: "Meenakshi Rao" })
