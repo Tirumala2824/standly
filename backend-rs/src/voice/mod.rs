@@ -1,24 +1,6 @@
-use regex::Regex;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
 
-static EMAIL_RE: OnceLock<Regex> = OnceLock::new();
-static PHONE_RE: OnceLock<Regex> = OnceLock::new();
-static LONG_DIGITS_RE: OnceLock<Regex> = OnceLock::new();
-
-/// Redact PII (emails, phone numbers, long numeric IDs) from voice transcripts and prompts.
-pub fn redact_pii(text: &str) -> String {
-    let email_re = EMAIL_RE
-        .get_or_init(|| Regex::new(r"[\w.+-]+@[\w-]+\.[\w.-]+").expect("valid email regex"));
-    let phone_re =
-        PHONE_RE.get_or_init(|| Regex::new(r"\+?\d[\d\s().-]{7,}\d").expect("valid phone regex"));
-    let digits_re =
-        LONG_DIGITS_RE.get_or_init(|| Regex::new(r"\b\d{9,}\b").expect("valid digits regex"));
-
-    let s = email_re.replace_all(text, "[email]");
-    let s = phone_re.replace_all(&s, "[phone]");
-    digits_re.replace_all(&s, "[number]").into_owned()
-}
+pub use standly_storage::seed::redact_pii;
 
 /// Build fallback voice provider metadata when `ai-service` is unreachable.
 pub fn fallback_providers_summary() -> Value {

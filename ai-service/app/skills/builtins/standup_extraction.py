@@ -82,7 +82,8 @@ class StandupExtractionSkill(Skill):
             else None
         )
         category = (config or {}).get("bolna_extraction_category", settings.bolna_extraction_category)
-        structured = extraction.from_bolna(payload.get("extracted_data"), category=category)
+        redacted_extracted_data = privacy.redact_extracted_data(payload.get("extracted_data"))
+        structured = extraction.from_bolna(redacted_extracted_data, category=category)
         today = payload.get("today")
         llm = build_llm_fn(settings, known_names=known_names, today=today)
         ext, method = extraction.extract_update(
