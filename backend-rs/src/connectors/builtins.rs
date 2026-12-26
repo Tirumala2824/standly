@@ -1,16 +1,25 @@
 use async_trait::async_trait;
+use axum::http::HeaderMap;
 use hmac::{Hmac, Mac};
-use serde_json::Value;
-use sha2::Sha256;
+use reqwest::Client;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::Row;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
 
 use crate::config::RunMode;
+use crate::state::AppState;
 
-use super::crypto::{resolve_secret_value, validate_secret_map};
+use super::crypto::{decrypt_secrets_with_fallback, resolve_secret_value, validate_secret_map};
 use super::ssrf::{resolve_and_build_client, validate_url_static};
 use super::{
     Connector, ConnectorDispatchResult, ConnectorFieldSpec, ConnectorManifest, ConnectorTestResult,
+    ResolvedVoiceProvider, VoiceCallInitResult, VoiceCallRequest, VoiceExecutionStatus,
+    VoiceProvider, VoiceWebhookEvent,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -248,11 +257,29 @@ impl Connector for BolnaConnector {
             .send()
             .await
         {
-            Ok(r) => ConnectorDispatchResult {
-                delivered: r.status().is_success(),
-                status_code: Some(r.status().as_u16()),
-                message: format!("Bolna responded HTTP {}", r.status().as_u16()),
-            },
+            Ok(r) => {
+                let status = r.status();
+                let body_val = r.json::<Value>().await.ok();
+                let exec_id = body_val.as_ref().and_then(|v| {
+                    v.get("execution_id")
+                        .or_else(|| v.get("id"))
+                        .and_then(|id| id.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                });
+                let message = match exec_id {
+                    Some(id) => format!(
+                        "Bolna responded HTTP {} (execution_id={id})",
+                        status.as_u16()
+                    ),
+                    None => format!("Bolna responded HTTP {}", status.as_u16()),
+                };
+                ConnectorDispatchResult {
+                    delivered: status.is_success(),
+                    status_code: Some(status.as_u16()),
+                    message,
+                }
+            }
             Err(e) => ConnectorDispatchResult {
                 delivered: false,
                 status_code: None,
@@ -1077,4 +1104,563 @@ pub fn sign_hmac(secret: &str, body: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key size");
     mac.update(body);
     hex::encode(mac.finalize().into_bytes())
+}
+
+pub fn map_bolna_status(raw_status: &str) -> String {
+    match raw_status.trim().to_lowercase().as_str() {
+        "call-disconnected" => "disconnected".to_string(),
+        "in-progress" => "in_progress".to_string(),
+        "no-answer" => "no_answer".to_string(),
+        "completed" => "completed".to_string(),
+        "canceled" => "cancelled".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn parse_bolna_payload(payload: &Value, raw_body: &[u8]) -> VoiceWebhookEvent {
+    let data = payload
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(payload);
+
+    let execution_id = data
+        .get("execution_id")
+        .or_else(|| data.get("id"))
+        .or_else(|| payload.get("execution_id"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let raw_status = data
+        .get("status")
+        .or_else(|| payload.get("status"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_lowercase();
+
+    let status = map_bolna_status(&raw_status);
+
+    let event_id = payload
+        .get("event_id")
+        .or_else(|| data.get("event_id"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| execution_id.as_ref().map(|ex| format!("{ex}:{raw_status}")))
+        .unwrap_or_else(|| {
+            let mut h = Sha256::new();
+            h.update(raw_body);
+            hex::encode(h.finalize())
+        });
+
+    let transcript = data
+        .get("transcript")
+        .or_else(|| payload.get("transcript"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let duration_seconds = data
+        .get("conversation_duration")
+        .or_else(|| data.get("duration_seconds"))
+        .or_else(|| data.get("duration"))
+        .or_else(|| payload.get("conversation_duration"))
+        .or_else(|| payload.get("duration_seconds"))
+        .or_else(|| payload.get("duration"))
+        .and_then(|v| v.as_f64());
+
+    let error = data
+        .get("error_message")
+        .or_else(|| data.get("error"))
+        .or_else(|| payload.get("error_message"))
+        .or_else(|| payload.get("error"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let extracted_data = data
+        .get("extracted_data")
+        .or_else(|| payload.get("extracted_data"))
+        .cloned();
+
+    VoiceWebhookEvent {
+        event_id,
+        execution_id,
+        status,
+        provider_status: raw_status,
+        transcript,
+        duration_seconds,
+        error,
+        extracted_data,
+    }
+}
+
+pub struct BolnaVoiceProvider {
+    http: Client,
+    base_url: String,
+    agent_id: String,
+    api_key: String,
+    from_number: Option<String>,
+    webhook_secret: Option<String>,
+    allowed_ips: Vec<String>,
+}
+
+impl BolnaVoiceProvider {
+    pub fn new(
+        base_url: String,
+        agent_id: String,
+        api_key: String,
+        from_number: Option<String>,
+        webhook_secret: Option<String>,
+        allowed_ips: Vec<String>,
+    ) -> Self {
+        Self {
+            http: http_client(),
+            base_url,
+            agent_id,
+            api_key,
+            from_number,
+            webhook_secret,
+            allowed_ips,
+        }
+    }
+}
+
+#[async_trait]
+impl VoiceProvider for BolnaVoiceProvider {
+    fn provider_id(&self) -> &'static str {
+        "bolna"
+    }
+
+    fn is_live(&self) -> bool {
+        !self.base_url.starts_with("mock://")
+            && !self.api_key.trim().is_empty()
+            && !self.agent_id.trim().is_empty()
+    }
+
+    async fn initiate_call(&self, req: &VoiceCallRequest) -> Result<VoiceCallInitResult, String> {
+        if self.base_url.starts_with("mock://") {
+            return SimulatedVoiceProvider::new().initiate_call(req).await;
+        }
+        if self.agent_id.trim().is_empty() {
+            return Err("Bolna agent_id is required for live calls".into());
+        }
+        if self.api_key.trim().is_empty() {
+            return Err("Bolna api_key is required for live calls".into());
+        }
+
+        let mut payload = json!({
+            "agent_id": self.agent_id.trim(),
+            "recipient_phone_number": req.recipient_phone,
+            "user_data": req.user_data,
+        });
+        if let Some(ref from) = self.from_number {
+            if !from.trim().is_empty() {
+                payload["from_phone_number"] = json!(from.trim());
+            }
+        }
+
+        let url = format!("{}/call", self.base_url.trim_end_matches('/'));
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.api_key)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("Bolna call request failed: {e}"))?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            let detail = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| {
+                    v.get("detail")
+                        .or_else(|| v.get("message"))
+                        .or_else(|| v.get("error"))
+                        .and_then(|d| d.as_str())
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_else(|| text.chars().take(300).collect());
+            return Err(format!(
+                "Bolna rejected call ({}): {detail}",
+                status.as_u16()
+            ));
+        }
+
+        let body: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Bolna returned invalid JSON for call initiation: {e}"))?;
+
+        let exec_id = body
+            .get("execution_id")
+            .or_else(|| body.get("id"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Bolna response missing valid execution_id".to_string())?;
+
+        Ok(VoiceCallInitResult {
+            execution_id: exec_id,
+            status: "queued".to_string(),
+            source: "live".to_string(),
+        })
+    }
+
+    async fn fetch_execution(
+        &self,
+        execution_id: &str,
+    ) -> Result<Option<VoiceExecutionStatus>, String> {
+        if self.base_url.starts_with("mock://")
+            || execution_id.trim().is_empty()
+            || execution_id.starts_with("dry-")
+            || execution_id.starts_with("seed-")
+            || execution_id.starts_with("sim-")
+        {
+            return Ok(None);
+        }
+
+        let url = format!(
+            "{}/executions/{}",
+            self.base_url.trim_end_matches('/'),
+            execution_id.trim()
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&self.api_key)
+            .send()
+            .await
+            .map_err(|e| format!("Bolna execution fetch failed: {e}"))?;
+
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "Bolna execution fetch failed ({code}): {}",
+                text.chars().take(240).collect::<String>()
+            ));
+        }
+
+        let payload: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Bolna returned invalid JSON for execution fetch: {e}"))?;
+        let ev = parse_bolna_payload(&payload, &[]);
+
+        Ok(Some(VoiceExecutionStatus {
+            execution_id: ev
+                .execution_id
+                .unwrap_or_else(|| execution_id.trim().to_string()),
+            status: ev.status,
+            provider_status: ev.provider_status,
+            transcript: ev.transcript,
+            duration_seconds: ev.duration_seconds,
+            error: ev.error,
+            extracted_data: ev.extracted_data,
+        }))
+    }
+
+    fn verify_webhook(&self, headers: &HeaderMap, body: &[u8], client_ip: Option<&str>) -> bool {
+        if !self.allowed_ips.is_empty() {
+            let Some(ip) = client_ip else {
+                return false;
+            };
+            if !self.allowed_ips.iter().any(|a| a == ip) {
+                return false;
+            }
+        }
+        let Some(secret) = self.webhook_secret.as_deref() else {
+            return false;
+        };
+
+        if let Some(sig) = headers
+            .get("x-standly-signature")
+            .or_else(|| headers.get("x-bolna-signature"))
+            .and_then(|v| v.to_str().ok())
+        {
+            let expected = sign_hmac(secret, body);
+            let provided = sig.trim().strip_prefix("sha256=").unwrap_or(sig.trim());
+            if expected.len() == provided.len()
+                && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+            {
+                return true;
+            }
+        }
+
+        if let Some(hdr) = headers
+            .get("x-standly-webhook-secret")
+            .and_then(|v| v.to_str().ok())
+        {
+            if secret.len() == hdr.len() && bool::from(secret.as_bytes().ct_eq(hdr.as_bytes())) {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    fn normalize_webhook(&self, payload: &Value, raw_body: &[u8]) -> VoiceWebhookEvent {
+        parse_bolna_payload(payload, raw_body)
+    }
+}
+
+pub struct SimulatedVoiceProvider;
+
+impl Default for SimulatedVoiceProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SimulatedVoiceProvider {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl VoiceProvider for SimulatedVoiceProvider {
+    fn provider_id(&self) -> &'static str {
+        "simulated"
+    }
+
+    fn is_live(&self) -> bool {
+        false
+    }
+
+    async fn initiate_call(&self, _req: &VoiceCallRequest) -> Result<VoiceCallInitResult, String> {
+        let exec_id = format!("dry-{}", &Uuid::new_v4().simple().to_string()[..12]);
+        Ok(VoiceCallInitResult {
+            execution_id: exec_id,
+            status: "dry_run".to_string(),
+            source: "simulated".to_string(),
+        })
+    }
+
+    async fn fetch_execution(
+        &self,
+        _execution_id: &str,
+    ) -> Result<Option<VoiceExecutionStatus>, String> {
+        Ok(None)
+    }
+
+    fn verify_webhook(&self, _headers: &HeaderMap, _body: &[u8], _client_ip: Option<&str>) -> bool {
+        false
+    }
+
+    fn normalize_webhook(&self, payload: &Value, raw_body: &[u8]) -> VoiceWebhookEvent {
+        parse_bolna_payload(payload, raw_body)
+    }
+}
+
+fn parse_allowed_ips_from_config(config: &Value, fallback: &[String]) -> Vec<String> {
+    if let Some(arr) = config.get("allowed_ips").and_then(|v| v.as_array()) {
+        let ips: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !ips.is_empty() {
+            return ips;
+        }
+    } else if let Some(s) = str_cfg(config, "allowed_ips") {
+        let ips: Vec<String> = s
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if !ips.is_empty() {
+            return ips;
+        }
+    }
+    fallback.to_vec()
+}
+
+/// Resolve the active voice provider from enabled database connectors first, then environment config.
+/// In demo mode, when `base_url` uses `mock://`, or when no provider is configured, selects `SimulatedVoiceProvider`.
+pub async fn resolve_active_voice_provider(state: &AppState) -> ResolvedVoiceProvider {
+    let db_rows = sqlx::query(
+        "SELECT kind, config_json, secrets_encrypted FROM connectors
+         WHERE enabled = 1 AND kind IN ('bolna')
+         ORDER BY updated_at DESC, created_at DESC",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    for row in db_rows {
+        let kind: String = row.get("kind");
+        if kind != "bolna" {
+            continue;
+        }
+        let cfg_s: String = row.get("config_json");
+        let enc_s: String = row.get("secrets_encrypted");
+        let config: Value = serde_json::from_str(&cfg_s).unwrap_or_else(|_| json!({}));
+        let secrets = decrypt_secrets_with_fallback(
+            &state.config.connector_encryption_key,
+            Some(&state.config.session_secret),
+            &enc_s,
+        )
+        .map(|(s, _)| s)
+        .unwrap_or_default();
+
+        let agent_id = str_cfg(&config, "agent_id").map(|s| s.to_string());
+        let api_key = secret_val(&secrets, "api_key");
+        let base_url = str_cfg(&config, "base_url")
+            .unwrap_or(&state.config.bolna_base_url)
+            .to_string();
+        let from_number = str_cfg(&config, "from_number").map(|s| s.to_string());
+        let webhook_secret = secret_val(&secrets, "webhook_secret")
+            .or_else(|| state.config.bolna_webhook_secret.clone());
+        let allowed_ips =
+            parse_allowed_ips_from_config(&config, &state.config.bolna_webhook_allowed_ips);
+
+        if let (Some(agent_id), Some(api_key)) = (agent_id, api_key) {
+            let is_mock = base_url.starts_with("mock://");
+            if state.config.is_demo() || is_mock {
+                return ResolvedVoiceProvider {
+                    provider: Arc::new(SimulatedVoiceProvider::new()),
+                    provider_name: "bolna".to_string(),
+                    configured: true,
+                    mode: "simulated",
+                    base_url,
+                    config_source: "connector",
+                };
+            }
+            return ResolvedVoiceProvider {
+                provider: Arc::new(BolnaVoiceProvider::new(
+                    base_url.clone(),
+                    agent_id,
+                    api_key,
+                    from_number,
+                    webhook_secret,
+                    allowed_ips,
+                )),
+                provider_name: "bolna".to_string(),
+                configured: true,
+                mode: "live",
+                base_url,
+                config_source: "connector",
+            };
+        }
+    }
+
+    if let (Some(api_key), Some(agent_id)) = (
+        state.config.bolna_api_key.clone(),
+        state.config.bolna_agent_id.clone(),
+    ) {
+        let base_url = state.config.bolna_base_url.clone();
+        let is_mock = base_url.starts_with("mock://");
+        if state.config.is_demo() || is_mock {
+            return ResolvedVoiceProvider {
+                provider: Arc::new(SimulatedVoiceProvider::new()),
+                provider_name: "bolna".to_string(),
+                configured: true,
+                mode: "simulated",
+                base_url,
+                config_source: "env",
+            };
+        }
+        return ResolvedVoiceProvider {
+            provider: Arc::new(BolnaVoiceProvider::new(
+                base_url.clone(),
+                agent_id,
+                api_key,
+                state.config.bolna_from_number.clone(),
+                state.config.bolna_webhook_secret.clone(),
+                state.config.bolna_webhook_allowed_ips.clone(),
+            )),
+            provider_name: "bolna".to_string(),
+            configured: true,
+            mode: "live",
+            base_url,
+            config_source: "env",
+        };
+    }
+
+    ResolvedVoiceProvider {
+        provider: Arc::new(SimulatedVoiceProvider::new()),
+        provider_name: "simulated".to_string(),
+        configured: false,
+        mode: if state.config.is_demo() {
+            "simulated"
+        } else {
+            "dry_run"
+        },
+        base_url: state.config.bolna_base_url.clone(),
+        config_source: "none",
+    }
+}
+
+/// Resolve candidate voice providers for authenticating incoming webhooks on `/api/webhooks/voice/:provider`.
+/// Returns `None` if `provider` is unknown. Otherwise returns enabled DB connectors first, followed by env fallback.
+pub async fn resolve_webhook_voice_providers(
+    state: &AppState,
+    provider: &str,
+) -> Option<Vec<Arc<dyn VoiceProvider>>> {
+    let normalized = provider.trim().to_lowercase();
+    if normalized != "bolna" {
+        return None;
+    }
+
+    let mut candidates: Vec<Arc<dyn VoiceProvider>> = Vec::new();
+
+    let db_rows = sqlx::query(
+        "SELECT config_json, secrets_encrypted FROM connectors
+         WHERE enabled = 1 AND kind = ?
+         ORDER BY updated_at DESC, created_at DESC",
+    )
+    .bind(&normalized)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    for row in db_rows {
+        let cfg_s: String = row.get("config_json");
+        let enc_s: String = row.get("secrets_encrypted");
+        let config: Value = serde_json::from_str(&cfg_s).unwrap_or_else(|_| json!({}));
+        let secrets = decrypt_secrets_with_fallback(
+            &state.config.connector_encryption_key,
+            Some(&state.config.session_secret),
+            &enc_s,
+        )
+        .map(|(s, _)| s)
+        .unwrap_or_default();
+
+        if let Some(wh_secret) = secret_val(&secrets, "webhook_secret") {
+            let base_url = str_cfg(&config, "base_url")
+                .unwrap_or(&state.config.bolna_base_url)
+                .to_string();
+            let agent_id = str_cfg(&config, "agent_id").unwrap_or("").to_string();
+            let api_key = secret_val(&secrets, "api_key").unwrap_or_default();
+            let from_number = str_cfg(&config, "from_number").map(|s| s.to_string());
+            let allowed_ips =
+                parse_allowed_ips_from_config(&config, &state.config.bolna_webhook_allowed_ips);
+            candidates.push(Arc::new(BolnaVoiceProvider::new(
+                base_url,
+                agent_id,
+                api_key,
+                from_number,
+                Some(wh_secret),
+                allowed_ips,
+            )));
+        }
+    }
+
+    if let Some(env_secret) = state.config.bolna_webhook_secret.clone() {
+        candidates.push(Arc::new(BolnaVoiceProvider::new(
+            state.config.bolna_base_url.clone(),
+            state.config.bolna_agent_id.clone().unwrap_or_default(),
+            state.config.bolna_api_key.clone().unwrap_or_default(),
+            state.config.bolna_from_number.clone(),
+            Some(env_secret),
+            state.config.bolna_webhook_allowed_ips.clone(),
+        )));
+    }
+
+    Some(candidates)
 }

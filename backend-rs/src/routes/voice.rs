@@ -22,20 +22,14 @@ async fn voice_status(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
 ) -> Json<VoiceStatusResponse> {
-    let configured = state.config.bolna_api_key.is_some() && state.config.bolna_agent_id.is_some();
-    let mode = if state.config.bolna_live() && configured {
-        "live"
-    } else if state.config.is_demo() {
-        "simulated"
-    } else {
-        "dry_run"
-    };
+    let resolved = crate::connectors::builtins::resolve_active_voice_provider(&state).await;
     Json(VoiceStatusResponse {
-        provider: "bolna".into(),
-        mode: mode.into(),
+        provider: resolved.provider_name,
+        mode: resolved.mode.into(),
         app_mode: state.config.mode.as_str().into(),
-        configured,
-        base_url: state.config.bolna_base_url.clone(),
+        configured: resolved.configured,
+        config_source: Some(resolved.config_source.into()),
+        base_url: resolved.base_url,
         calling_window_default: state.config.calling_window.clone(),
         can_initiate_calls: user.has_permission("calls:initiate"),
         can_use_voice: user.has_permission("voice:use"),
