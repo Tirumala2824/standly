@@ -18,10 +18,17 @@ from .skills import SkillRegistry, registry
 
 
 def _configure_logging() -> None:
+    cfg = load_settings()
+    level_name = cfg.log_level.strip().upper()
+    level = getattr(logging, level_name, logging.INFO)
+    if not isinstance(level, int):
+        level = logging.INFO
     logging.basicConfig(
-        level=logging.INFO,
+        level=level,
         format="ts=%(asctime)s level=%(levelname)s logger=%(name)s msg=%(message)s",
     )
+    logging.getLogger().setLevel(level)
+    logging.getLogger("standly.ai").setLevel(level)
 
 
 def _plugins_loaded() -> int:
@@ -69,7 +76,20 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
     async def request_logging(request: Request, call_next):
         req_id = request.headers.get("x-request-id") or str(uuid.uuid4())
         started = time.perf_counter()
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            # Never log raw transcripts or internal tokens (CLAUDE.md rule 8).
+            logging.getLogger("standly.ai.http").exception(
+                "request_id=%s method=%s path=%s status=%d duration_ms=%.2f",
+                req_id,
+                request.method,
+                request.url.path,
+                500,
+                elapsed_ms,
+            )
+            raise
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         response.headers["X-Request-Id"] = req_id
         # Never log raw transcripts or internal tokens (CLAUDE.md rule 8).
@@ -110,7 +130,7 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
         unhealthy = [
             sid for sid, info in skill_health.items() if info.get("enabled", True) and not info.get("healthy", False)
         ]
-        if unhealthy:
+        if len(skill_health) == 0 or unhealthy:
             return JSONResponse(
                 status_code=503,
                 content={

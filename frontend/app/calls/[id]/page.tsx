@@ -22,11 +22,11 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   if (!Number.isFinite(callId)) {
     return { title: "Call Details" };
   }
-  const session = await getSessionFromBackend();
-  if (!session) {
-    return { title: "Call Details" };
-  }
   try {
+    const session = await getSessionFromBackend();
+    if (!session) {
+      return { title: "Call Details" };
+    }
     const cookieHeader = await getCookieHeader();
     const call = await getJSON<CallDetail>(`/api/calls/${callId}`, cookieHeader);
     return { title: `Call #${call.id} — ${call.employee_name}` };

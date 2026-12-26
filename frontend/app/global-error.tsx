@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import "./globals.css";
 import "./product.css";
 
@@ -10,6 +11,14 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    console.error("[Standly GlobalError]", {
+      boundary: "global",
+      name: error.name,
+      message: error.message,
+      digest: error.digest ?? null,
+    });
+  }, [error]);
   return (
     <html lang="en">
       <body>

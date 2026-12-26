@@ -2,7 +2,7 @@
 
 import ActionLink from "@/components/ActionLink";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useEffect, useTransition } from "react";
 import { Tag } from "@/components/Tags";
 
 export default function ErrorBoundary({
@@ -14,6 +14,15 @@ export default function ErrorBoundary({
 }) {
   const router = useRouter();
   const [retrying, startTransition] = useTransition();
+
+  useEffect(() => {
+    console.error("[Standly ErrorBoundary]", {
+      boundary: "route",
+      name: error.name,
+      message: error.message,
+      digest: error.digest ?? null,
+    });
+  }, [error]);
 
   function handleRetry() {
     startTransition(() => {
