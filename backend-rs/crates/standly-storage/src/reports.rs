@@ -16,6 +16,7 @@ pub struct ReportContext {
     pub updates_today: usize,
     pub blockers_today: usize,
     pub reported_today: HashSet<i64>,
+    pub latest_call_status_by_emp: HashMap<i64, String>,
     pub incomplete_commitments: usize,
     pub awaiting_verification: usize,
 }
@@ -104,6 +105,28 @@ pub async fn load_report_context(
         );
     }
 
+    let mut latest_call_status_by_emp: HashMap<i64, String> = HashMap::new();
+    if !scoped_ids.is_empty() {
+        let mut ids: Vec<i64> = scoped_ids.iter().copied().collect();
+        ids.sort_unstable();
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let sql = format!(
+            "SELECT employee_id, status FROM calls \
+             WHERE call_date = ? AND employee_id IN ({placeholders}) \
+             ORDER BY id ASC"
+        );
+        let mut q = sqlx::query(&sql).bind(day);
+        for id in &ids {
+            q = q.bind(*id);
+        }
+        let call_rows = q.fetch_all(pool).await.map_err(map_sqlx_err)?;
+        for r in call_rows {
+            let eid: i64 = r.get("employee_id");
+            let status: String = r.get("status");
+            latest_call_status_by_emp.insert(eid, status);
+        }
+    }
+
     let commits = commitments::fetch_commitments(pool, day, &scoped_ids, None, false).await?;
     let incomplete_commitments = commits
         .iter()
@@ -130,6 +153,7 @@ pub async fn load_report_context(
         updates_today,
         blockers_today,
         reported_today,
+        latest_call_status_by_emp,
         incomplete_commitments,
         awaiting_verification,
     })
@@ -141,15 +165,34 @@ pub fn assemble_daily_report(
     ctx: ReportContext,
     insights: Vec<Insight>,
 ) -> DailyReport {
-    let not_called_yet: Vec<ReportEmployeeRef> = ctx
-        .eligible
-        .iter()
-        .filter(|(id, _)| !ctx.reported_today.contains(id))
-        .map(|(id, name)| ReportEmployeeRef {
-            employee_id: *id,
-            employee: name.clone(),
-        })
-        .collect();
+    let mut calls_pending = 0usize;
+    let mut calls_failed = 0usize;
+    let mut not_called_yet: Vec<ReportEmployeeRef> = Vec::new();
+    for (id, name) in &ctx.eligible {
+        if ctx.reported_today.contains(id) {
+            continue;
+        }
+        match ctx.latest_call_status_by_emp.get(id).map(String::as_str) {
+            Some(
+                "queued" | "scheduled" | "rescheduled" | "initiated" | "ringing" | "in_progress"
+                | "disconnected" | "dry_run",
+            ) => {
+                calls_pending += 1;
+            }
+            Some("failed" | "no_answer" | "busy" | "no_response" | "cancelled") => {
+                calls_failed += 1;
+            }
+            Some(_) => {
+                calls_pending += 1;
+            }
+            None => {
+                not_called_yet.push(ReportEmployeeRef {
+                    employee_id: *id,
+                    employee: name.clone(),
+                });
+            }
+        }
+    }
 
     let mut team_rows: Vec<ReportTeamMember> = ctx.latest_by_emp.into_values().collect();
     team_rows.sort_by_key(|t| t.employee_id);
@@ -198,8 +241,8 @@ pub fn assemble_daily_report(
             employees_registered: ctx.scoped_ids.len(),
             eligible_engineers: ctx.eligible.len(),
             calls_completed: ctx.reported_today.len(),
-            calls_pending: 0,
-            calls_failed: 0,
+            calls_pending,
+            calls_failed,
             not_called_yet: not_called_yet.len(),
             skipped_today: ctx.skipped.len(),
             updates_today: ctx.updates_today,

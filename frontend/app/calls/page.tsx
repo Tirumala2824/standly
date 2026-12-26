@@ -6,6 +6,7 @@ import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
 import ModeBanner from "@/components/ModeBanner";
+import RetryCallButton from "@/components/RetryCallButton";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
 import { Tag, callTone } from "@/components/Tags";
@@ -14,7 +15,7 @@ import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { SOURCE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
-import { getAppContext } from "@/lib/server";
+import { getAppContext, isIsoDate } from "@/lib/server";
 import type { CallRecord, Employee } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -26,8 +27,23 @@ export const metadata: Metadata = {
 const SOURCES = ["all", "live", "simulated", "seed"] as const;
 const TERMINAL_STATUSES = new Set(["completed", "failed", "no_answer", "busy", "no_response", "cancelled"]);
 const FALLBACK_STATUSES = new Set(["failed", "no_answer", "busy", "no_response", "cancelled", "dry_run"]);
+const PENDING_STATUSES = new Set([
+  "queued",
+  "scheduled",
+  "rescheduled",
+  "initiated",
+  "ringing",
+  "in_progress",
+  "disconnected",
+  "dry_run",
+]);
+const MISSED_STATUSES = new Set(["failed", "no_answer", "busy", "no_response", "cancelled"]);
 
-export default async function CallsPage({ searchParams }: { searchParams: Promise<{ source?: string; status?: string }> }) {
+export default async function CallsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ source?: string; status?: string; date?: string }>;
+}) {
   const sp = await searchParams;
   const { session, cookieHeader } = await requireSession("/calls");
   const canAll = hasPermission(session.permissions, "calls:read_all");
@@ -35,17 +51,27 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   if (!canAll && !canOwn) {
     return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all | calls:read_own" resource="Calls" />;
   }
+  const dateFilter = isIsoDate(sp.date) ? sp.date : "";
+  const statusFilter = sp.status?.trim() || "";
+  const callsPath = dateFilter ? `/api/calls?date=${encodeURIComponent(dateFilter)}` : "/api/calls";
   const { status } = await getAppContext(cookieHeader);
   const [calls, employees] = await Promise.all([
-    getJSON<CallRecord[]>("/api/calls", cookieHeader),
+    getJSON<CallRecord[]>(callsPath, cookieHeader),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);
   const source = (SOURCES as readonly string[]).includes(sp.source ?? "") ? sp.source! : "all";
-  const shown = calls.filter((c) => (source === "all" || c.source === source) && (!sp.status || c.status === sp.status));
+  const matchesStatus = (callStatus: string) => {
+    if (!statusFilter) return true;
+    if (statusFilter === "pending") return PENDING_STATUSES.has(callStatus);
+    if (statusFilter === "missed") return MISSED_STATUSES.has(callStatus);
+    return callStatus === statusFilter;
+  };
+  const shown = calls.filter((c) => (source === "all" || c.source === source) && matchesStatus(c.status));
   const bySource = new Map<string, number>();
   for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
-  const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
+  const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || PENDING_STATUSES.has(c.status));
   const canCall = hasPermission(session.permissions, "calls:initiate");
+  const filterSuffix = `${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ""}${dateFilter ? `&date=${encodeURIComponent(dateFilter)}` : ""}`;
 
   return (
     <>
@@ -70,12 +96,19 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             label="Filter by source"
             items={SOURCES.map((s) => ({
               id: s,
-              href: `/calls?source=${s}`,
+              href: `/calls?source=${s}${filterSuffix}`,
               label: s === "all" ? "All" : SOURCE_LABEL[s],
               count: s === "all" ? calls.length : bySource.get(s) ?? 0,
               active: s === source,
             }))}
           />
+          {statusFilter || dateFilter ? (
+            <div className="callout-dashed" style={{ marginBottom: 16 }}>
+              Showing {statusFilter ? `${formatLabel(statusFilter).toLowerCase()} ` : ""}calls
+              {dateFilter ? ` for ${formatShortDate(dateFilter)}` : ""}.{" "}
+              <Link href="/calls">Show all calls</Link>
+            </div>
+          ) : null}
           <section className="panel">
             {shown.length === 0 ? (
               <div className="empty-box">No calls here yet.</div>
@@ -97,6 +130,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                 {shown.slice(0, 120).map((c) => {
                   const isOwnCall = c.employee_name.toLowerCase() === session.name.toLowerCase();
                   const canCancel = !TERMINAL_STATUSES.has(c.status) && (canCall || isOwnCall);
+                  const canRetry = Boolean(c.retry_eligible) && canCall;
                   const showFallback = !c.update_id && FALLBACK_STATUSES.has(c.status);
                   return (
                     <tr key={c.id}>
@@ -127,14 +161,21 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                         {c.execution_id}
                       </td>
                       <td>
-                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-start" }}>
+                          {canRetry ? (
+                            <RetryCallButton
+                              employeeId={c.employee_id}
+                              employeeName={c.employee_name}
+                              compact
+                            />
+                          ) : null}
                           {canCancel ? <CancelCallButton callId={c.id} compact /> : null}
                           {showFallback ? (
                             <Link href={`/calls/${c.id}#text-fallback`} className="btn-ghost btn-sm">
                               Text standup
                             </Link>
                           ) : null}
-                          {!canCancel && !showFallback ? <span className="cell-muted">–</span> : null}
+                          {!canRetry && !canCancel && !showFallback ? <span className="cell-muted">–</span> : null}
                         </div>
                       </td>
                     </tr>
@@ -163,14 +204,28 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <div className="empty-box">No pending, failed or retryable calls.</div>
             ) : (
               <ul className="side-list">
-                {attention.slice(0, 10).map((c) => (
-                  <li key={c.id}>
-                    <ActionLink href={`/calls/${c.id}`} variant="meta" className="side-title" selfDescribing>
-                      #{c.id} · {c.employee_name}
-                    </ActionLink>
-                    <span className="side-sub">{formatLabel(c.status)} · {formatLabel(c.processing_status)}{c.retry_eligible ? " · retry eligible" : ""}</span>
-                  </li>
-                ))}
+                {attention.slice(0, 10).map((c) => {
+                  const canRetry = Boolean(c.retry_eligible) && canCall;
+                  return (
+                    <li key={c.id}>
+                      <div className="side-row">
+                        <div>
+                          <ActionLink href={`/calls/${c.id}`} variant="meta" className="side-title" selfDescribing>
+                            #{c.id} · {c.employee_name}
+                          </ActionLink>
+                          <span className="side-sub">{formatLabel(c.status)} · {formatLabel(c.processing_status)}{c.retry_eligible ? " · retry eligible" : ""}</span>
+                        </div>
+                        {canRetry ? (
+                          <RetryCallButton
+                            employeeId={c.employee_id}
+                            employeeName={c.employee_name}
+                            compact
+                          />
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
