@@ -50,6 +50,7 @@ pub async fn finalize_scoped_insights(
     pool: &SqlitePool,
     as_of: &str,
     allowed_names: &HashSet<String>,
+    allowed_ids: &HashSet<i64>,
     candidates: Vec<Insight>,
 ) -> AppResult<Vec<Insight>> {
     let mut scoped = Vec::new();
@@ -58,11 +59,25 @@ pub async fn finalize_scoped_insights(
         if ins.evidence.is_empty() {
             continue;
         }
-        let visible = ins
-            .employees
+        let employees_visible = !ins.employees.is_empty()
+            && ins
+                .employees
+                .iter()
+                .all(|name| allowed_names.contains(&name.to_lowercase()));
+        let ids_visible = ins
+            .employee_ids
+            .as_ref()
+            .is_none_or(|ids| ids.iter().all(|id| allowed_ids.contains(id)));
+        let evidence_visible = ins
+            .evidence
             .iter()
-            .any(|name| allowed_names.contains(&name.to_lowercase()));
-        if !visible {
+            .all(|ev| allowed_names.contains(&ev.employee.to_lowercase()));
+        let candidates_visible = ins.candidates.as_ref().is_none_or(|cands| {
+            cands
+                .iter()
+                .all(|c| allowed_names.contains(&c.to_lowercase()))
+        });
+        if !(employees_visible && ids_visible && evidence_visible && candidates_visible) {
             continue;
         }
         let subject_key = ins

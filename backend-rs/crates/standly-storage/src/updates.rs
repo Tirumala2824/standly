@@ -292,16 +292,25 @@ pub async fn update_corrections(
 pub async fn list_updates_for_ai(
     pool: &SqlitePool,
     as_of: &str,
+    allowed_ids: &HashSet<i64>,
 ) -> AppResult<(Vec<Value>, HashMap<String, Value>)> {
-    let rows = sqlx::query(
+    if allowed_ids.is_empty() {
+        return Ok((Vec::new(), HashMap::new()));
+    }
+    let mut ids: Vec<i64> = allowed_ids.iter().copied().collect();
+    ids.sort_unstable();
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
         "SELECT u.id, u.employee_id, e.name AS employee_name, u.update_date, u.blockers, u.dependencies
          FROM updates u JOIN employees e ON e.id = u.employee_id
-         WHERE u.update_date <= ? ORDER BY u.update_date, u.id",
-    )
-    .bind(as_of)
-    .fetch_all(pool)
-    .await
-    .map_err(map_sqlx_err)?;
+         WHERE u.update_date <= ? AND u.employee_id IN ({placeholders})
+         ORDER BY u.update_date, u.id"
+    );
+    let mut query = sqlx::query(&sql).bind(as_of);
+    for id in &ids {
+        query = query.bind(*id);
+    }
+    let rows = query.fetch_all(pool).await.map_err(map_sqlx_err)?;
 
     let mut updates_json = Vec::with_capacity(rows.len());
     let mut names_map: HashMap<String, Value> = HashMap::new();
