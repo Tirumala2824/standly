@@ -4,19 +4,25 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
+use standly_domain::{
+    AppError, ConnectorApprovalResponse, ConnectorApprovalView, ConnectorApprovalsListResponse,
+    ConnectorCatalogResponse, ConnectorDeletedResponse, ConnectorDispatchResponse,
+    ConnectorSingleResponse, ConnectorTestResponse, ConnectorView, ConnectorsListResponse,
+    CreateConnectorRequest, DecideApprovalRequest, DispatchConnectorRequest,
+    RequestApprovalRequest, UpdateConnectorRequest,
+};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::{ApiAuthUser, AuthUser};
 use crate::connectors::crypto::{
     decrypt_secrets_with_fallback, encrypt_secrets, mask_secrets, validate_secret_map,
     MASKED_SECRET,
 };
 use crate::db::audit_log;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -40,41 +46,6 @@ pub fn router() -> Router<AppState> {
             "/api/connectors/:id/approvals/:approval_id/decide",
             post(decide_approval),
         )
-}
-
-#[derive(Debug, Serialize)]
-struct ConnectorView {
-    id: String,
-    kind: String,
-    name: String,
-    enabled: bool,
-    team_id: String,
-    scopes: Vec<String>,
-    allowed_roles: Vec<String>,
-    require_approval: bool,
-    config: Value,
-    secrets: HashMap<String, String>,
-    last_tested_at: Option<String>,
-    last_test_ok: Option<bool>,
-    last_test_message: Option<String>,
-    created_at: String,
-    updated_at: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ApprovalView {
-    id: String,
-    connector_id: String,
-    event: String,
-    payload: Value,
-    requested_by: String,
-    requested_by_account_id: String,
-    team_id: String,
-    state: String,
-    decided_by: Option<String>,
-    decided_at: Option<String>,
-    decision_note: Option<String>,
-    created_at: String,
 }
 
 fn is_workspace_connector_admin(user: &AuthUser) -> bool {
@@ -117,15 +88,16 @@ async fn enforce_connector_access(
         Some(&format!("action={action} scope_mismatch")),
     )
     .await;
-    Err(AppError::Forbidden(
-        "Forbidden: connector is outside your team or role scope".into(),
-    ))
+    Err(
+        AppError::Forbidden("Forbidden: connector is outside your team or role scope".into())
+            .into(),
+    )
 }
 
 async fn load_connector_row(
     state: &AppState,
     id: &str,
-) -> AppResult<(ConnectorView, HashMap<String, String>)> {
+) -> AppResult<(ConnectorView, Value, HashMap<String, String>)> {
     let r = sqlx::query("SELECT * FROM connectors WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -135,7 +107,11 @@ async fn load_connector_row(
     let enc_s: String = r.get("secrets_encrypted");
     let scopes_s: String = r.get("scopes");
     let allowed_roles_s: String = r.get("allowed_roles");
-    let config: Value = serde_json::from_str(&cfg_s).unwrap_or_else(|_| json!({}));
+    let config_val: Value = serde_json::from_str(&cfg_s).unwrap_or_else(|_| json!({}));
+    let config_map: HashMap<String, Value> = config_val
+        .as_object()
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
     let (secrets, _used_fallback) = decrypt_secrets_with_fallback(
         &state.config.connector_encryption_key,
         Some(&state.config.session_secret),
@@ -153,7 +129,7 @@ async fn load_connector_row(
         scopes: serde_json::from_str(&scopes_s).unwrap_or_default(),
         allowed_roles: serde_json::from_str(&allowed_roles_s).unwrap_or_default(),
         require_approval: r.get::<i64, _>("require_approval") != 0,
-        config,
+        config: config_map,
         secrets: masked,
         last_tested_at: r.get("last_tested_at"),
         last_test_ok: last_test_ok.map(|v| v != 0),
@@ -161,66 +137,52 @@ async fn load_connector_row(
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     };
-    Ok((view, secrets))
+    Ok((view, config_val, secrets))
 }
 
-async fn catalog(State(state): State<AppState>, _user: AuthUser) -> Json<Value> {
-    Json(json!({ "catalog": state.connectors.catalog() }))
+async fn catalog(
+    State(state): State<AppState>,
+    _user: ApiAuthUser,
+) -> Json<ConnectorCatalogResponse> {
+    Json(ConnectorCatalogResponse {
+        catalog: state.connectors.catalog(),
+    })
 }
 
-async fn list_connectors(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_connectors(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<ConnectorsListResponse>> {
     user.require_permission("connectors:read")?;
     let rows = sqlx::query("SELECT id FROM connectors ORDER BY created_at DESC")
         .fetch_all(&state.pool)
         .await?;
-    let mut out = Vec::with_capacity(rows.len());
+    let mut connectors = Vec::with_capacity(rows.len());
     for r in rows {
         let id: String = r.get("id");
-        let (view, _) = load_connector_row(&state, &id).await?;
+        let (view, _, _) = load_connector_row(&state, &id).await?;
         if can_access_connector(&user, &view) {
-            out.push(view);
+            connectors.push(view);
         }
     }
-    Ok(Json(json!({
-        "connectors": out,
-        "catalog": state.connectors.catalog(),
-    })))
-}
-
-#[derive(Debug, Deserialize)]
-struct CreateConnectorIn {
-    kind: String,
-    name: String,
-    #[serde(default = "default_true")]
-    enabled: bool,
-    team_id: Option<String>,
-    #[serde(default)]
-    scopes: Vec<String>,
-    #[serde(default)]
-    allowed_roles: Vec<String>,
-    require_approval: Option<bool>,
-    #[serde(default)]
-    config: Value,
-    #[serde(default)]
-    secrets: HashMap<String, String>,
-}
-
-fn default_true() -> bool {
-    true
+    Ok(Json(ConnectorsListResponse {
+        connectors,
+        catalog: state.connectors.catalog(),
+    }))
 }
 
 async fn create_connector(
     State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<CreateConnectorIn>,
-) -> AppResult<(StatusCode, Json<Value>)> {
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<CreateConnectorRequest>,
+) -> AppResult<(StatusCode, Json<ConnectorSingleResponse>)> {
     user.require_permission("connectors:manage")?;
     let impl_conn = state.connectors.get(&body.kind).ok_or_else(|| {
         AppError::Unprocessable(format!("Unknown connector kind '{}'", body.kind))
     })?;
     let name = body.name.trim();
     if name.is_empty() {
-        return Err(AppError::Unprocessable("Connector name is required".into()));
+        return Err(AppError::Unprocessable("Connector name is required".into()).into());
     }
 
     let requested_team = body
@@ -236,13 +198,15 @@ async fn create_connector(
             return Err(AppError::Forbidden(
                 "Forbidden: non-executive accounts must belong to a team to create connectors"
                     .into(),
-            ));
+            )
+            .into());
         }
         if let Some(req_team) = requested_team {
             if !req_team.eq_ignore_ascii_case(&user.team) {
                 return Err(AppError::Forbidden(
                     "Forbidden: cannot create a connector scoped to another team".into(),
-                ));
+                )
+                .into());
             }
         }
         user.team.clone()
@@ -300,30 +264,21 @@ async fn create_connector(
     )
     .await;
 
-    let (view, _) = load_connector_row(&state, &id).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "connector": view }))))
-}
-
-#[derive(Debug, Deserialize)]
-struct UpdateConnectorIn {
-    name: Option<String>,
-    enabled: Option<bool>,
-    team_id: Option<String>,
-    scopes: Option<Vec<String>>,
-    allowed_roles: Option<Vec<String>>,
-    require_approval: Option<bool>,
-    config: Option<Value>,
-    secrets: Option<HashMap<String, String>>,
+    let (connector, _, _) = load_connector_row(&state, &id).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ConnectorSingleResponse { connector }),
+    ))
 }
 
 async fn update_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-    Json(body): Json<UpdateConnectorIn>,
-) -> AppResult<Json<Value>> {
+    Json(body): Json<UpdateConnectorRequest>,
+) -> AppResult<Json<ConnectorSingleResponse>> {
     user.require_permission("connectors:manage")?;
-    let (existing, mut existing_secrets) = load_connector_row(&state, &id).await?;
+    let (existing, existing_cfg, mut existing_secrets) = load_connector_row(&state, &id).await?;
     enforce_connector_access(&state, &user, &existing, "update").await?;
 
     let impl_conn = state
@@ -343,7 +298,8 @@ async fn update_connector(
         if !is_workspace_connector_admin(&user) && !trimmed.eq_ignore_ascii_case(&user.team) {
             return Err(AppError::Forbidden(
                 "Forbidden: cannot reassign connector to another team".into(),
-            ));
+            )
+            .into());
         }
         trimmed.to_string()
     } else {
@@ -352,7 +308,7 @@ async fn update_connector(
     let new_scopes = body.scopes.unwrap_or(existing.scopes);
     let new_allowed_roles = body.allowed_roles.unwrap_or(existing.allowed_roles);
     let new_require_approval = body.require_approval.unwrap_or(existing.require_approval);
-    let new_config = body.config.unwrap_or(existing.config);
+    let new_config = body.config.unwrap_or(existing_cfg);
 
     if let Some(incoming) = body.secrets {
         for (k, v) in incoming {
@@ -402,24 +358,26 @@ async fn update_connector(
     )
     .await;
 
-    let (view, _) = load_connector_row(&state, &id).await?;
-    Ok(Json(json!({ "connector": view })))
+    let (connector, _, _) = load_connector_row(&state, &id).await?;
+    Ok(Json(ConnectorSingleResponse { connector }))
 }
 
 async fn delete_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<ConnectorDeletedResponse>> {
     user.require_permission("connectors:manage")?;
-    let (existing, _) = load_connector_row(&state, &id).await?;
+    let (existing, _, _) = load_connector_row(&state, &id).await?;
     enforce_connector_access(&state, &user, &existing, "delete").await?;
 
-    sqlx::query("DELETE FROM connectors WHERE id = ?")
+    let res = sqlx::query("DELETE FROM connectors WHERE id = ?")
         .bind(&id)
         .execute(&state.pool)
         .await?;
-
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound("connector not found".into()).into());
+    }
     audit_log(
         &state.pool,
         &user.name,
@@ -429,16 +387,16 @@ async fn delete_connector(
         None,
     )
     .await;
-    Ok(Json(json!({ "deleted": id })))
+    Ok(Json(ConnectorDeletedResponse { deleted: id }))
 }
 
 async fn test_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<ConnectorTestResponse>> {
     user.require_permission("connectors:manage")?;
-    let (view, secrets) = load_connector_row(&state, &id).await?;
+    let (view, cfg_val, secrets) = load_connector_row(&state, &id).await?;
     enforce_connector_access(&state, &user, &view, "test").await?;
 
     validate_secret_map(&secrets).map_err(AppError::Unprocessable)?;
@@ -449,7 +407,7 @@ async fn test_connector(
         .ok_or_else(|| AppError::Internal("connector kind missing".into()))?;
 
     let result = impl_conn
-        .health_check(&view.config, &secrets, &state.config.mode)
+        .health_check(&cfg_val, &secrets, &state.config.mode)
         .await;
     sqlx::query(
         "UPDATE connectors
@@ -473,33 +431,25 @@ async fn test_connector(
     .await;
 
     if !result.ok && result.message.starts_with("SSRF blocked:") {
-        return Err(AppError::Unprocessable(result.message));
+        return Err(AppError::Unprocessable(result.message).into());
     }
 
-    let (updated, _) = load_connector_row(&state, &id).await?;
-    Ok(Json(json!({ "result": result, "connector": updated })))
-}
-
-#[derive(Debug, Deserialize)]
-struct DispatchIn {
-    event: String,
-    #[serde(default)]
-    payload: Value,
-    approval_id: Option<String>,
+    let (connector, _, _) = load_connector_row(&state, &id).await?;
+    Ok(Json(ConnectorTestResponse { result, connector }))
 }
 
 async fn dispatch_connector(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-    Json(body): Json<DispatchIn>,
-) -> AppResult<Json<Value>> {
+    Json(body): Json<DispatchConnectorRequest>,
+) -> AppResult<Json<ConnectorDispatchResponse>> {
     user.require_permission("connectors:dispatch")?;
-    let (view, secrets) = load_connector_row(&state, &id).await?;
+    let (view, cfg_val, secrets) = load_connector_row(&state, &id).await?;
     enforce_connector_access(&state, &user, &view, "dispatch").await?;
 
     if !view.enabled {
-        return Err(AppError::Conflict("Connector is disabled".into()));
+        return Err(AppError::Conflict("Connector is disabled".into()).into());
     }
     if !view.scopes.is_empty() && !view.scopes.iter().any(|s| s == "dispatch") {
         audit_log(
@@ -513,7 +463,8 @@ async fn dispatch_connector(
         .await;
         return Err(AppError::Forbidden(
             "Forbidden: connector scopes do not permit dispatch".into(),
-        ));
+        )
+        .into());
     }
 
     validate_secret_map(&secrets).map_err(AppError::Unprocessable)?;
@@ -531,7 +482,8 @@ async fn dispatch_connector(
             .await;
             return Err(AppError::Forbidden(
                 "Forbidden: connector requires an approved dispatch queue item".into(),
-            ));
+            )
+            .into());
         };
 
         let approved = sqlx::query(
@@ -556,7 +508,8 @@ async fn dispatch_connector(
             .await;
             return Err(AppError::Forbidden(
                 "Forbidden: dispatch approval record not found or not approved".into(),
-            ));
+            )
+            .into());
         }
 
         sqlx::query(
@@ -573,7 +526,7 @@ async fn dispatch_connector(
         .ok_or_else(|| AppError::Internal("connector kind missing".into()))?;
     let result = impl_conn
         .dispatch(
-            &view.config,
+            &cfg_val,
             &secrets,
             &body.event,
             &body.payload,
@@ -595,32 +548,25 @@ async fn dispatch_connector(
     .await;
 
     if !result.delivered && result.message.starts_with("SSRF blocked:") {
-        return Err(AppError::Unprocessable(result.message));
+        return Err(AppError::Unprocessable(result.message).into());
     }
 
-    Ok(Json(json!({ "result": result })))
-}
-
-#[derive(Debug, Deserialize)]
-struct RequestApprovalIn {
-    event: String,
-    #[serde(default)]
-    payload: Value,
+    Ok(Json(ConnectorDispatchResponse { result }))
 }
 
 async fn request_approval(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-    Json(body): Json<RequestApprovalIn>,
-) -> AppResult<(StatusCode, Json<Value>)> {
+    Json(body): Json<RequestApprovalRequest>,
+) -> AppResult<(StatusCode, Json<ConnectorApprovalResponse>)> {
     user.require_permission("connectors:dispatch")?;
-    let (view, _) = load_connector_row(&state, &id).await?;
+    let (view, _, _) = load_connector_row(&state, &id).await?;
     enforce_connector_access(&state, &user, &view, "request_approval").await?;
 
     let event = body.event.trim();
     if event.is_empty() {
-        return Err(AppError::Unprocessable("event is required".into()));
+        return Err(AppError::Unprocessable("event is required".into()).into());
     }
 
     let approval_id = format!("appr-{}", &Uuid::new_v4().to_string()[..8]);
@@ -652,16 +598,19 @@ async fn request_approval(
     .await;
 
     let approval = load_approval_row(&state, &approval_id).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "approval": approval }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(ConnectorApprovalResponse { approval }),
+    ))
 }
 
 async fn list_approvals(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<ConnectorApprovalsListResponse>> {
     user.require_permission("connectors:read")?;
-    let (view, _) = load_connector_row(&state, &id).await?;
+    let (view, _, _) = load_connector_row(&state, &id).await?;
     enforce_connector_access(&state, &user, &view, "list_approvals").await?;
 
     let rows = sqlx::query(
@@ -671,30 +620,25 @@ async fn list_approvals(
     .fetch_all(&state.pool)
     .await?;
 
-    let approvals: Vec<ApprovalView> = rows.into_iter().map(row_to_approval_view).collect();
-    Ok(Json(json!({ "approvals": approvals })))
-}
-
-#[derive(Debug, Deserialize)]
-struct DecideApprovalIn {
-    decision: String,
-    note: Option<String>,
+    let approvals: Vec<ConnectorApprovalView> =
+        rows.into_iter().map(row_to_approval_view).collect();
+    Ok(Json(ConnectorApprovalsListResponse { approvals }))
 }
 
 async fn decide_approval(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path((id, approval_id)): Path<(String, String)>,
-    Json(body): Json<DecideApprovalIn>,
-) -> AppResult<Json<Value>> {
+    Json(body): Json<DecideApprovalRequest>,
+) -> AppResult<Json<ConnectorApprovalResponse>> {
     user.require_permission("connectors:approve")?;
-    let (view, _) = load_connector_row(&state, &id).await?;
+    let (view, _, _) = load_connector_row(&state, &id).await?;
     enforce_connector_access(&state, &user, &view, "decide_approval").await?;
 
     if body.decision != "approved" && body.decision != "rejected" {
-        return Err(AppError::Unprocessable(
-            "decision must be 'approved' or 'rejected'".into(),
-        ));
+        return Err(
+            AppError::Unprocessable("decision must be 'approved' or 'rejected'".into()).into(),
+        );
     }
 
     let res = sqlx::query(
@@ -711,9 +655,9 @@ async fn decide_approval(
     .await?;
 
     if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(
-            "approval request not found or already decided".into(),
-        ));
+        return Err(
+            AppError::NotFound("approval request not found or already decided".into()).into(),
+        );
     }
 
     audit_log(
@@ -731,10 +675,13 @@ async fn decide_approval(
     .await;
 
     let approval = load_approval_row(&state, &approval_id).await?;
-    Ok(Json(json!({ "approval": approval })))
+    Ok(Json(ConnectorApprovalResponse { approval }))
 }
 
-async fn load_approval_row(state: &AppState, approval_id: &str) -> AppResult<ApprovalView> {
+async fn load_approval_row(
+    state: &AppState,
+    approval_id: &str,
+) -> AppResult<ConnectorApprovalView> {
     let r = sqlx::query("SELECT * FROM connector_dispatch_approvals WHERE id = ?")
         .bind(approval_id)
         .fetch_optional(&state.pool)
@@ -743,9 +690,9 @@ async fn load_approval_row(state: &AppState, approval_id: &str) -> AppResult<App
     Ok(row_to_approval_view(r))
 }
 
-fn row_to_approval_view(r: sqlx::sqlite::SqliteRow) -> ApprovalView {
+fn row_to_approval_view(r: sqlx::sqlite::SqliteRow) -> ConnectorApprovalView {
     let payload_s: String = r.get("payload_json");
-    ApprovalView {
+    ConnectorApprovalView {
         id: r.get("id"),
         connector_id: r.get("connector_id"),
         event: r.get("event"),

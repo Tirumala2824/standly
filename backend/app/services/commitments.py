@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -298,6 +299,9 @@ def correct_status(
     return True
 
 
+SQLITE_IN_CHUNK_SIZE = 500
+
+
 def events(conn: sqlite3.Connection, commitment_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         """SELECT ce.*, COALESCE(ce.event_date, u.update_date) AS day FROM commitment_events ce
@@ -306,6 +310,31 @@ def events(conn: sqlite3.Connection, commitment_id: int) -> list[dict[str, Any]]
         (commitment_id,),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def events_for_commitments(
+    conn: sqlite3.Connection,
+    commitment_ids: Sequence[int],
+) -> dict[int, list[dict[str, Any]]]:
+    """Batch-load commitment events for multiple commitment IDs, ordered by ce.id per commitment."""
+    unique_ids = list(dict.fromkeys(int(cid) for cid in commitment_ids))
+    if not unique_ids:
+        return {}
+    by_id: dict[int, list[dict[str, Any]]] = {cid: [] for cid in unique_ids}
+    for start in range(0, len(unique_ids), SQLITE_IN_CHUNK_SIZE):
+        chunk = unique_ids[start : start + SQLITE_IN_CHUNK_SIZE]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""SELECT ce.*, COALESCE(ce.event_date, u.update_date) AS day
+                FROM commitment_events ce
+                LEFT JOIN updates u ON u.id = ce.source_update_id
+                WHERE ce.commitment_id IN ({placeholders})
+                ORDER BY ce.commitment_id, ce.id""",
+            chunk,
+        ).fetchall()
+        for r in rows:
+            by_id[int(r["commitment_id"])].append(dict(r))
+    return by_id
 
 
 QUOTED = re.compile(r"“(.+)”")
@@ -319,17 +348,19 @@ def _history_as_of(conn: sqlite3.Connection, ids: list[int], as_of: str) -> dict
     """
     if not ids:
         return {}
-    placeholders = ",".join("?" for _ in ids)
-    rows = conn.execute(
-        f"""SELECT ce.commitment_id, ce.status, ce.note, ce.actor,
-                   COALESCE(ce.event_date, u.update_date, date(ce.created_at)) AS day
-            FROM commitment_events ce LEFT JOIN updates u ON u.id = ce.source_update_id
-            WHERE ce.commitment_id IN ({placeholders}) ORDER BY ce.id""",
-        ids,
-    ).fetchall()
     by_id: dict[int, list[sqlite3.Row]] = {}
-    for r in rows:
-        by_id.setdefault(int(r["commitment_id"]), []).append(r)
+    for start in range(0, len(ids), SQLITE_IN_CHUNK_SIZE):
+        chunk = ids[start : start + SQLITE_IN_CHUNK_SIZE]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""SELECT ce.commitment_id, ce.status, ce.note, ce.actor,
+                       COALESCE(ce.event_date, u.update_date, date(ce.created_at)) AS day
+                FROM commitment_events ce LEFT JOIN updates u ON u.id = ce.source_update_id
+                WHERE ce.commitment_id IN ({placeholders}) ORDER BY ce.commitment_id, ce.id""",
+            chunk,
+        ).fetchall()
+        for r in rows:
+            by_id.setdefault(int(r["commitment_id"]), []).append(r)
     out: dict[int, dict[str, Any]] = {}
     for cid, evs in by_id.items():
         derived = [e for e in evs if e["actor"] == "standly"]

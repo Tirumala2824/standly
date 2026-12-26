@@ -3,54 +3,15 @@ pub mod crypto;
 pub mod ssrf;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::config::RunMode;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConnectorManifest {
-    pub allowed_operations: Vec<String>,
-    pub allowed_hosts: Vec<String>,
-    pub require_https_in_prod: bool,
-    pub default_require_approval: bool,
-    pub allowed_env_vars: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConnectorFieldSpec {
-    pub key: String,
-    pub label: String,
-    pub required: bool,
-    pub placeholder: String,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ConnectorCatalogItem {
-    pub kind: String,
-    pub display_name: String,
-    pub description: String,
-    pub config_fields: Vec<ConnectorFieldSpec>,
-    pub secret_fields: Vec<ConnectorFieldSpec>,
-    pub manifest: ConnectorManifest,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ConnectorTestResult {
-    pub ok: bool,
-    pub message: String,
-    pub latency_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ConnectorDispatchResult {
-    pub delivered: bool,
-    pub status_code: Option<u16>,
-    pub message: String,
-}
+pub use standly_domain::{
+    ConnectorCatalogEntry as ConnectorCatalogItem, ConnectorCatalogField as ConnectorFieldSpec,
+    ConnectorDispatchResult, ConnectorManifest, ConnectorTestResult,
+};
 
 #[async_trait]
 pub trait Connector: Send + Sync {

@@ -3,11 +3,10 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use serde::Deserialize;
-use serde_json::{json, Value};
+use standly_domain::{SkillExecuteRequest, SkillListResponse, SkillMetadata, SkillRunResult};
 
 use crate::ai_client::{validate_skill_id, ActorContext};
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::ApiAuthUser;
 use crate::db::audit_log;
 use crate::error::AppResult;
 use crate::middleware::RequestId;
@@ -22,21 +21,21 @@ pub fn router() -> Router<AppState> {
 
 async fn list_skills(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     request_id: Option<Extension<RequestId>>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<SkillListResponse>> {
     let actor = ActorContext::from_user(&user);
     let rid = request_id.as_ref().map(|Extension(r)| r.0.as_str());
     let skills = state.ai.list_skills(Some(&actor), rid).await?;
-    Ok(Json(json!({ "skills": skills })))
+    Ok(Json(SkillListResponse { skills }))
 }
 
 async fn describe_skill(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     request_id: Option<Extension<RequestId>>,
     Path(skill_id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<SkillMetadata>> {
     validate_skill_id(&skill_id)?;
     let actor = ActorContext::from_user(&user);
     let rid = request_id.as_ref().map(|Extension(r)| r.0.as_str());
@@ -47,32 +46,20 @@ async fn describe_skill(
     Ok(Json(skill))
 }
 
-#[derive(Debug, Deserialize)]
-struct RunSkillIn {
-    #[serde(default)]
-    input: Value,
-    config: Option<Value>,
-}
-
 async fn run_skill(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     request_id: Option<Extension<RequestId>>,
     Path(skill_id): Path<String>,
-    Json(body): Json<RunSkillIn>,
-) -> AppResult<Json<Value>> {
+    Json(body): Json<SkillExecuteRequest>,
+) -> AppResult<Json<SkillRunResult>> {
     user.require_permission("skills:run")?;
     validate_skill_id(&skill_id)?;
-    let input = if body.input.is_null() {
-        json!({})
-    } else {
-        body.input
-    };
     let actor = ActorContext::from_user(&user);
     let rid = request_id.as_ref().map(|Extension(r)| r.0.as_str());
     let result = state
         .ai
-        .execute_skill(&skill_id, input, body.config, Some(&actor), rid)
+        .execute_skill(&skill_id, &body, Some(&actor), rid)
         .await?;
     audit_log(
         &state.pool,
@@ -83,5 +70,5 @@ async fn run_skill(
         None,
     )
     .await;
-    Ok(Json(result))
+    Ok(Json(SkillRunResult::from(result)))
 }

@@ -21,15 +21,29 @@ CALL_COLUMNS = """c.id, c.employee_id, e.name AS employee_name, c.execution_id, 
                   c.call_date, c.duration_seconds, c.error, c.processing_status, c.processing_error,
                   c.last_synced_at, c.updated_at, c.created_at, c.transcript_purged_at,
                   c.transcript IS NOT NULL AS has_transcript,
-                  (SELECT u.id FROM updates u WHERE u.call_id = c.id LIMIT 1) AS update_id"""
+                  u.update_id AS update_id"""
+CALL_FROM = """FROM calls c
+               JOIN employees e ON e.id = c.employee_id
+               LEFT JOIN (
+                   SELECT call_id, MIN(id) AS update_id
+                   FROM updates
+                   WHERE call_id IS NOT NULL
+                   GROUP BY call_id
+               ) u ON u.call_id = c.id"""
+CALL_DETAIL_FROM = """FROM calls c
+                      JOIN employees e ON e.id = c.employee_id
+                      LEFT JOIN (
+                          SELECT call_id, MIN(id) AS update_id
+                          FROM updates
+                          WHERE call_id = ?
+                          GROUP BY call_id
+                      ) u ON u.call_id = c.id"""
 RETRYABLE = ("failed", "no_answer", "busy", "no_response")
 
 
-def _require_call_read(user: dict) -> bool:
-    can_all = rbac.has_permission(user, "calls:read_all")
-    if not can_all and not rbac.has_permission(user, "calls:read_own"):
+def _require_call_read(user: dict) -> None:
+    if not rbac.has_permission(user, "calls:read_all") and not rbac.has_permission(user, "calls:read_own"):
         raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" lacks permission "calls:read_all" or "calls:read_own"')
-    return can_all
 
 
 def _shape(row: sqlite3.Row) -> dict:
@@ -72,15 +86,13 @@ def history(
     user: dict = Depends(rbac.require_session),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    can_all = _require_call_read(user)
-    sql = f"SELECT {CALL_COLUMNS} FROM calls c JOIN employees e ON e.id = c.employee_id"
+    _require_call_read(user)
+    sql = f"SELECT {CALL_COLUMNS} {CALL_FROM}"
     params: tuple = ()
     if date:
         sql += " WHERE c.call_date = ?"
         params = (date,)
     rows = conn.execute(sql + " ORDER BY c.id DESC", params).fetchall()
-    if can_all:
-        return [_shape(r) for r in rows]
     allowed_ids = rbac.build_directory(conn, user)["allowedBackendIds"]
     return [_shape(r) for r in rows if int(r["employee_id"]) in allowed_ids]
 
@@ -88,9 +100,7 @@ def history(
 @router.post("/sync")
 def sync_calls(user: dict = Depends(rbac.require_session), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     """Recover from missed webhooks by pulling execution state from Bolna (live calls only)."""
-    can_all = _require_call_read(user)
-    if can_all:
-        return bolna_client.sync_pending_calls(conn)
+    _require_call_read(user)
     directory = rbac.build_directory(conn, user)
     return bolna_client.sync_pending_calls(conn, allowed_employee_ids=directory["allowedBackendIds"])
 
@@ -112,12 +122,12 @@ def call_detail(
     user: dict = Depends(rbac.require_session),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    can_all = _require_call_read(user)
-    row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript FROM calls c JOIN employees e ON e.id = c.employee_id "
-                       "WHERE c.id = ?", (call_id,)).fetchone()
+    _require_call_read(user)
+    row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript {CALL_DETAIL_FROM} "
+                       "WHERE c.id = ?", (call_id, call_id)).fetchone()
     if row is None:
         raise HTTPException(404, "call not found")
-    if not can_all and int(row["employee_id"]) not in rbac.build_directory(conn, user)["allowedBackendIds"]:
+    if int(row["employee_id"]) not in rbac.build_directory(conn, user)["allowedBackendIds"]:
         raise HTTPException(403, f'Forbidden: role "{user["role"]["label"]}" cannot view call #{call_id}')
     # Recover a missed webhook for a live call that is still pending locally (bounded fast check).
     if row["status"] in bolna_client.PENDING_STATUSES and row["source"] == "live" and config.settings.bolna_live:
@@ -128,8 +138,8 @@ def call_detail(
                 timeout=config.settings.bolna_detail_sync_timeout,
                 max_retries=0,
             )
-            row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript FROM calls c JOIN employees e ON e.id = c.employee_id "
-                               "WHERE c.id = ?", (call_id,)).fetchone()
+            row = conn.execute(f"SELECT {CALL_COLUMNS}, c.transcript {CALL_DETAIL_FROM} "
+                               "WHERE c.id = ?", (call_id, call_id)).fetchone()
         except (bolna_client.BolnaRequestError, httpx.HTTPError, ValueError) as exc:
             log.warning(
                 "call detail sync skipped call_id=%s execution_id=%s error_type=%s error=%s",

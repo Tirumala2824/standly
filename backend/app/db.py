@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS calls (
     updated_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_calls_employee_id ON calls(employee_id, id DESC);
 CREATE TABLE IF NOT EXISTS updates (
     id INTEGER PRIMARY KEY,
     employee_id INTEGER NOT NULL REFERENCES employees(id),
@@ -67,6 +68,8 @@ CREATE TABLE IF NOT EXISTS updates (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_updates_emp_date ON updates(employee_id, update_date);
+CREATE INDEX IF NOT EXISTS idx_updates_call_id ON updates(call_id, id);
+CREATE INDEX IF NOT EXISTS idx_updates_date_id ON updates(update_date, id);
 CREATE TABLE IF NOT EXISTS commitments (
     id INTEGER PRIMARY KEY,
     employee_id INTEGER NOT NULL REFERENCES employees(id),
@@ -93,6 +96,7 @@ CREATE TABLE IF NOT EXISTS commitment_events (
     actor TEXT NOT NULL DEFAULT 'standly',         -- standly | lead name
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_commitment_events_commitment_id ON commitment_events(commitment_id, id);
 CREATE TABLE IF NOT EXISTS webhook_events (
     event_id TEXT PRIMARY KEY,
     execution_id TEXT,
@@ -305,6 +309,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         )
         conn.execute("DROP TABLE insight_reviews_v2")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_date ON calls(call_date, employee_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_employee_id ON calls(employee_id, id DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_updates_call_id ON updates(call_id, id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_updates_date_id ON updates(update_date, id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_commitment_events_commitment_id ON commitment_events(commitment_id, id)")
     # Deduplicate existing NULL-keyed rows before enforcing normalized unique indexes.
     conn.execute(
         """DELETE FROM actions
@@ -335,10 +343,22 @@ def _migrate(conn: sqlite3.Connection) -> None:
 BUSY_TIMEOUT_MS = 5000
 
 
+class _Connection(sqlite3.Connection):
+    """sqlite3.Connection subclass carrying the resolved filesystem path (None for :memory:)."""
+
+    db_path: str | None = None
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), check_same_thread=False)
+    path_str = str(path)
+    if path_str == ":memory:" or path_str.startswith("file::memory:"):
+        conn = sqlite3.connect(path_str, check_same_thread=False, factory=_Connection)
+        conn.db_path = None
+    else:
+        resolved = Path(path).resolve()
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(resolved), check_same_thread=False, factory=_Connection)
+        conn.db_path = str(resolved)
     conn.row_factory = sqlite3.Row
     conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     conn.execute("PRAGMA journal_mode = WAL")

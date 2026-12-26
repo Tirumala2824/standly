@@ -2,15 +2,17 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use reqwest::{Client, RequestBuilder};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Sha256;
+use standly_domain::{
+    AppError, AppResult, ExtractRequest, ExtractResponse, SkillExecuteRequest,
+    SkillExecuteResponse, SkillMetadata,
+};
 use std::time::Duration;
 
 use crate::auth::rbac::AuthUser;
-use crate::error::{AppError, AppResult};
 use crate::middleware::REQUEST_ID_HEADER;
-
 pub const INTERNAL_TOKEN_HEADER: &str = "X-Standly-Internal-Token";
 pub const ACTOR_HEADER: &str = "X-Standly-Actor";
 pub const ACTOR_SIGNATURE_HEADER: &str = "X-Standly-Actor-Signature";
@@ -156,7 +158,7 @@ impl AiServiceClient {
         &self,
         actor: Option<&ActorContext>,
         request_id: Option<&str>,
-    ) -> AppResult<Value> {
+    ) -> AppResult<Vec<SkillMetadata>> {
         let url = format!("{}/internal/skills", self.base_url);
         let req = self.apply_context(self.http.get(&url), actor, request_id)?;
         let resp = req
@@ -171,7 +173,7 @@ impl AiServiceClient {
         skill_id: &str,
         actor: Option<&ActorContext>,
         request_id: Option<&str>,
-    ) -> AppResult<Value> {
+    ) -> AppResult<SkillMetadata> {
         validate_skill_id(skill_id)?;
         let encoded_id = percent_encode_path_segment(skill_id);
         let url = format!("{}/internal/skills/{encoded_id}", self.base_url);
@@ -186,51 +188,54 @@ impl AiServiceClient {
     pub async fn execute_skill(
         &self,
         skill_id: &str,
-        input: Value,
-        config: Option<Value>,
+        request: &SkillExecuteRequest,
         actor: Option<&ActorContext>,
         request_id: Option<&str>,
-    ) -> AppResult<Value> {
+    ) -> AppResult<SkillExecuteResponse> {
         validate_skill_id(skill_id)?;
         let encoded_id = percent_encode_path_segment(skill_id);
         let url = format!("{}/internal/skills/{encoded_id}/execute", self.base_url);
-        let body = serde_json::json!({ "input": input, "config": config });
         let req = self.apply_context(self.http.post(&url), actor, request_id)?;
         let resp = req
-            .json(&body)
+            .json(request)
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
         self.decode_response(resp).await
     }
 
-    pub async fn extract_standup(&self, payload: Value) -> AppResult<Value> {
+    pub async fn extract_standup(&self, request: &ExtractRequest) -> AppResult<ExtractResponse> {
         let url = format!("{}/internal/intelligence/extract", self.base_url);
         let resp = self
             .http
             .post(&url)
             .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(&payload)
+            .json(request)
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
         self.decode_response(resp).await
     }
 
-    async fn decode_response(&self, resp: reqwest::Response) -> AppResult<Value> {
+    async fn decode_response<T: DeserializeOwned>(&self, resp: reqwest::Response) -> AppResult<T> {
         let status = resp.status();
-        let body: Value = resp
-            .json()
+        let bytes = resp
+            .bytes()
             .await
-            .unwrap_or_else(|_| serde_json::json!({"detail": "invalid response from AI service"}));
+            .map_err(|e| AppError::BadGateway(format!("invalid response from AI service: {e}")))?;
         if status.is_success() {
-            return Ok(body);
+            return serde_json::from_slice::<T>(&bytes).map_err(|e| {
+                AppError::BadGateway(format!("failed to decode AI service response: {e}"))
+            });
         }
-        let detail = body
-            .get("detail")
-            .and_then(|v| v.as_str())
-            .unwrap_or("AI service error")
-            .to_string();
+        let detail = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| {
+                v.get("detail")
+                    .and_then(|d| d.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| "AI service error".to_string());
         match status.as_u16() {
             403 => Err(AppError::Forbidden(detail)),
             404 => Err(AppError::NotFound(detail)),
