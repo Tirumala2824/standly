@@ -53,6 +53,11 @@ pub struct Config {
     pub session_ttl_seconds: i64,
     pub login_rate_limit_per_min: u32,
     pub webhook_rate_limit_per_min: u32,
+    pub mcp_stdio_allowlist: Vec<String>,
+    pub mcp_default_timeout_ms: u64,
+    pub mcp_max_timeout_ms: u64,
+    pub mcp_stdio_max_memory_mb: u64,
+    pub mcp_require_approval_writes: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -100,6 +105,30 @@ impl Config {
             .filter(|s| !s.is_empty())
             .collect();
 
+        let mcp_stdio_allowlist = env::var("STANDLY_MCP_STDIO_ALLOWLIST")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mcp_default_timeout_ms = env::var("STANDLY_MCP_DEFAULT_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(15_000);
+        let mcp_max_timeout_ms = env::var("STANDLY_MCP_MAX_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60_000);
+        let mcp_stdio_max_memory_mb = env::var("STANDLY_MCP_STDIO_MAX_MEMORY_MB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(256);
+        let mcp_require_approval_writes = env::var("STANDLY_MCP_REQUIRE_APPROVAL_WRITES")
+            .ok()
+            .map(|v| !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no"))
+            .unwrap_or(true);
+
         let cfg = Self {
             mode: mode.clone(),
             bind_addr,
@@ -140,6 +169,11 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(120),
+            mcp_stdio_allowlist,
+            mcp_default_timeout_ms,
+            mcp_max_timeout_ms,
+            mcp_stdio_max_memory_mb,
+            mcp_require_approval_writes,
         };
 
         cfg.validate_production(

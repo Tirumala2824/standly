@@ -4,6 +4,7 @@ pub mod config;
 pub mod connectors;
 pub mod db;
 pub mod error;
+pub mod mcp;
 pub mod middleware;
 pub mod routes;
 pub mod seed;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use ai_client::AiServiceClient;
 use config::Config;
 use connectors::ConnectorRegistry;
+use mcp::McpGateway;
 use middleware::RateLimiter;
 use state::AppState;
 
@@ -39,6 +41,7 @@ pub async fn build_app(
         config: Arc::new(cfg),
         ai,
         connectors: Arc::new(ConnectorRegistry::with_builtins()),
+        mcp: Arc::new(McpGateway::new()),
         rate_limiter: RateLimiter::new(),
     };
 
