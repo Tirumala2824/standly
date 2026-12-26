@@ -273,7 +273,11 @@ export default function AccountManager({
                       onSubmit={(ev) => void onResetPasscode(ev, a.id)}
                       style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}
                     >
+                      <label htmlFor={`reset-passcode-${a.id}`} className="sr-only">
+                        New passcode for {a.name}
+                      </label>
                       <input
+                        id={`reset-passcode-${a.id}`}
                         type="password"
                         minLength={8}
                         placeholder="New passcode (min 8 chars)"

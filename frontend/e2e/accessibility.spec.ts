@@ -1034,3 +1034,297 @@ test.describe("table semantics and heading hierarchy", () => {
   });
 });
 
+test.describe("semantic tokens, callout-warn, form labels, and reduced-motion guardrails", () => {
+  test.beforeEach(async ({ page }) => {
+    await signInAs(page, "Meenakshi Rao");
+  });
+
+  test(".callout-warn and .tag::before semantic dots meet WCAG 2.2 contrast thresholds", async ({ page }) => {
+    await gotoReady(page, "/");
+
+    const failures = await page.evaluate(() => {
+      type RGBA = [number, number, number, number];
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+
+      const issues: ContrastFailure[] = [];
+      const probe = document.createElement("div");
+      probe.setAttribute("aria-hidden", "true");
+      probe.innerHTML = `
+        <div class="panel">
+          <div class="callout-warn" id="probe-warn-surface"><strong>Approval required:</strong> Check action</div>
+          <span class="tag" data-tone="neg">Blocked</span>
+          <span class="tag" data-tone="warn">Pending</span>
+          <span class="tag" data-tone="pos">Active</span>
+          <span class="tag" data-tone="quiet">Quiet</span>
+        </div>
+        <div id="probe-bg-wrap" style="background: var(--bg);">
+          <div class="callout-warn" id="probe-warn-bg">Warning on page bg</div>
+        </div>
+      `;
+      document.body.appendChild(probe);
+
+      try {
+        const surface: [number, number, number] = [255, 255, 255];
+        const bg: [number, number, number] = [248, 248, 246];
+        const raised: [number, number, number] = [242, 242, 239];
+
+        // 1. Check .callout-warn text (>= 4.5:1) and border (>= 3:1)
+        for (const [id, parentBg, parentName] of [
+          ["probe-warn-surface", surface, "--surface"],
+          ["probe-warn-bg", bg, "--bg"],
+        ] as const) {
+          const el = probe.querySelector(`#${id}`)!;
+          const style = getComputedStyle(el);
+          const bgRgba = parseColor(style.backgroundColor);
+          const fgRgba = parseColor(style.color);
+          const borderRgba = parseColor(style.borderTopColor);
+          const borderWidth = parseFloat(style.borderTopWidth);
+
+          if (!bgRgba || bgRgba[3] === 0) {
+            issues.push({
+              label: `.callout-warn background on ${parentName}`,
+              ratio: 1,
+              threshold: 1,
+              foreground: style.backgroundColor,
+              background: parentName,
+            });
+            continue;
+          }
+          const effectiveBg = composite(bgRgba, parentBg);
+          if (fgRgba) {
+            const effectiveFg = composite(fgRgba, effectiveBg);
+            const textRatio = contrastRatio(effectiveFg, effectiveBg);
+            if (textRatio < 4.5) {
+              issues.push({
+                label: `.callout-warn text on ${parentName}`,
+                ratio: Number(textRatio.toFixed(2)),
+                threshold: 4.5,
+                foreground: style.color,
+                background: `rgb(${effectiveBg.map((v) => Math.round(v)).join(", ")})`,
+              });
+            }
+          }
+          if (!borderWidth || !borderRgba || borderRgba[3] === 0) {
+            issues.push({
+              label: `.callout-warn border on ${parentName}`,
+              ratio: 1,
+              threshold: 3,
+              foreground: `${style.borderTopWidth} ${style.borderTopColor}`,
+              background: parentName,
+            });
+          } else {
+            const effectiveBorder = composite(borderRgba, parentBg);
+            const borderRatio = contrastRatio(effectiveBorder, parentBg);
+            if (borderRatio < 3) {
+              issues.push({
+                label: `.callout-warn border on ${parentName}`,
+                ratio: Number(borderRatio.toFixed(2)),
+                threshold: 3,
+                foreground: style.borderTopColor,
+                background: parentName,
+              });
+            }
+          }
+        }
+
+        // 2. Check .tag::before dots (>= 3:1 on both --raised and --surface)
+        for (const tone of ["neg", "warn", "pos", "quiet"]) {
+          const tag = probe.querySelector(`.tag[data-tone="${tone}"]`)!;
+          const beforeStyle = getComputedStyle(tag, "::before");
+          const dotRgba = parseColor(beforeStyle.backgroundColor);
+          if (!dotRgba) {
+            issues.push({
+              label: `.tag[data-tone="${tone}"]::before`,
+              ratio: 0,
+              threshold: 3,
+              foreground: beforeStyle.backgroundColor,
+              background: "--raised",
+            });
+            continue;
+          }
+          const dotRgb = composite(dotRgba, raised);
+          const ratioRaised = contrastRatio(dotRgb, raised);
+          const ratioSurface = contrastRatio(dotRgb, surface);
+          if (ratioRaised < 3) {
+            issues.push({
+              label: `.tag[data-tone="${tone}"]::before on --raised`,
+              ratio: Number(ratioRaised.toFixed(2)),
+              threshold: 3,
+              foreground: beforeStyle.backgroundColor,
+              background: "#f2f2ef",
+            });
+          }
+          if (ratioSurface < 3) {
+            issues.push({
+              label: `.tag[data-tone="${tone}"]::before on --surface`,
+              ratio: Number(ratioSurface.toFixed(2)),
+              threshold: 3,
+              foreground: beforeStyle.backgroundColor,
+              background: "#ffffff",
+            });
+          }
+        }
+      } finally {
+        probe.remove();
+      }
+
+      return issues;
+    });
+
+    expect(failures, "semantic token and callout-warn contrast failures").toEqual([]);
+  });
+
+  test("AccountManager reset-passcode input exposes accessible label and passes axe on /accounts", async ({
+    page,
+  }) => {
+    await gotoReady(page, "/accounts");
+
+    const resetBtn = page.getByRole("button", { name: "Reset passcode" }).first();
+    await expect(resetBtn).toBeVisible();
+    await resetBtn.click();
+
+    const passcodeInput = page.getByLabel(/^New passcode for /);
+    await expect(passcodeInput).toBeVisible();
+    await expect(passcodeInput).toHaveAttribute("type", "password");
+
+    const result = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+  });
+
+  test("prefers-reduced-motion zeroes CSS delays, renders static VoiceDeck bars, and skips audio meter rAF loop", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+
+    // Stub getUserMedia, AudioContext, and SpeechRecognition so startListening() runs end-to-end
+    // and track whether audio meter requests microphone or schedules requestAnimationFrame.
+    await page.addInitScript(() => {
+      const w = window as unknown as {
+        __meterGetUserMediaCalls: number;
+        __meterAudioCtxCalls: number;
+        __rafCallsAfterClick: number;
+        __trackingRaf: boolean;
+        webkitSpeechRecognition?: unknown;
+        SpeechRecognition?: unknown;
+      };
+      w.__meterGetUserMediaCalls = 0;
+      w.__meterAudioCtxCalls = 0;
+      w.__rafCallsAfterClick = 0;
+      w.__trackingRaf = false;
+
+      const origRaf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        if (w.__trackingRaf) w.__rafCallsAfterClick += 1;
+        return origRaf(cb);
+      };
+
+      if (navigator.mediaDevices) {
+        navigator.mediaDevices.getUserMedia = async () => {
+          w.__meterGetUserMediaCalls += 1;
+          return { getTracks: () => [{ stop() {} }] } as unknown as MediaStream;
+        };
+      }
+
+      class MockSpeechRecognition {
+        lang = "en-US";
+        interimResults = true;
+        continuous = false;
+        onstart: (() => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: ((ev: unknown) => void) | null = null;
+        onresult: ((ev: unknown) => void) | null = null;
+        start() {
+          queueMicrotask(() => this.onstart?.());
+        }
+        stop() {
+          this.onend?.();
+        }
+        abort() {
+          this.onend?.();
+        }
+      }
+      w.SpeechRecognition = MockSpeechRecognition;
+      w.webkitSpeechRecognition = MockSpeechRecognition;
+    });
+
+    await gotoReady(page, "/ask?previewState=speaking");
+
+    const eqStage = page.locator(".eq-stage");
+    await expect(eqStage).toHaveAttribute("data-reduced-motion", "true");
+
+    const motionStyles = await page.evaluate(() => {
+      const bars = Array.from(document.querySelectorAll<HTMLElement>(".eq-bar"));
+      return bars.slice(0, 10).map((bar) => {
+        const cs = getComputedStyle(bar);
+        return {
+          animationDelay: cs.animationDelay,
+          transitionDelay: cs.transitionDelay,
+          inlineDelay: bar.style.getPropertyValue("--d").trim(),
+        };
+      });
+    });
+    expect(motionStyles.length).toBeGreaterThan(0);
+    for (const s of motionStyles) {
+      expect(s.animationDelay).toBe("0s");
+      expect(s.transitionDelay).toBe("0s");
+      expect(s.inlineDelay).toBe("0ms");
+    }
+
+    // Start listening in browser mode with reduced motion active: STT should transition to listening,
+    // while startAudioLevelMeter skips getUserMedia and requestAnimationFrame polling.
+    await gotoReady(page, "/ask");
+    const engineSelect = page.getByLabel("Voice provider mode");
+    if ((await engineSelect.count()) > 0) {
+      await engineSelect.selectOption("browser");
+    }
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __trackingRaf: boolean; __rafCallsAfterClick: number };
+      w.__rafCallsAfterClick = 0;
+      w.__trackingRaf = true;
+    });
+
+    const pttBtn = page.locator(".ptt-btn");
+    await pttBtn.click();
+    await expect(pttBtn).toHaveAttribute("data-mode", "listening");
+    await page.waitForTimeout(250);
+
+    const meterStats = await page.evaluate(() => {
+      const w = window as unknown as {
+        __meterGetUserMediaCalls: number;
+        __rafCallsAfterClick: number;
+      };
+      return {
+        getUserMediaCalls: w.__meterGetUserMediaCalls,
+        rafCalls: w.__rafCallsAfterClick,
+      };
+    });
+    expect(meterStats.getUserMediaCalls).toBe(0);
+    expect(meterStats.rafCalls).toBeLessThanOrEqual(2);
+  });
+});
+
+

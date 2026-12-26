@@ -5,6 +5,30 @@ import type { VoiceProviderMode } from "@standly/voice";
 import type { AgentState } from "@/lib/types";
 
 const BAR_COUNT = 56;
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function subscribeReducedMotion(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mql = window.matchMedia(REDUCED_MOTION_QUERY);
+  if (typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", onStoreChange);
+    return () => mql.removeEventListener("change", onStoreChange);
+  }
+  return () => {};
+}
+
+function getReducedMotionSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+function getReducedMotionServerSnapshot(): boolean {
+  return false;
+}
 
 // A still voice print: a soft envelope with some speech-like variation, fixed per bar.
 const RESTING = Array.from({ length: BAR_COUNT }, (_, i) => {
@@ -51,6 +75,11 @@ export default function VoiceDeck({
   onReadToggle: () => void;
 }) {
   const level = useSyncExternalStore(subscribeLevel, getLevel, getLevel);
+  const reducedMotion = useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    getReducedMotionServerSnapshot,
+  );
   const statusLabel: Record<AgentState, string> = {
     idle: "Standby",
     connecting: "Connecting mic…",
@@ -91,17 +120,23 @@ export default function VoiceDeck({
         </button>
       </div>
 
-      <div className="eq-stage" data-state={state} role="img" aria-label={`Voice line: ${statusLabel[state]}`}>
+      <div
+        className="eq-stage"
+        data-state={state}
+        data-reduced-motion={reducedMotion ? "true" : undefined}
+        role="img"
+        aria-label={`Voice line: ${statusLabel[state]}`}
+      >
         {RESTING.map((rest, i) => {
           const centre = 1 - Math.abs(i - (BAR_COUNT - 1) / 2) / (BAR_COUNT / 2);
           const h =
-            state === "listening"
+            state === "listening" && !reducedMotion
               ? Math.max(0.04, Math.min(0.96, rest * 0.6 + level * (0.35 + 0.6 * centre)))
               : rest;
           const style = {
             "--h": h.toFixed(3),
-            "--peak": PEAKS[i].toFixed(3),
-            "--d": `${(i * 53) % 640}ms`,
+            "--peak": (reducedMotion ? rest : PEAKS[i]).toFixed(3),
+            "--d": reducedMotion ? "0ms" : `${(i * 53) % 640}ms`,
           } as CSSProperties;
           return <span key={i} className="eq-bar" style={style} />;
         })}
@@ -154,7 +189,7 @@ export default function VoiceDeck({
             alignItems: "center",
             justifyContent: "space-between",
             paddingTop: 8,
-            borderTop: "1px solid var(--line, rgba(24,24,27,0.1))",
+            borderTop: "1px solid var(--deck-line, rgba(255,255,255,0.12))",
             fontSize: 12,
           }}
         >
@@ -164,7 +199,15 @@ export default function VoiceDeck({
               aria-label="Voice provider mode"
               value={providerMode}
               onChange={(ev) => onProviderModeChange(ev.target.value as VoiceProviderMode)}
-              style={{ fontSize: 12, padding: "2px 6px" }}
+              style={{
+                fontSize: 12,
+                minHeight: 28,
+                padding: "2px 8px",
+                borderRadius: "var(--r-control)",
+                border: "1px solid var(--deck-line-strong)",
+                background: "var(--deck-raised)",
+                color: "var(--deck-text)",
+              }}
             >
               <option value="auto">Auto (Server + Browser fallback)</option>
               <option value="browser">Browser local</option>
@@ -176,6 +219,7 @@ export default function VoiceDeck({
               type="checkbox"
               checked={autoSpeak}
               onChange={(ev) => onAutoSpeakChange(ev.target.checked)}
+              style={{ width: 24, height: 24, accentColor: "var(--lime)", cursor: "pointer" }}
             />
             <span>Spoken replies</span>
           </label>
