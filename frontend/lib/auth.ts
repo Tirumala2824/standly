@@ -1,8 +1,16 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import {
+  getLocalDeskPersona,
+  listLocalDeskPersonas,
+  type LocalDeskPersona,
+} from "@/lib/data";
+
+export { getLocalDeskPersona, listLocalDeskPersonas, type LocalDeskPersona };
 
 const AUTH_TIMEOUT_MS = 10_000;
+const SESSION_COOKIE = "standly_session";
 
 function getApiUrl(): string {
   return (process.env.STANDLY_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
@@ -32,7 +40,12 @@ export async function getCookieHeader(): Promise<string> {
 }
 
 export const getSessionFromBackend = cache(async (): Promise<SessionUser | null> => {
-  const cookieHeader = await getCookieHeader();
+  const cookieStore = await cookies();
+  if (!cookieStore.get(SESSION_COOKIE)?.value) return null;
+  const cookieHeader = cookieStore
+    .getAll()
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
   if (!cookieHeader) return null;
   try {
     const res = await fetch(`${getApiUrl()}/api/auth/me`, {

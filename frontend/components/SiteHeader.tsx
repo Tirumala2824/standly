@@ -48,6 +48,10 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
 
+  if (pathname === "/verdo" || pathname.startsWith("/verdo/")) {
+    return null;
+  }
+
   if (pathname === "/login") {
     return (
       <header className="topbar">
