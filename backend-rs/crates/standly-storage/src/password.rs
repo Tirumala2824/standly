@@ -3,6 +3,7 @@ use argon2::{
     Argon2,
 };
 use scrypt::{scrypt, Params};
+use standly_domain::{AppError, AppResult};
 use subtle::ConstantTimeEq;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,14 @@ pub fn hash_passcode(passcode: &str) -> Result<String, String> {
         .hash_password(passcode.as_bytes(), &salt)
         .map(|h| h.to_string())
         .map_err(|e| e.to_string())
+}
+
+/// Offload Argon2id passcode hashing onto Tokio's blocking thread pool.
+pub async fn hash_passcode_async(passcode: String) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || hash_passcode(&passcode))
+        .await
+        .map_err(|e| AppError::Internal(format!("password hashing task failed: {e}")))?
+        .map_err(|e| AppError::Internal(format!("password hash failed: {e}")))
 }
 
 /// Verify a passcode against either an Argon2id PHC string or a legacy Python `salt:hex` scrypt hash.
@@ -60,4 +69,11 @@ pub fn verify_passcode(passcode: &str, stored: &str) -> VerifyOutcome {
     } else {
         VerifyOutcome::Invalid
     }
+}
+
+/// Offload Argon2id/scrypt passcode verification onto Tokio's blocking thread pool.
+pub async fn verify_passcode_async(passcode: String, stored: String) -> AppResult<VerifyOutcome> {
+    tokio::task::spawn_blocking(move || verify_passcode(&passcode, &stored))
+        .await
+        .map_err(|e| AppError::Internal(format!("password verification task failed: {e}")))
 }

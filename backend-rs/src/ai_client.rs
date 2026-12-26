@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
+use rand::Rng;
 use reqwest::{Client, RequestBuilder};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,8 @@ use standly_domain::{
     AppError, AppResult, ExtractRequest, ExtractResponse, SkillExecuteRequest,
     SkillExecuteResponse, SkillMetadata,
 };
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::auth::rbac::AuthUser;
 use crate::middleware::REQUEST_ID_HEADER;
@@ -21,6 +23,144 @@ const ACTOR_SIGNING_PREFIX: &[u8] = b"standly-actor-v1:";
 const ACTOR_TTL_SECONDS: i64 = 300;
 
 type HmacSha256 = Hmac<Sha256>;
+
+#[derive(Debug, Clone)]
+pub struct AiClientConfig {
+    pub connect_timeout: Duration,
+    pub request_timeout: Duration,
+    pub max_retries: u32,
+    pub cb_failure_threshold: u32,
+    pub cb_open_duration: Duration,
+}
+
+impl Default for AiClientConfig {
+    fn default() -> Self {
+        Self {
+            connect_timeout: Duration::from_secs(2),
+            request_timeout: Duration::from_secs(10),
+            max_retries: 2,
+            cb_failure_threshold: 3,
+            cb_open_duration: Duration::from_secs(30),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum CircuitState {
+    Closed { consecutive_failures: u32 },
+    Open { opened_at: Instant },
+    HalfOpen { probe_in_flight: bool },
+}
+
+#[derive(Debug, Clone)]
+struct CircuitBreaker {
+    state: Arc<Mutex<CircuitState>>,
+    failure_threshold: u32,
+    open_duration: Duration,
+}
+
+impl CircuitBreaker {
+    fn new(failure_threshold: u32, open_duration: Duration) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(CircuitState::Closed {
+                consecutive_failures: 0,
+            })),
+            failure_threshold: failure_threshold.max(1),
+            open_duration,
+        }
+    }
+
+    fn before_call(&self) -> AppResult<()> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match *guard {
+            CircuitState::Closed { .. } => Ok(()),
+            CircuitState::Open { opened_at } => {
+                if opened_at.elapsed() >= self.open_duration {
+                    *guard = CircuitState::HalfOpen {
+                        probe_in_flight: true,
+                    };
+                    Ok(())
+                } else {
+                    Err(AppError::ServiceUnavailable(
+                        "AI service temporarily unavailable".into(),
+                    ))
+                }
+            }
+            CircuitState::HalfOpen { probe_in_flight } => {
+                if probe_in_flight {
+                    Err(AppError::ServiceUnavailable(
+                        "AI service temporarily unavailable".into(),
+                    ))
+                } else {
+                    *guard = CircuitState::HalfOpen {
+                        probe_in_flight: true,
+                    };
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    fn record_success(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(
+            *guard,
+            CircuitState::Closed {
+                consecutive_failures: 0
+            }
+        ) {
+            tracing::info!("AI service circuit breaker closed");
+        }
+        *guard = CircuitState::Closed {
+            consecutive_failures: 0,
+        };
+    }
+
+    fn record_failure(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match *guard {
+            CircuitState::Closed {
+                consecutive_failures,
+            } => {
+                let next = consecutive_failures.saturating_add(1);
+                if next >= self.failure_threshold {
+                    tracing::warn!(
+                        consecutive_failures = next,
+                        open_secs = self.open_duration.as_secs(),
+                        "AI service circuit breaker opened"
+                    );
+                    *guard = CircuitState::Open {
+                        opened_at: Instant::now(),
+                    };
+                } else {
+                    *guard = CircuitState::Closed {
+                        consecutive_failures: next,
+                    };
+                }
+            }
+            CircuitState::HalfOpen { .. } | CircuitState::Open { .. } => {
+                tracing::warn!(
+                    open_secs = self.open_duration.as_secs(),
+                    "AI service circuit breaker re-opened after failed probe"
+                );
+                *guard = CircuitState::Open {
+                    opened_at: Instant::now(),
+                };
+            }
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(*guard, CircuitState::Open { opened_at } if opened_at.elapsed() < self.open_duration)
+    }
+}
+
+fn retry_backoff_with_jitter(attempt: u32) -> Duration {
+    let base_ms: u64 = 50u64.saturating_mul(1u64 << attempt.min(4)).min(500);
+    let jitter_ms: u64 = rand::thread_rng().gen_range(0..=50);
+    Duration::from_millis(base_ms + jitter_ms)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActorContext {
@@ -107,12 +247,19 @@ pub struct AiServiceClient {
     base_url: String,
     internal_token: String,
     http: Client,
+    max_retries: u32,
+    circuit_breaker: CircuitBreaker,
 }
 
 impl AiServiceClient {
     pub fn new(base_url: String, internal_token: String) -> Self {
+        Self::with_config(base_url, internal_token, AiClientConfig::default())
+    }
+
+    pub fn with_config(base_url: String, internal_token: String, cfg: AiClientConfig) -> Self {
         let http = Client::builder()
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(cfg.connect_timeout)
+            .timeout(cfg.request_timeout)
             .pool_idle_timeout(Duration::from_secs(2))
             .build()
             .expect("reqwest client");
@@ -120,7 +267,13 @@ impl AiServiceClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             internal_token,
             http,
+            max_retries: cfg.max_retries,
+            circuit_breaker: CircuitBreaker::new(cfg.cb_failure_threshold, cfg.cb_open_duration),
         }
+    }
+
+    pub fn is_circuit_open(&self) -> bool {
+        self.circuit_breaker.is_open()
     }
 
     fn apply_context(
@@ -140,6 +293,70 @@ impl AiServiceClient {
                 .header(ACTOR_SIGNATURE_HEADER, sig);
         }
         Ok(req)
+    }
+
+    async fn send_with_resilience<F>(
+        &self,
+        operation: &str,
+        retryable: bool,
+        build_req: F,
+    ) -> AppResult<reqwest::Response>
+    where
+        F: Fn() -> AppResult<RequestBuilder>,
+    {
+        self.circuit_breaker.before_call()?;
+        let max_attempts = if retryable {
+            self.max_retries.saturating_add(1)
+        } else {
+            1
+        };
+
+        for attempt in 0..max_attempts {
+            let req = build_req()?;
+            match req.send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_server_error() || status.as_u16() == 429 {
+                        tracing::warn!(
+                            operation,
+                            attempt = attempt + 1,
+                            status = status.as_u16(),
+                            "AI service returned transient error status"
+                        );
+                        if attempt + 1 < max_attempts {
+                            tokio::time::sleep(retry_backoff_with_jitter(attempt)).await;
+                            continue;
+                        }
+                        self.circuit_breaker.record_failure();
+                        return Ok(resp);
+                    }
+                    self.circuit_breaker.record_success();
+                    return Ok(resp);
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        operation,
+                        attempt = attempt + 1,
+                        is_timeout = err.is_timeout(),
+                        is_connect = err.is_connect(),
+                        error = %err,
+                        "AI service transport error"
+                    );
+                    if attempt + 1 < max_attempts {
+                        tokio::time::sleep(retry_backoff_with_jitter(attempt)).await;
+                        continue;
+                    }
+                    self.circuit_breaker.record_failure();
+                    if err.is_timeout() {
+                        return Err(AppError::BadGateway("AI service request timed out".into()));
+                    }
+                    return Err(AppError::BadGateway("AI service unreachable".into()));
+                }
+            }
+        }
+
+        self.circuit_breaker.record_failure();
+        Err(AppError::BadGateway("AI service unreachable".into()))
     }
 
     pub async fn health_check(&self) -> bool {
@@ -166,12 +383,12 @@ impl AiServiceClient {
         request_id: Option<&str>,
     ) -> AppResult<Vec<SkillMetadata>> {
         let url = format!("{}/internal/skills", self.base_url);
-        let req = self.apply_context(self.http.get(&url), actor, request_id)?;
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+        let resp = self
+            .send_with_resilience("list_skills", true, || {
+                self.apply_context(self.http.get(&url), actor, request_id)
+            })
+            .await?;
+        self.decode_response("list_skills", resp).await
     }
 
     pub async fn describe_skill(&self, skill_id: &str) -> AppResult<SkillMetadata> {
@@ -187,12 +404,12 @@ impl AiServiceClient {
         validate_skill_id(skill_id)?;
         let encoded_id = percent_encode_path_segment(skill_id);
         let url = format!("{}/internal/skills/{encoded_id}", self.base_url);
-        let req = self.apply_context(self.http.get(&url), actor, request_id)?;
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+        let resp = self
+            .send_with_resilience("describe_skill", true, || {
+                self.apply_context(self.http.get(&url), actor, request_id)
+            })
+            .await?;
+        self.decode_response("describe_skill", resp).await
     }
 
     pub async fn execute_skill(
@@ -214,25 +431,26 @@ impl AiServiceClient {
         validate_skill_id(skill_id)?;
         let encoded_id = percent_encode_path_segment(skill_id);
         let url = format!("{}/internal/skills/{encoded_id}/execute", self.base_url);
-        let req = self.apply_context(self.http.post(&url), actor, request_id)?;
-        let resp = req
-            .json(request)
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+        let resp = self
+            .send_with_resilience("execute_skill", false, || {
+                let req = self.apply_context(self.http.post(&url), actor, request_id)?;
+                Ok(req.json(request))
+            })
+            .await?;
+        self.decode_response("execute_skill", resp).await
     }
 
     async fn get_internal<T: DeserializeOwned>(&self, path: &str) -> AppResult<T> {
         let url = format!("{}{}", self.base_url, path);
         let resp = self
-            .http
-            .get(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+            .send_with_resilience(path, true, || {
+                Ok(self
+                    .http
+                    .get(&url)
+                    .header(INTERNAL_TOKEN_HEADER, &self.internal_token))
+            })
+            .await?;
+        self.decode_response(path, resp).await
     }
 
     async fn post_internal<B: Serialize + ?Sized, T: DeserializeOwned>(
@@ -242,14 +460,15 @@ impl AiServiceClient {
     ) -> AppResult<T> {
         let url = format!("{}{}", self.base_url, path);
         let resp = self
-            .http
-            .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(body)
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
-        self.decode_response(resp).await
+            .send_with_resilience(path, false, || {
+                Ok(self
+                    .http
+                    .post(&url)
+                    .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+                    .json(body))
+            })
+            .await?;
+        self.decode_response(path, resp).await
     }
 
     pub async fn skill_health(&self, skill_id: &str) -> AppResult<Value> {
@@ -352,21 +571,21 @@ impl AiServiceClient {
         request_id: Option<&str>,
     ) -> AppResult<(u16, Option<String>, Option<Value>)> {
         let url = format!("{}/internal/mcp", self.base_url);
-        let mut req = self
-            .http
-            .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token);
-        if let Some(sid) = session_id {
-            req = req.header("Mcp-Session-Id", sid);
-        }
-        if let Some(rid) = request_id {
-            req = req.header("X-Request-Id", rid);
-        }
-        let resp = req
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("AI MCP service unreachable: {e}")))?;
+        let resp = self
+            .send_with_resilience("mcp_rpc", false, || {
+                let mut req = self
+                    .http
+                    .post(&url)
+                    .header(INTERNAL_TOKEN_HEADER, &self.internal_token);
+                if let Some(sid) = session_id {
+                    req = req.header("Mcp-Session-Id", sid);
+                }
+                if let Some(rid) = request_id {
+                    req = req.header("X-Request-Id", rid);
+                }
+                Ok(req.json(&payload))
+            })
+            .await?;
         let status = resp.status();
         let out_sid = resp
             .headers()
@@ -378,23 +597,29 @@ impl AiServiceClient {
         }
         if status.is_success() {
             let body: Value = resp.json().await.map_err(|e| {
-                AppError::BadGateway(format!("invalid JSON from AI MCP service: {e}"))
+                tracing::warn!(operation = "mcp_rpc", error = %e, "invalid JSON from AI MCP service");
+                AppError::BadGateway("Invalid response from AI service".into())
             })?;
             return Ok((status.as_u16(), out_sid, Some(body)));
         }
-        let err: Value = self.decode_response(resp).await?;
+        let err: Value = self.decode_response("mcp_rpc", resp).await?;
         Ok((status.as_u16(), out_sid, Some(err)))
     }
 
-    async fn decode_response<T: DeserializeOwned>(&self, resp: reqwest::Response) -> AppResult<T> {
+    async fn decode_response<T: DeserializeOwned>(
+        &self,
+        operation: &str,
+        resp: reqwest::Response,
+    ) -> AppResult<T> {
         let status = resp.status();
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| AppError::BadGateway(format!("invalid response from AI service: {e}")))?;
+        let bytes = resp.bytes().await.map_err(|e| {
+            tracing::warn!(operation, error = %e, "failed reading AI service response body");
+            AppError::BadGateway("Invalid response from AI service".into())
+        })?;
         if status.is_success() {
             return serde_json::from_slice::<T>(&bytes).map_err(|e| {
-                AppError::BadGateway(format!("failed to decode AI service response: {e}"))
+                tracing::warn!(operation, error = %e, "failed decoding AI service JSON response");
+                AppError::BadGateway("Invalid response from AI service".into())
             });
         }
         let detail = serde_json::from_slice::<Value>(&bytes)
@@ -409,10 +634,23 @@ impl AiServiceClient {
             403 => Err(AppError::Forbidden(detail)),
             404 => Err(AppError::NotFound(detail)),
             422 => Err(AppError::Unprocessable(detail)),
-            401 => Err(AppError::BadGateway(format!(
-                "AI service auth error: {detail}"
-            ))),
-            _ => Err(AppError::BadGateway(detail)),
+            401 => {
+                tracing::warn!(operation, status = 401, "AI service rejected internal auth");
+                Err(AppError::BadGateway(
+                    "AI service authentication error".into(),
+                ))
+            }
+            503 => Err(AppError::ServiceUnavailable(
+                "AI service temporarily unavailable".into(),
+            )),
+            _ => {
+                tracing::warn!(
+                    operation,
+                    status = status.as_u16(),
+                    "AI service upstream error"
+                );
+                Err(AppError::BadGateway("AI service error".into()))
+            }
         }
     }
 }

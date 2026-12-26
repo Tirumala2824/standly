@@ -117,13 +117,13 @@ async fn login(
 
     let account_id: String = row.get("id");
     let stored_hash: String = row.get("passcode_hash");
-    let outcome = password::verify_passcode(passcode, &stored_hash);
+    let outcome = password::verify_passcode_async(passcode.to_string(), stored_hash).await?;
     if outcome == VerifyOutcome::Invalid {
         return Err(AppError::Unauthorized("Invalid credentials".into()).into());
     }
 
     if outcome == VerifyOutcome::ValidNeedsRehash {
-        if let Ok(new_hash) = password::hash_passcode(passcode) {
+        if let Ok(new_hash) = password::hash_passcode_async(passcode.to_string()).await {
             let _ = sqlx::query(
                 "UPDATE auth_accounts SET passcode_hash = ?, updated_at = datetime('now') WHERE id = ?",
             )
@@ -337,12 +337,13 @@ async fn change_passcode(
         .fetch_one(&state.pool)
         .await?;
 
-    if password::verify_passcode(body.current_passcode.trim(), &stored) == VerifyOutcome::Invalid {
+    if password::verify_passcode_async(body.current_passcode.trim().to_string(), stored).await?
+        == VerifyOutcome::Invalid
+    {
         return Err(AppError::Unauthorized("Current passcode is incorrect".into()).into());
     }
 
-    let new_hash = password::hash_passcode(new_pw)
-        .map_err(|e| AppError::Internal(format!("hashing failed: {e}")))?;
+    let new_hash = password::hash_passcode_async(new_pw.to_string()).await?;
 
     sqlx::query(
         "UPDATE auth_accounts SET passcode_hash = ?, updated_at = datetime('now') WHERE id = ?",

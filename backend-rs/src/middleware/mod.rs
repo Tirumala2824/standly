@@ -98,6 +98,33 @@ pub async fn observability_and_security_headers(mut req: Request<Body>, next: Ne
     let started = Instant::now();
 
     let mut resp = next.run(req).await;
+    let is_json = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.to_ascii_lowercase().contains("application/json"))
+        .unwrap_or(false);
+    if !is_json {
+        if resp.status() == StatusCode::REQUEST_TIMEOUT {
+            resp = (
+                StatusCode::REQUEST_TIMEOUT,
+                Json(ErrorEnvelope {
+                    detail: "Request timed out".into(),
+                    code: "request_timeout".into(),
+                }),
+            )
+                .into_response();
+        } else if resp.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            resp = (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(ErrorEnvelope {
+                    detail: "Request body too large".into(),
+                    code: "payload_too_large".into(),
+                }),
+            )
+                .into_response();
+        }
+    }
     let status = resp.status().as_u16();
     let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
 

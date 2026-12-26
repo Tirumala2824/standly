@@ -59,6 +59,14 @@ pub struct Config {
     pub mcp_max_timeout_ms: u64,
     pub mcp_stdio_max_memory_mb: u64,
     pub mcp_require_approval_writes: bool,
+    pub request_timeout_secs: u64,
+    pub max_body_bytes: usize,
+    pub max_large_body_bytes: usize,
+    pub ai_connect_timeout_ms: u64,
+    pub ai_request_timeout_ms: u64,
+    pub ai_max_retries: u32,
+    pub ai_cb_failure_threshold: u32,
+    pub ai_cb_open_secs: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -133,6 +141,46 @@ impl Config {
             .map(|v| !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no"))
             .unwrap_or(true);
 
+        let request_timeout_secs = env::var("STANDLY_REQUEST_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(25);
+        let max_body_bytes = env::var("STANDLY_MAX_BODY_BYTES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(256 * 1024);
+        let max_large_body_bytes = env::var("STANDLY_MAX_LARGE_BODY_BYTES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(2 * 1024 * 1024);
+        let ai_connect_timeout_ms = env::var("STANDLY_AI_CONNECT_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(2_000);
+        let ai_request_timeout_ms = env::var("STANDLY_AI_REQUEST_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(10_000);
+        let ai_max_retries = env::var("STANDLY_AI_MAX_RETRIES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2);
+        let ai_cb_failure_threshold = env::var("STANDLY_AI_CB_FAILURE_THRESHOLD")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(3);
+        let ai_cb_open_secs = env::var("STANDLY_AI_CB_OPEN_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(30);
+
         let cfg = Self {
             mode: mode.clone(),
             bind_addr,
@@ -181,6 +229,14 @@ impl Config {
             mcp_max_timeout_ms,
             mcp_stdio_max_memory_mb,
             mcp_require_approval_writes,
+            request_timeout_secs,
+            max_body_bytes,
+            max_large_body_bytes,
+            ai_connect_timeout_ms,
+            ai_request_timeout_ms,
+            ai_max_retries,
+            ai_cb_failure_threshold,
+            ai_cb_open_secs,
         };
 
         cfg.validate_production(

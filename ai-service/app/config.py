@@ -78,6 +78,20 @@ def _skill_timeout_seconds() -> float:
         return 10.0
 
 
+_DEFAULT_MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB
+
+
+def _max_request_body_bytes() -> int:
+    raw = (os.getenv("STANDLY_AI_MAX_BODY_BYTES") or "").strip()
+    if not raw:
+        return _DEFAULT_MAX_REQUEST_BODY_BYTES
+    try:
+        val = int(raw)
+        return val if val > 0 else _DEFAULT_MAX_REQUEST_BODY_BYTES
+    except ValueError:
+        return _DEFAULT_MAX_REQUEST_BODY_BYTES
+
+
 class InsecureConfiguration(RuntimeError):
     """Raised at startup when production mode lacks required internal credentials."""
 
@@ -98,6 +112,7 @@ class Settings:
     llm_base_url: str | None = field(default_factory=_llm_base_url)
     llm_timeout_seconds: float = field(default_factory=_llm_timeout_seconds)
     skill_timeout_seconds: float = field(default_factory=_skill_timeout_seconds)
+    max_request_body_bytes: int = field(default_factory=_max_request_body_bytes)
 
     @property
     def is_production(self) -> bool:
