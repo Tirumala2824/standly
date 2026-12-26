@@ -113,6 +113,7 @@ impl AiServiceClient {
     pub fn new(base_url: String, internal_token: String) -> Self {
         let http = Client::builder()
             .timeout(Duration::from_secs(15))
+            .pool_idle_timeout(Duration::from_secs(2))
             .build()
             .expect("reqwest client");
         Self {
