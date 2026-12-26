@@ -149,6 +149,7 @@ fn demo_config(dir: &TempDir, mode: RunMode, ai_url: String) -> Config {
         internal_token: "test-int".into(),
         session_secret: "a".repeat(64),
         connector_encryption_key: "c".repeat(64),
+        legacy_connector_encryption_key: None,
         bolna_webhook_secret: Some("wh-check-123".into()),
         bolna_webhook_allowed_ips: vec![],
         bolna_api_key: None,

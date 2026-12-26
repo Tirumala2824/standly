@@ -18,6 +18,7 @@ fn test_config(dir: &TempDir, mode: RunMode) -> Config {
         internal_token: "test-int".into(),
         session_secret: "a".repeat(64),
         connector_encryption_key: "c".repeat(64),
+        legacy_connector_encryption_key: None,
         bolna_webhook_secret: Some("wh-check-val-12345".into()),
         bolna_webhook_allowed_ips: vec![],
         bolna_api_key: None,
@@ -129,7 +130,8 @@ async fn test_health_readiness_and_security_headers() {
 #[tokio::test]
 async fn test_production_config_guard_and_no_demo_seed() {
     let dir = TempDir::new().unwrap();
-    let cfg = test_config(&dir, RunMode::Production);
+    let mut cfg = test_config(&dir, RunMode::Production);
+    cfg.cors_origins = vec!["https://app.standly.example".into()];
 
     assert!(cfg
         .validate_production(
@@ -171,6 +173,44 @@ async fn test_production_config_guard_and_no_demo_seed() {
             Some(&"c".repeat(32)),
         )
         .is_ok());
+
+    // Production CORS_ORIGINS checks: reject empty, wildcard, malformed, and loopback origins
+    for bad_origins in [
+        vec![],
+        vec!["*".into()],
+        vec!["https://*.standly.example".into()],
+        vec!["not-a-valid-origin".into()],
+        vec!["https://app.standly.example/path".into()],
+        vec!["https://app.standly.example/".into()],
+        vec!["http://localhost:3000".into()],
+        vec!["http://127.0.0.1:3000".into()],
+        vec!["http://[::1]:3000".into()],
+    ] {
+        let mut bad_cfg = cfg.clone();
+        bad_cfg.cors_origins = bad_origins;
+        assert!(
+            bad_cfg
+                .validate_production(
+                    Some(&"a".repeat(32)),
+                    Some("valid-webhook-val"),
+                    Some("valid-internal-val"),
+                    Some(&"c".repeat(32)),
+                )
+                .is_err(),
+            "expected invalid production CORS_ORIGINS to fail: {:?}",
+            bad_cfg.cors_origins
+        );
+    }
+
+    // Strict RunMode::parse checks
+    assert_eq!(RunMode::parse("").unwrap(), RunMode::Local);
+    assert_eq!(RunMode::parse("local").unwrap(), RunMode::Local);
+    assert_eq!(RunMode::parse("demo").unwrap(), RunMode::Demo);
+    assert_eq!(RunMode::parse("production").unwrap(), RunMode::Production);
+    assert_eq!(RunMode::parse("prod").unwrap(), RunMode::Production);
+    assert_eq!(RunMode::parse("PROD").unwrap(), RunMode::Production);
+    assert!(RunMode::parse("staging").is_err());
+    assert!(RunMode::parse("produciton").is_err());
 
     let (_app, state) = build_app(cfg).await.unwrap();
     let user_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM auth_accounts")
@@ -1002,14 +1042,13 @@ async fn test_corrupt_connector_ciphertext_does_not_panic() {
         )
         .await
         .unwrap();
-    assert_eq!(list_res.status(), StatusCode::OK);
-    let list_body = body_json(list_res).await;
-    let connectors = list_body["connectors"].as_array().unwrap();
-    let corrupt = connectors
-        .iter()
-        .find(|c| c["id"] == "conn-corrupt-1")
-        .expect("corrupt connector should still be returned");
-    assert_eq!(corrupt["secrets"], json!({}));
+    assert_eq!(list_res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let stored: String =
+        sqlx::query_scalar("SELECT secrets_encrypted FROM connectors WHERE id = 'conn-corrupt-1'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, "not-valid-base64-ciphertext!!!");
 }
 
 #[tokio::test]
@@ -1256,6 +1295,215 @@ async fn test_connector_encryption_key_separation_and_legacy_fallback() {
         Some("mock://slack-legacy")
     );
     assert!(decrypt_secrets(&state.config.session_secret, &re_encrypted).is_err());
+}
+
+#[tokio::test]
+async fn test_session_secret_rotation_preserves_connector_secrets_and_wrong_key_fails_closed() {
+    use standly_api::connectors::crypto::decrypt_secrets;
+
+    let dir = TempDir::new().unwrap();
+    let initial_cfg = test_config(&dir, RunMode::Local);
+    let (app1, state1) = build_app(initial_cfg.clone()).await.unwrap();
+    let (cto_token1, _, _, _) = login_as(&app1, "cto@technova.example", "exec-cto").await;
+
+    // Create connector with a real secret encrypted under connector_encryption_key
+    let create_res = app1
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "slack",
+                        "name": "Ops Slack",
+                        "enabled": true,
+                        "config": {},
+                        "secrets": { "webhook_url": "mock://slack-prod-channel" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let conn_id = body_json(create_res).await["connector"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let stored_before_rotation: String =
+        sqlx::query_scalar("SELECT secrets_encrypted FROM connectors WHERE id = ?")
+            .bind(&conn_id)
+            .fetch_one(&state1.pool)
+            .await
+            .unwrap();
+    assert!(!stored_before_rotation.is_empty());
+
+    // 1. Rotate STANDLY_SESSION_SECRET while keeping STANDLY_CONNECTOR_ENCRYPTION_KEY unchanged.
+    let mut rotated_session_cfg = initial_cfg.clone();
+    rotated_session_cfg.session_secret = "b".repeat(64);
+    let (app2, state2) = build_app(rotated_session_cfg).await.unwrap();
+    let (cto_token2, _, _, _) = login_as(&app2, "cto@technova.example", "exec-cto").await;
+
+    let patch_res = app2
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/connectors/{conn_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token2}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "name": "Ops Slack Renamed" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patch_res.status(), StatusCode::OK);
+
+    let stored_after_session_rotation: String =
+        sqlx::query_scalar("SELECT secrets_encrypted FROM connectors WHERE id = ?")
+            .bind(&conn_id)
+            .fetch_one(&state2.pool)
+            .await
+            .unwrap();
+    let decrypted = decrypt_secrets(
+        &state2.config.connector_encryption_key,
+        &stored_after_session_rotation,
+    )
+    .unwrap();
+    assert_eq!(
+        decrypted.get("webhook_url").map(String::as_str),
+        Some("mock://slack-prod-channel")
+    );
+
+    // 2. Restart with the WRONG STANDLY_CONNECTOR_ENCRYPTION_KEY: read & PATCH must fail explicitly
+    // and leave secrets_encrypted untouched in SQLite.
+    let mut wrong_key_cfg = initial_cfg.clone();
+    wrong_key_cfg.session_secret = "b".repeat(64);
+    wrong_key_cfg.connector_encryption_key = "d".repeat(64);
+    let (app3, state3) = build_app(wrong_key_cfg).await.unwrap();
+    let (cto_token3, _, _, _) = login_as(&app3, "cto@technova.example", "exec-cto").await;
+
+    let list_res = app3
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token3}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let patch_wrong_key = app3
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/connectors/{conn_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token3}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "name": "Should Not Overwrite" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patch_wrong_key.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let stored_after_wrong_key: String =
+        sqlx::query_scalar("SELECT secrets_encrypted FROM connectors WHERE id = ?")
+            .bind(&conn_id)
+            .fetch_one(&state3.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored_after_wrong_key, stored_after_session_rotation,
+        "failed decryption must leave secrets_encrypted unchanged in SQLite"
+    );
+}
+
+#[tokio::test]
+async fn test_one_time_legacy_connector_key_migration_at_startup() {
+    use standly_api::connectors::crypto::{decrypt_secrets, encrypt_secrets};
+    use std::collections::HashMap;
+
+    let dir = TempDir::new().unwrap();
+    let old_session_key = "e".repeat(64);
+    let new_connector_key = "f".repeat(64);
+
+    // Seed DB with a legacy connector row encrypted using the old session key
+    let mut initial_cfg = test_config(&dir, RunMode::Local);
+    initial_cfg.session_secret = old_session_key.clone();
+    initial_cfg.connector_encryption_key = new_connector_key.clone();
+    let (_app1, state1) = build_app(initial_cfg.clone()).await.unwrap();
+
+    let mut legacy_secrets = HashMap::new();
+    legacy_secrets.insert(
+        "webhook_url".to_string(),
+        "mock://slack-migrated".to_string(),
+    );
+    let legacy_enc = encrypt_secrets(&old_session_key, &legacy_secrets).unwrap();
+
+    sqlx::query(
+        "INSERT INTO connectors (id, kind, name, enabled, team_id, scopes, allowed_roles, require_approval, config_json, secrets_encrypted)
+         VALUES ('conn-migrate-1', 'slack', 'Migrate Slack', 1, '', '[\"health_check\",\"dispatch\"]', '[]', 0, '{}', ?)",
+    )
+    .bind(legacy_enc)
+    .execute(&state1.pool)
+    .await
+    .unwrap();
+
+    // Restart with a rotated session secret + STANDLY_LEGACY_CONNECTOR_ENCRYPTION_KEY set
+    let mut migrate_cfg = test_config(&dir, RunMode::Local);
+    migrate_cfg.session_secret = "9".repeat(64);
+    migrate_cfg.connector_encryption_key = new_connector_key.clone();
+    migrate_cfg.legacy_connector_encryption_key = Some(old_session_key.clone());
+    let (_app2, state2) = build_app(migrate_cfg).await.unwrap();
+
+    let migrated_enc: String =
+        sqlx::query_scalar("SELECT secrets_encrypted FROM connectors WHERE id = 'conn-migrate-1'")
+            .fetch_one(&state2.pool)
+            .await
+            .unwrap();
+    let decrypted = decrypt_secrets(&new_connector_key, &migrated_enc).unwrap();
+    assert_eq!(
+        decrypted.get("webhook_url").map(String::as_str),
+        Some("mock://slack-migrated")
+    );
+    assert!(decrypt_secrets(&old_session_key, &migrated_enc).is_err());
+
+    // Restart again WITHOUT the legacy key: connector still reads cleanly
+    let mut post_migrate_cfg = test_config(&dir, RunMode::Local);
+    post_migrate_cfg.session_secret = "9".repeat(64);
+    post_migrate_cfg.connector_encryption_key = new_connector_key;
+    post_migrate_cfg.legacy_connector_encryption_key = None;
+    let (app3, _state3) = build_app(post_migrate_cfg).await.unwrap();
+    let (cto_token, _, _, _) = login_as(&app3, "cto@technova.example", "exec-cto").await;
+
+    let list_res = app3
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {cto_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_res.status(), StatusCode::OK);
 }
 
 #[tokio::test]

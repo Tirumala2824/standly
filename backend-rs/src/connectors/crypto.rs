@@ -123,6 +123,59 @@ pub fn decrypt_secrets_with_fallback(
     }
 }
 
+/// One-time migration helper that re-encrypts any connector rows currently encrypted with
+/// `legacy_secret` (e.g., an old `STANDLY_SESSION_SECRET`) under `primary_secret`
+/// (`STANDLY_CONNECTOR_ENCRYPTION_KEY`). Leaves rows already encrypted under `primary_secret`
+/// or rows that fail decryption with both keys untouched. Never logs secret values.
+pub async fn migrate_legacy_connector_secrets(
+    pool: &sqlx::SqlitePool,
+    primary_secret: &str,
+    legacy_secret: &str,
+) -> Result<usize, String> {
+    use sqlx::Row;
+
+    if legacy_secret.is_empty() || legacy_secret == primary_secret {
+        return Ok(0);
+    }
+
+    let rows = sqlx::query(
+        "SELECT id, secrets_encrypted FROM connectors WHERE secrets_encrypted IS NOT NULL AND TRIM(secrets_encrypted) != ''",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut migrated = 0usize;
+    for row in rows {
+        let id: String = row.get("id");
+        let enc_s: String = row.get("secrets_encrypted");
+        match decrypt_secrets_with_fallback(primary_secret, Some(legacy_secret), &enc_s) {
+            Ok((secrets, true)) => {
+                let re_encrypted = encrypt_secrets(primary_secret, &secrets)?;
+                sqlx::query(
+                    "UPDATE connectors SET secrets_encrypted = ?, updated_at = datetime('now') WHERE id = ?",
+                )
+                .bind(re_encrypted)
+                .bind(&id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                migrated += 1;
+            }
+            Ok((_, false)) => {}
+            Err(err) => {
+                tracing::warn!(
+                    connector_id = %id,
+                    error = %err,
+                    "skipping connector during legacy key migration: unable to decrypt with primary or legacy key"
+                );
+            }
+        }
+    }
+
+    Ok(migrated)
+}
+
 /// Resolve allowlisted `env:VAR_NAME` references at runtime while keeping literal values intact.
 /// Unlisted `env:` references are rejected and never read from the process environment.
 pub fn resolve_secret_value(raw: &str) -> Option<String> {

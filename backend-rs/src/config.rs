@@ -21,11 +21,13 @@ impl RunMode {
         }
     }
 
-    pub fn parse(raw: &str) -> Self {
-        match raw.trim().to_lowercase().as_str() {
-            "demo" => RunMode::Demo,
-            "production" | "prod" => RunMode::Production,
-            _ => RunMode::Local,
+    pub fn parse(raw: &str) -> Result<Self, ConfigError> {
+        let trimmed = raw.trim();
+        match trimmed.to_lowercase().as_str() {
+            "" | "local" => Ok(RunMode::Local),
+            "demo" => Ok(RunMode::Demo),
+            "production" | "prod" => Ok(RunMode::Production),
+            _ => Err(ConfigError::InvalidMode(trimmed.to_string())),
         }
     }
 }
@@ -40,6 +42,7 @@ pub struct Config {
     pub internal_token: String,
     pub session_secret: String,
     pub connector_encryption_key: String,
+    pub legacy_connector_encryption_key: Option<String>,
     pub bolna_webhook_secret: Option<String>,
     pub bolna_webhook_allowed_ips: Vec<String>,
     pub bolna_api_key: Option<String>,
@@ -63,13 +66,18 @@ pub struct Config {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    #[error("invalid STANDLY_MODE '{0}': expected one of local, demo, production (or prod)")]
+    InvalidMode(String),
     #[error("production startup check failed: {0}")]
     InsecureProductionConfig(String),
 }
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
-        let mode = RunMode::parse(&env::var("STANDLY_MODE").unwrap_or_else(|_| "local".into()));
+        let mode = match env::var("STANDLY_MODE") {
+            Ok(raw) if !raw.trim().is_empty() => RunMode::parse(&raw)?,
+            _ => RunMode::Local,
+        };
         let bind_addr = env::var("STANDLY_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8000".into());
         let db_path =
             PathBuf::from(env::var("STANDLY_DB_PATH").unwrap_or_else(|_| "data/standly.db".into()));
@@ -86,6 +94,9 @@ impl Config {
         let connector_encryption_key_env = env::var("STANDLY_CONNECTOR_ENCRYPTION_KEY")
             .ok()
             .filter(|s| !s.is_empty());
+        let legacy_connector_encryption_key = env::var("STANDLY_LEGACY_CONNECTOR_ENCRYPTION_KEY")
+            .ok()
+            .filter(|s| !s.is_empty());
         let bolna_webhook_secret = env::var("BOLNA_WEBHOOK_SECRET")
             .ok()
             .filter(|s| !s.is_empty());
@@ -95,8 +106,12 @@ impl Config {
             .filter(|s| !s.trim().is_empty())
             .and_then(|s| DateTime::parse_from_rfc3339(s.trim()).ok());
 
-        let cors_origins = env::var("CORS_ORIGINS")
-            .unwrap_or_else(|_| "http://localhost:3000,http://localhost:3010".into())
+        let cors_origins_raw = match env::var("CORS_ORIGINS") {
+            Ok(val) => val,
+            Err(_) if mode == RunMode::Production => String::new(),
+            Err(_) => "http://localhost:3000,http://localhost:3010".into(),
+        };
+        let cors_origins = cors_origins_raw
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -146,6 +161,7 @@ impl Config {
             connector_encryption_key: connector_encryption_key_env
                 .clone()
                 .unwrap_or_else(random_hex_32),
+            legacy_connector_encryption_key,
             bolna_webhook_secret: bolna_webhook_secret.clone(),
             bolna_webhook_allowed_ips,
             bolna_api_key: env::var("BOLNA_API_KEY").ok().filter(|s| !s.is_empty()),
@@ -202,24 +218,36 @@ impl Config {
         if self.mode != RunMode::Production {
             return Ok(());
         }
-        let mut issues = Vec::new();
+        let mut issues: Vec<String> = Vec::new();
         if session_secret.map(|s| s.len() < 32).unwrap_or(true) {
-            issues.push("STANDLY_SESSION_SECRET must be set (>= 32 chars)");
+            issues.push("STANDLY_SESSION_SECRET must be set (>= 32 chars)".into());
         }
         if connector_encryption_key
             .map(|s| s.len() < 32)
             .unwrap_or(true)
         {
-            issues.push("STANDLY_CONNECTOR_ENCRYPTION_KEY must be set (>= 32 chars)");
+            issues.push("STANDLY_CONNECTOR_ENCRYPTION_KEY must be set (>= 32 chars)".into());
         }
         if webhook_secret.map(|s| s.len() < 16).unwrap_or(true) {
-            issues.push("BOLNA_WEBHOOK_SECRET must be set (>= 16 chars)");
+            issues.push("BOLNA_WEBHOOK_SECRET must be set (>= 16 chars)".into());
         }
         if internal_token
             .map(|s| s.len() < 16 || s == DEFAULT_DEV_INTERNAL_TOKEN)
             .unwrap_or(true)
         {
-            issues.push("STANDLY_INTERNAL_TOKEN must be set (>= 16 chars, non-default)");
+            issues.push("STANDLY_INTERNAL_TOKEN must be set (>= 16 chars, non-default)".into());
+        }
+        if self.cors_origins.is_empty() {
+            issues.push(
+                "CORS_ORIGINS must be explicitly set in production (non-empty list of valid non-loopback origins)"
+                    .into(),
+            );
+        } else {
+            for origin in &self.cors_origins {
+                if let Err(msg) = validate_production_cors_origin(origin) {
+                    issues.push(msg);
+                }
+            }
         }
         if !issues.is_empty() {
             return Err(ConfigError::InsecureProductionConfig(issues.join("; ")));
@@ -262,4 +290,122 @@ pub fn random_hex_32() -> String {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
+}
+
+fn validate_production_cors_origin(origin: &str) -> Result<(), String> {
+    let trimmed = origin.trim();
+    if trimmed.is_empty() {
+        return Err("CORS_ORIGINS contains an empty entry".into());
+    }
+    if trimmed == "*" || trimmed.contains('*') {
+        return Err(format!(
+            "CORS_ORIGINS must not contain wildcard origin '{trimmed}'"
+        ));
+    }
+    if axum::http::HeaderValue::from_str(trimmed).is_err() {
+        return Err(format!(
+            "CORS_ORIGINS contains invalid header value '{trimmed}'"
+        ));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| format!("CORS_ORIGINS contains malformed origin '{trimmed}'"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "CORS_ORIGINS origin '{trimmed}' must use http or https"
+        ));
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.path() != "/"
+        || trimmed.ends_with('/')
+    {
+        return Err(format!(
+            "CORS_ORIGINS origin '{trimmed}' must be a bare scheme://host[:port] origin"
+        ));
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err(format!("CORS_ORIGINS origin '{trimmed}' is missing a host"));
+    };
+    let host_lower = host.to_ascii_lowercase();
+    let host_unbracketed = host_lower.trim_start_matches('[').trim_end_matches(']');
+    let is_loopback_name = host_unbracketed == "localhost"
+        || host_unbracketed.ends_with(".localhost")
+        || host_unbracketed == "0.0.0.0";
+    let is_loopback_ip = host_unbracketed
+        .parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback() || ip.is_unspecified())
+        .unwrap_or(false);
+    if is_loopback_name || is_loopback_ip {
+        return Err(format!(
+            "CORS_ORIGINS origin '{trimmed}' must not target localhost or loopback in production"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn clear_test_env() {
+        for key in [
+            "STANDLY_MODE",
+            "STANDLY_SESSION_SECRET",
+            "STANDLY_CONNECTOR_ENCRYPTION_KEY",
+            "STANDLY_LEGACY_CONNECTOR_ENCRYPTION_KEY",
+            "STANDLY_INTERNAL_TOKEN",
+            "BOLNA_WEBHOOK_SECRET",
+            "CORS_ORIGINS",
+        ] {
+            env::remove_var(key);
+        }
+    }
+
+    #[test]
+    fn from_env_rejects_unknown_mode_and_invalid_production_cors() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_test_env();
+
+        // Unknown STANDLY_MODE fails startup
+        env::set_var("STANDLY_MODE", "staging");
+        let err = Config::from_env().unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidMode(_)));
+
+        // Production mode with all valid secrets but missing CORS_ORIGINS fails
+        clear_test_env();
+        env::set_var("STANDLY_MODE", "production");
+        env::set_var("STANDLY_SESSION_SECRET", "a".repeat(32));
+        env::set_var("STANDLY_CONNECTOR_ENCRYPTION_KEY", "b".repeat(32));
+        env::set_var("STANDLY_INTERNAL_TOKEN", "c".repeat(24));
+        env::set_var("BOLNA_WEBHOOK_SECRET", "d".repeat(24));
+        assert!(Config::from_env().is_err());
+
+        // Production mode with localhost or wildcard CORS_ORIGINS fails
+        for bad in [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://[::1]:3000",
+            "*",
+        ] {
+            env::set_var("CORS_ORIGINS", bad);
+            assert!(
+                Config::from_env().is_err(),
+                "expected CORS_ORIGINS={bad} to fail in production"
+            );
+        }
+
+        // Production mode (including prod alias) with valid origin succeeds
+        env::set_var("STANDLY_MODE", "prod");
+        env::set_var("CORS_ORIGINS", "https://standly.example.com");
+        let cfg = Config::from_env().expect("valid production config should succeed");
+        assert_eq!(cfg.mode, RunMode::Production);
+        assert_eq!(cfg.cors_origins, vec!["https://standly.example.com"]);
+
+        clear_test_env();
+    }
 }

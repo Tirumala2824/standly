@@ -56,6 +56,47 @@ def test_production_config_rejects_default_or_short_token(monkeypatch: pytest.Mo
     validate_production_config(Settings(mode="production"))
 
 
+def test_mode_parsing_is_fail_closed_and_canonicalizes_prod(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import _DEV_INTERNAL_TOKEN, load_settings
+
+    # Unset or empty defaults to local
+    monkeypatch.delenv("STANDLY_MODE", raising=False)
+    assert load_settings().mode == "local"
+    monkeypatch.setenv("STANDLY_MODE", "   ")
+    assert load_settings().mode == "local"
+
+    # Valid modes accepted
+    for raw, expected in [
+        ("local", "local"),
+        ("demo", "demo"),
+        ("production", "production"),
+        ("prod", "production"),
+        ("PROD", "production"),
+    ]:
+        monkeypatch.setenv("STANDLY_MODE", raw)
+        assert load_settings().mode == expected
+
+    # STANDLY_MODE=prod enforces production checks and rejects default internal token
+    monkeypatch.setenv("STANDLY_MODE", "prod")
+    monkeypatch.setenv("STANDLY_INTERNAL_TOKEN", _DEV_INTERNAL_TOKEN)
+    cfg = load_settings()
+    assert cfg.is_production is True
+    with pytest.raises(InsecureConfiguration):
+        validate_production_config(cfg)
+    with pytest.raises(InsecureConfiguration), TestClient(create_app()):
+        pass
+
+    monkeypatch.setenv("STANDLY_INTERNAL_TOKEN", "y" * 24)
+    validate_production_config(load_settings())
+
+    # Unrecognized mode fails startup instead of downgrading to local
+    monkeypatch.setenv("STANDLY_MODE", "staging")
+    with pytest.raises(InsecureConfiguration, match="invalid STANDLY_MODE"):
+        load_settings()
+    with pytest.raises(InsecureConfiguration, match="invalid STANDLY_MODE"), TestClient(create_app()):
+        pass
+
+
 def test_describe_and_execute_standup_extraction_skill() -> None:
     desc = client.get("/internal/skills/standup-extraction", headers=_headers())
     assert desc.status_code == 200

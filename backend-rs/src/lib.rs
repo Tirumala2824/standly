@@ -27,6 +27,31 @@ pub async fn build_app(
     let pool = db::init_pool(&cfg.db_path).await?;
     auth::rbac::seed_rbac_defaults(&pool, cfg.is_production()).await?;
 
+    if let Some(ref legacy_key) = cfg.legacy_connector_encryption_key {
+        match connectors::crypto::migrate_legacy_connector_secrets(
+            &pool,
+            &cfg.connector_encryption_key,
+            legacy_key,
+        )
+        .await
+        {
+            Ok(migrated) if migrated > 0 => {
+                tracing::info!(
+                    migrated,
+                    "re-encrypted legacy connector secrets with STANDLY_CONNECTOR_ENCRYPTION_KEY"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::error!(
+                    error = %err,
+                    "failed to migrate legacy connector secrets"
+                );
+                return Err(format!("legacy connector secret migration failed: {err}").into());
+            }
+        }
+    }
+
     if cfg.is_demo() {
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
             .fetch_one(&pool)
