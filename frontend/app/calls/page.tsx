@@ -9,6 +9,7 @@ import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
 import { Tag, callTone } from "@/components/Tags";
+import ViridisLegend from "@/components/ViridisLegend";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
@@ -64,6 +65,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
         </div>
       </header>
 
+      <div className="analytics-surface">
+      <ViridisLegend label="Call density scale" />
       <div className="dash-grid">
         <div className="dash-col">
           <FilterLinkTabs
@@ -185,6 +188,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             </ol>
           </section>
         </div>
+      </div>
       </div>
     </>
   );

@@ -1034,3 +1034,147 @@ test.describe("table semantics and heading hierarchy", () => {
   });
 });
 
+test.describe("scoped dark-slate and viridis analytics surface", () => {
+  const ANALYTICS_ROUTES = ["/", "/calls", "/commitments", "/dependencies", "/executive"];
+  const PROTECTED_ROUTES = ["/brief", "/review", "/team", "/ask", "/me", "/integrations", "/accounts", "/access"];
+
+  test.beforeEach(async ({ page }) => {
+    await signInAs(page, "Meenakshi Rao");
+  });
+
+  test("analytics routes render dark-slate .analytics-surface with viridis tokens and >= 4.5:1 text contrast", async ({
+    page,
+  }) => {
+    for (const path of ANALYTICS_ROUTES) {
+      await gotoReady(page, path);
+
+      const surface = page.locator(".analytics-surface").first();
+      await expect(surface, `expected .analytics-surface on ${path}`).toBeVisible();
+      await expect(surface.locator(".viridis-legend").first(), `expected .viridis-legend on ${path}`).toBeVisible();
+
+      const audit = await page.evaluate(() => {
+        type RGBA = [number, number, number, number];
+        function parseColor(raw: string): RGBA | null {
+          const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+          if (!m) return null;
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        }
+        function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+          const a = fg[3];
+          return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+        }
+        function luminance([r, g, b]: [number, number, number]): number {
+          const lin = [r, g, b].map((c) => {
+            const s = c / 255;
+            return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        }
+        function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+          const l1 = luminance(c1);
+          const l2 = luminance(c2);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        }
+        function effectiveBackground(el: Element | null): [number, number, number] {
+          const chain: RGBA[] = [];
+          let cur: Element | null = el;
+          while (cur) {
+            const bg = parseColor(getComputedStyle(cur).backgroundColor);
+            if (bg && bg[3] > 0) chain.push(bg);
+            if (bg && bg[3] >= 1) break;
+            cur = cur.parentElement;
+          }
+          let rgb: [number, number, number] = [255, 255, 255];
+          for (let i = chain.length - 1; i >= 0; i--) {
+            rgb = composite(chain[i], rgb);
+          }
+          return rgb;
+        }
+
+        const rootStyle = getComputedStyle(document.documentElement);
+        const surfaceEl = document.querySelector(".analytics-surface") as HTMLElement;
+        const surfaceStyle = getComputedStyle(surfaceEl);
+        const viridis = [0, 1, 2, 3, 4].map((n) => surfaceStyle.getPropertyValue(`--viridis-${n}`).trim().toLowerCase());
+
+        const failures: string[] = [];
+        const targets = surfaceEl.querySelectorAll(
+          ".viridis-legend-label, .viridis-legend-title, .kpi-label, .kpi-value, .kpi-note, .density-cell, .density-badge, .panel-head h2, .panel-sub",
+        );
+        for (const el of targets) {
+          const st = getComputedStyle(el);
+          if (st.display === "none" || st.visibility === "hidden") continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          const fg = parseColor(st.color);
+          if (!fg) continue;
+          const bg = effectiveBackground(el);
+          const ratio = contrastRatio(composite(fg, bg), bg);
+          if (ratio < 4.5) {
+            failures.push(`${el.className}: ${ratio.toFixed(2)}:1 (${st.color} on rgb(${bg.map(Math.round).join(",")}))`);
+          }
+        }
+
+        return {
+          rootBg: rootStyle.getPropertyValue("--bg").trim().toLowerCase(),
+          rootSurface: rootStyle.getPropertyValue("--surface").trim().toLowerCase(),
+          surfaceBg: surfaceStyle.backgroundColor,
+          viridis,
+          swatchCount: surfaceEl.querySelectorAll(".viridis-swatch").length,
+          failures,
+        };
+      });
+
+      expect(audit.rootBg).toBe("#f8f8f6");
+      expect(["#ffffff", "#fff"]).toContain(audit.rootSurface);
+      expect(audit.surfaceBg).toBe("rgb(15, 23, 42)");
+      expect(audit.viridis).toEqual(["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"]);
+      expect(audit.swatchCount).toBeGreaterThanOrEqual(5);
+      expect(audit.failures, `contrast failures on ${path}`).toEqual([]);
+
+      const axe = await new AxeBuilder({ page })
+        .include(".analytics-surface")
+        .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+        .analyze();
+      const serious = axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(serious.map((v) => `${path} ${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+    }
+  });
+
+  test("protected routes stay on light paper without .analytics-surface and /brief prints on light paper", async ({
+    page,
+  }) => {
+    for (const path of PROTECTED_ROUTES) {
+      await gotoReady(page, path);
+      await expect(page.locator(".analytics-surface"), `unexpected .analytics-surface on ${path}`).toHaveCount(0);
+      const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      expect(bodyBg).toBe("rgb(248, 248, 246)");
+    }
+
+    // Dynamic protected routes: /calls/[id] and /items/[id]
+    await gotoReady(page, "/calls");
+    const callHref = await page.locator("a[href^='/calls/']").first().getAttribute("href");
+    expect(callHref).toBeTruthy();
+    await gotoReady(page, callHref!);
+    await expect(page.locator(".analytics-surface")).toHaveCount(0);
+
+    await gotoReady(page, "/");
+    const itemHref = await page.locator("a[href^='/items/']").first().getAttribute("href");
+    expect(itemHref).toBeTruthy();
+    await gotoReady(page, itemHref!);
+    await expect(page.locator(".analytics-surface")).toHaveCount(0);
+
+    // /brief prints cleanly on light paper under @media print
+    await gotoReady(page, "/brief");
+    await page.emulateMedia({ media: "print" });
+    const printCheck = await page.evaluate(() => ({
+      bodyBg: getComputedStyle(document.body).backgroundColor,
+      topbarDisplay: getComputedStyle(document.querySelector(".topbar")!).display,
+      shellPadding: getComputedStyle(document.querySelector(".shell")!).paddingTop,
+    }));
+    expect(printCheck.bodyBg).toBe("rgb(248, 248, 246)");
+    expect(printCheck.topbarDisplay).toBe("none");
+    expect(printCheck.shellPadding).toBe("0px");
+    await page.emulateMedia({ media: "screen" });
+  });
+});
+

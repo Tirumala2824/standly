@@ -7,6 +7,7 @@ import { requireSession } from "@/lib/auth";
 import { hasPermission, type DirectoryResponse } from "@/lib/rbac";
 import type { DailyReport, MetaSummary } from "@/lib/types";
 import { RoleTag, Tag, severityTone } from "@/components/Tags";
+import ViridisLegend from "@/components/ViridisLegend";
 import { capitalize, cleanTitle, formatLabel, formatShortDate, humanizeDates } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
@@ -67,6 +68,17 @@ export default async function ExecutivePage() {
         </p>
       </header>
 
+      <div className="analytics-surface">
+      <ViridisLegend
+        label="Priority & coverage density"
+        steps={[
+          { step: 0, label: "Low 0" },
+          { step: 1, label: "1–2" },
+          { step: 2, label: "3–4" },
+          { step: 3, label: "5–6" },
+          { step: 4, label: "High 7+" },
+        ]}
+      />
       <section className="panel">
         <h2 id="role-coverage-h">
           Role coverage <span className="mono">{dir.roleCoverage.length}</span>
@@ -154,6 +166,7 @@ export default async function ExecutivePage() {
           ))}
         </DataTableContainer>
       </section>
+      </div>
     </div>
   );
 }

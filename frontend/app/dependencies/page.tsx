@@ -6,6 +6,7 @@ import EvidenceQuotes from "@/components/Evidence";
 import { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import { Tag, severityTone } from "@/components/Tags";
+import ViridisLegend from "@/components/ViridisLegend";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
@@ -64,6 +65,17 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
         </div>
       </header>
 
+      <div className="analytics-surface">
+      <ViridisLegend
+        label="Dependency wait density"
+        steps={[
+          { step: 0, label: "0 waits" },
+          { step: 1, label: "1–2" },
+          { step: 2, label: "3–4" },
+          { step: 3, label: "5–6" },
+          { step: 4, label: "7+ / mutual" },
+        ]}
+      />
       <section className="panel" aria-labelledby="map-h">
         <div className="panel-head">
           <h2 id="map-h">Dependency map</h2>
@@ -72,7 +84,7 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
         <DependencyGraph graph={graph} />
       </section>
 
-      <div className="dash-grid" style={{ marginTop: 24 }}>
+      <div className="dash-grid">
         <div className="dash-col">
           <section className="panel" aria-labelledby="rec-h">
             <div className="panel-head">
@@ -160,6 +172,7 @@ export default async function DependenciesPage({ searchParams }: { searchParams:
             )}
           </section>
         </div>
+      </div>
       </div>
     </>
   );
