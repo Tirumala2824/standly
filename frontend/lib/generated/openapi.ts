@@ -176,6 +176,7 @@ export interface components {
             execution_id: string;
             status: string;
             source: components["schemas"]["CallSource"];
+            provider?: string | null;
             context: components["schemas"]["CallContext"];
         };
         CallRecord: {
@@ -212,6 +213,7 @@ export interface components {
             updated: number;
             results: unknown[];
             mode: string;
+            provider?: string | null;
         };
         ChangePasscodeRequest: {
             current_passcode: string;
@@ -290,6 +292,7 @@ export interface components {
             description: string;
             config_fields: components["schemas"]["ConnectorCatalogField"][];
             secret_fields: components["schemas"]["ConnectorCatalogField"][];
+            manifest: components["schemas"]["ConnectorManifest"];
         };
         ConnectorCatalogField: {
             key: string;
@@ -313,6 +316,13 @@ export interface components {
             status_code?: number | null;
             message: string;
         };
+        ConnectorManifest: {
+            allowed_operations: string[];
+            allowed_hosts: string[];
+            require_https_in_prod: boolean;
+            default_require_approval: boolean;
+            allowed_env_vars: string[];
+        };
         ConnectorSingleResponse: {
             connector: components["schemas"]["ConnectorView"];
         };
@@ -331,6 +341,10 @@ export interface components {
             kind: string;
             name: string;
             enabled: boolean;
+            team_id?: string;
+            scopes?: string[];
+            allowed_roles?: string[];
+            require_approval?: boolean;
             config: {
                 [key: string]: unknown;
             };
@@ -370,6 +384,10 @@ export interface components {
             kind: string;
             name: string;
             enabled?: boolean;
+            team_id?: string | null;
+            scopes?: string[] | null;
+            allowed_roles?: string[] | null;
+            require_approval?: boolean | null;
             config?: unknown;
             secrets?: {
                 [key: string]: string;
@@ -515,6 +533,7 @@ export interface components {
         DispatchConnectorRequest: {
             event: string;
             payload?: unknown;
+            approval_id?: string | null;
         };
         /** @enum {string} */
         EffectiveCommitmentStatus: "open" | "in_progress" | "delayed" | "reported_done";
@@ -1031,6 +1050,10 @@ export interface components {
         UpdateConnectorRequest: {
             name?: string | null;
             enabled?: boolean | null;
+            team_id?: string | null;
+            scopes?: string[] | null;
+            allowed_roles?: string[] | null;
+            require_approval?: boolean | null;
             config?: unknown;
             secrets?: {
                 [key: string]: string;
@@ -1112,6 +1135,7 @@ export interface components {
             mode: string;
             app_mode: string;
             configured: boolean;
+            configSource?: string | null;
             baseUrl: string;
             callingWindowDefault: string;
             canInitiateCalls: boolean;

@@ -132,19 +132,43 @@ async fn test_production_config_guard_and_no_demo_seed() {
     let cfg = test_config(&dir, RunMode::Production);
 
     assert!(cfg
-        .validate_production(None, Some("valid-webhook-val"), Some("valid-internal-val"))
+        .validate_production(
+            None,
+            Some("valid-webhook-val"),
+            Some("valid-internal-val"),
+            Some(&"c".repeat(32)),
+        )
         .is_err());
     assert!(cfg
-        .validate_production(Some(&"a".repeat(32)), None, Some("valid-internal-val"))
+        .validate_production(
+            Some(&"a".repeat(32)),
+            None,
+            Some("valid-internal-val"),
+            Some(&"c".repeat(32)),
+        )
         .is_err());
     assert!(cfg
-        .validate_production(Some(&"a".repeat(32)), Some("valid-webhook-val"), None)
+        .validate_production(
+            Some(&"a".repeat(32)),
+            Some("valid-webhook-val"),
+            None,
+            Some(&"c".repeat(32)),
+        )
         .is_err());
     assert!(cfg
         .validate_production(
             Some(&"a".repeat(32)),
             Some("valid-webhook-val"),
             Some("valid-internal-val"),
+            None,
+        )
+        .is_err());
+    assert!(cfg
+        .validate_production(
+            Some(&"a".repeat(32)),
+            Some("valid-webhook-val"),
+            Some("valid-internal-val"),
+            Some(&"c".repeat(32)),
         )
         .is_ok());
 
