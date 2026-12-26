@@ -138,7 +138,11 @@ pub fn parse_blocker_cluster_insight(rb: &Value, as_of: &str) -> Option<Insight>
                         update_id: q.get("update_id")?.as_i64()?,
                         call_id: q.get("call_id").and_then(|v| v.as_i64()),
                         employee: emp.clone(),
-                        update_date: Some(last_seen.clone()),
+                        update_date: q
+                            .get("update_date")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .or_else(|| Some(last_seen.clone())),
                         quote: q.get("quote")?.as_str()?.to_string(),
                         subject: None,
                     })

@@ -59,7 +59,10 @@ def recurring(
                     "unresolved": dates[-1] == latest_by_emp.get(emp_id),
                     "update_ids": [i[1] for i in cluster["items"]],
                     "first_update_id": cluster["items"][0][1],
-                    "quotes": [{"update_id": i[1], "quote": i[2]} for i in cluster["items"]],
+                    "quotes": [
+                        {"update_id": i[1], "update_date": i[0], "quote": i[2]}
+                        for i in cluster["items"]
+                    ],
                     "severity": "high" if len(dates) >= 3 else "medium",
                 }
             )

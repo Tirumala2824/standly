@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import CommitmentActions from "@/components/CommitmentActions";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import ModeBanner from "@/components/ModeBanner";
+import Sparkline from "@/components/Sparkline";
 import { Tag, commitmentTone } from "@/components/Tags";
 import { getJSON } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatLabel, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
+import { bucketCommitmentEventsByDate, formatCommitmentLevel } from "@/lib/series";
 import { getAppContext, isIsoDate } from "@/lib/server";
 import type { Commitment } from "@/lib/types";
 
@@ -92,6 +94,22 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
                   <Tag tone={commitmentTone(c.effective_status)}>{formatLabel(c.effective_status)}</Tag>
                   {c.verified ? <Tag tone="pos">Lead verified{c.verified_by ? ` · ${c.verified_by}` : ""}</Tag> : null}
                   {c.expected_date ? <span className="verify-note">due {formatShortDate(c.expected_date)}</span> : null}
+                  <Sparkline
+                    points={bucketCommitmentEventsByDate(c.events)}
+                    label={`Progression for ${c.description}`}
+                    formatValue={formatCommitmentLevel}
+                    tone={
+                      c.verified
+                        ? "pos"
+                        : c.blocker || c.effective_status === "delayed"
+                          ? "neg"
+                          : c.reported_done
+                            ? "warn"
+                            : "ink"
+                    }
+                    width={40}
+                    height={14}
+                  />
                 </div>
                 {c.blocker ? <span className="explain">Blocked: “{c.blocker}”</span> : null}
               </div>

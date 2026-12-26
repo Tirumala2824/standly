@@ -8,12 +8,14 @@ import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
+import Sparkline from "@/components/Sparkline";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
+import { bucketEvidenceByDate, bucketUpdatesByDate } from "@/lib/series";
 import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
+import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -35,19 +37,27 @@ export default async function DashboardPage({ searchParams }: Props) {
   const team = sp.team?.trim() || "";
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
+  const [report, actions, graph, timeline, meta, employees, allUpdates] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
     getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
+    getJSONOr<UpdateRow[]>("/api/updates", cookieHeader, []),
   ]);
 
   const canReview = hasPermission(session.permissions, "commitments:verify");
   const canCall = hasPermission(session.permissions, "calls:initiate");
   const s = report.summary;
   const empById = new Map(employees.map((e) => [e.id, e]));
+  const teamEmployeeIds = team
+    ? new Set(employees.filter((e) => e.team === team).map((e) => e.id))
+    : undefined;
+  const { updatesReceived: updatesTrend, activeBlockers: blockersTrend } = bucketUpdatesByDate(allUpdates, {
+    employeeIds: teamEmployeeIds,
+    upToDate: date,
+  });
   const employeeIds = Object.fromEntries(employees.map((e) => [e.name, e.id]));
   const teams = Array.from(new Set(employees.map((e) => e.team).filter(Boolean))).sort() as string[];
 
@@ -126,9 +136,12 @@ export default async function DashboardPage({ searchParams }: Props) {
       <section className="kpi-strip" aria-label="Today in numbers">
         <div className="kpi">
           <span className="kpi-label">Updates received</span>
-          <span className="kpi-value">
-            {s.calls_completed}<small> / {s.eligible_engineers}</small>
-          </span>
+          <div className="kpi-head-row">
+            <span className="kpi-value">
+              {s.calls_completed}<small> / {s.eligible_engineers}</small>
+            </span>
+            <Sparkline points={updatesTrend} label="Updates received" tone="ink" showSpan />
+          </div>
           <span className="kpi-bar" aria-hidden="true">
             <span style={{ width: pct(s.calls_completed, s.eligible_engineers), background: "var(--ink)" }} />
             <span style={{ width: pct(s.calls_pending, s.eligible_engineers), background: "var(--warn)" }} />
@@ -150,7 +163,10 @@ export default async function DashboardPage({ searchParams }: Props) {
         </div>
         <div className="kpi">
           <span className="kpi-label">Active blockers</span>
-          <span className="kpi-value">{s.active_blockers}</span>
+          <div className="kpi-head-row">
+            <span className="kpi-value">{s.active_blockers}</span>
+            <Sparkline points={blockersTrend} label="Active blockers" tone="neg" showSpan />
+          </div>
           <span className="kpi-note">{s.blockers_reported_today} reported today · {recurring.length} recurring</span>
         </div>
         <div className="kpi">
@@ -342,7 +358,20 @@ export default async function DashboardPage({ searchParams }: Props) {
                 <td>
                   <Link href={`/items/${i.id}?date=${date}`}>“{i.evidence[i.evidence.length - 1]?.quote}”</Link>
                 </td>
-                <td className="mono">{i.days_reported}</td>
+                <td className="mono">
+                  <span className="sparkline-inline">
+                    <span>{i.days_reported}</span>
+                    <Sparkline
+                      points={bucketEvidenceByDate(i.evidence)}
+                      label={`Recurrence for ${i.employees[0] ?? "blocker"}`}
+                      unit="reports"
+                      tone={i.severity === "high" ? "neg" : "warn"}
+                      variant="bars"
+                      width={36}
+                      height={14}
+                    />
+                  </span>
+                </td>
                 <td className="mono">{formatShortDate(i.first_seen ?? null)}</td>
                 <td>
                   <StateChip state={i.state} />
