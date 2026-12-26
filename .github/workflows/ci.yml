@@ -39,8 +39,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: ai-service/requirements.txt
-      - run: pip install -r requirements.txt
+          cache-dependency-path: ai-service/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pip install pip-audit && pip-audit -r requirements.txt
+      - run: ruff check app
+      - run: mypy --ignore-missing-imports app
       - run: pytest -q
 
   backend-legacy:
@@ -123,6 +126,54 @@ jobs:
         run: bash demo/run-demo.sh test
       - if: failure()
         run: tail -n 80 backend.log frontend.log
+
+  multi-service-smoke:
+    name: Multi-Service Smoke (backend-rs + ai-service)
+    needs: [backend-rs, ai-service]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ai-service/requirements.txt
+      - name: Install ai-service dependencies
+        working-directory: ai-service
+        run: pip install -r requirements.txt
+      - name: Build backend-rs
+        working-directory: backend-rs
+        run: cargo build
+      - name: Start ai-service and backend-rs and run smoke checks
+        run: |
+          SMOKE_DB="$(mktemp -u /tmp/standly-smoke-XXXXXX.db)"
+          (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001) > ai-service.log 2>&1 &
+          AI_PID=$!
+          (cd backend-rs && STANDLY_MODE=demo STANDLY_DB_PATH="$SMOKE_DB" STANDLY_BIND_ADDR=127.0.0.1:8000 STANDLY_AI_SERVICE_URL=http://127.0.0.1:8001 ./target/debug/standly-api) > backend-rs.log 2>&1 &
+          API_PID=$!
+          trap 'kill "$AI_PID" "$API_PID" 2>/dev/null || true; rm -f "$SMOKE_DB"' EXIT
+
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8001/health > /dev/null && curl -sf http://127.0.0.1:8000/api/ready > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Multi-service stack did not become ready within 60 seconds"
+            tail -n 80 ai-service.log backend-rs.log || true
+            exit 1
+          fi
+
+          bash scripts/smoke-multi-service.sh
+      - if: failure()
+        run: tail -n 80 ai-service.log backend-rs.log || true
 
   secrets:
     runs-on: ubuntu-latest

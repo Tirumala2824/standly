@@ -101,10 +101,10 @@ engineer · engineers can see, correct and export their own record ("My Standly"
 |---|---|
 | Primary API & Orchestration (`backend-rs/`) | Rust (Axum 0.7, Tokio, SQLx, SQLite WAL / Postgres-ready), Argon2id, ChaCha20-Poly1305, `tracing` |
 | AI & Skills Microservice (`ai-service/`) | Python 3.12+, FastAPI, Pydantic v2, modular auto-registered `Skill` runtime (7 built-in skills) |
-| Frontend (`frontend/`) | Next.js 14 (App Router, TypeScript), plain CSS, IBM Plex, CSRF-protected mutations |
+| Frontend (`frontend/`) | Next.js 16.5.3 (App Router, TypeScript), plain CSS, IBM Plex, CSRF-protected mutations |
 | Connectors Framework | Modular trait-based plugins: Bolna Voice, Slack, GitHub, Linear/Jira, Generic Outbound Webhook |
 | Legacy Backend (`backend/`) | Preserved Python FastAPI prototype (127 pytest tests) |
-| Tests & CI | GitHub Actions: `cargo fmt`/`clippy`/`test`, `ai-service` `pytest`, `frontend` `typecheck`/`build`, e2e, secret scan |
+| Tests & CI | GitHub Actions: `cargo fmt`/`clippy`/`test`, `ai-service` `ruff`/`mypy`/`pip-audit`/`pytest`, `frontend` `lint`/`typecheck`/`build`, multi-service smoke, e2e, secret scan |
 
 ## Quick start
 
@@ -148,14 +148,14 @@ Copy `.env.example` to `.env`. Key variables:
 | `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `BOLNA_FROM_NUMBER` | Live Bolna voice calls (dry-run when unset) |
 | `STANDLY_AI_SERVICE_URL` | URL of `ai-service` (default `http://localhost:8001`) |
 | `STANDLY_TRANSCRIPT_RETENTION_DAYS` | Default 30 |
-| `STANDLY_API_URL` (frontend, **build time**) | Where `/api` is proxied (default `http://localhost:8000`) |
+| `STANDLY_API_URL` (frontend, **runtime**) | Backend URL read at runtime by `frontend/app/api/[...path]/route.ts` (default `http://localhost:8000`) |
 
 ## Testing
 
 ```bash
 cd backend-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd ai-service && pytest -q
-cd frontend && npm run typecheck && npm run build
+cd ai-service && pip install -r requirements-dev.txt && ruff check app && mypy --ignore-missing-imports app && pip-audit -r requirements.txt && pytest -q
+cd frontend && npm run lint && npm run typecheck && npm run build
 cd backend && pytest -q
 ```
 

@@ -46,10 +46,12 @@ struct ConnectorView {
     updated_at: String,
 }
 
-async fn load_connector_row(
-    state: &AppState,
-    id: &str,
-) -> AppResult<(ConnectorView, HashMap<String, String>)> {
+struct LoadedConnector {
+    view: ConnectorView,
+    secrets: Result<HashMap<String, String>, String>,
+}
+
+async fn load_connector_row(state: &AppState, id: &str) -> AppResult<LoadedConnector> {
     let r = sqlx::query("SELECT * FROM connectors WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -58,8 +60,21 @@ async fn load_connector_row(
     let cfg_s: String = r.get("config_json");
     let enc_s: String = r.get("secrets_encrypted");
     let config: Value = serde_json::from_str(&cfg_s).unwrap_or_else(|_| json!({}));
-    let secrets = decrypt_secrets(&state.config.session_secret, &enc_s).unwrap_or_default();
-    let masked = mask_secrets(&secrets);
+    let secrets = match decrypt_secrets(&state.config.session_secret, &enc_s) {
+        Ok(map) => Ok(map),
+        Err(err) => {
+            tracing::error!(
+                connector_id = %id,
+                error = %err,
+                "failed to decrypt connector secrets"
+            );
+            Err(err)
+        }
+    };
+    let masked = match &secrets {
+        Ok(map) => mask_secrets(map),
+        Err(_) => HashMap::new(),
+    };
     let last_test_ok: Option<i64> = r.get("last_test_ok");
     let view = ConnectorView {
         id: r.get("id"),
@@ -74,7 +89,7 @@ async fn load_connector_row(
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     };
-    Ok((view, secrets))
+    Ok(LoadedConnector { view, secrets })
 }
 
 async fn catalog(State(state): State<AppState>, _user: AuthUser) -> Json<Value> {
@@ -89,8 +104,8 @@ async fn list_connectors(State(state): State<AppState>, user: AuthUser) -> AppRe
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         let id: String = r.get("id");
-        let (view, _) = load_connector_row(&state, &id).await?;
-        out.push(view);
+        let loaded = load_connector_row(&state, &id).await?;
+        out.push(loaded.view);
     }
     Ok(Json(json!({
         "connectors": out,
@@ -163,8 +178,11 @@ async fn create_connector(
     )
     .await;
 
-    let (view, _) = load_connector_row(&state, &id).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "connector": view }))))
+    let loaded = load_connector_row(&state, &id).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "connector": loaded.view })),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -182,7 +200,20 @@ async fn update_connector(
     Json(body): Json<UpdateConnectorIn>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
-    let (existing, mut existing_secrets) = load_connector_row(&state, &id).await?;
+    let loaded = load_connector_row(&state, &id).await?;
+    let existing = loaded.view;
+    let mut existing_secrets = match loaded.secrets {
+        Ok(map) => map,
+        Err(_) => {
+            if body.secrets.is_none() {
+                return Err(AppError::Unprocessable(
+                    "Connector secrets could not be decrypted; re-enter credentials to update"
+                        .into(),
+                ));
+            }
+            HashMap::new()
+        }
+    };
     let impl_conn = state
         .connectors
         .get(&existing.kind)
@@ -239,8 +270,8 @@ async fn update_connector(
     )
     .await;
 
-    let (view, _) = load_connector_row(&state, &id).await?;
-    Ok(Json(json!({ "connector": view })))
+    let loaded = load_connector_row(&state, &id).await?;
+    Ok(Json(json!({ "connector": loaded.view })))
 }
 
 async fn delete_connector(
@@ -274,7 +305,24 @@ async fn test_connector(
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
-    let (view, secrets) = load_connector_row(&state, &id).await?;
+    let loaded = load_connector_row(&state, &id).await?;
+    let view = loaded.view;
+    let secrets = match loaded.secrets {
+        Ok(map) => map,
+        Err(_) => {
+            let msg = "Connector secrets could not be decrypted; re-enter credentials to recover";
+            sqlx::query(
+                "UPDATE connectors
+                 SET last_tested_at = datetime('now'), last_test_ok = 0, last_test_message = ?, updated_at = datetime('now')
+                 WHERE id = ?",
+            )
+            .bind(msg)
+            .bind(&id)
+            .execute(&state.pool)
+            .await?;
+            return Err(AppError::Unprocessable(msg.into()));
+        }
+    };
     let impl_conn = state
         .connectors
         .get(&view.kind)
@@ -302,8 +350,8 @@ async fn test_connector(
     )
     .await;
 
-    let (updated, _) = load_connector_row(&state, &id).await?;
-    Ok(Json(json!({ "result": result, "connector": updated })))
+    let updated = load_connector_row(&state, &id).await?;
+    Ok(Json(json!({ "result": result, "connector": updated.view })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -320,10 +368,16 @@ async fn dispatch_connector(
     Json(body): Json<DispatchIn>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("connectors:manage")?;
-    let (view, secrets) = load_connector_row(&state, &id).await?;
+    let loaded = load_connector_row(&state, &id).await?;
+    let view = loaded.view;
     if !view.enabled {
         return Err(AppError::Conflict("Connector is disabled".into()));
     }
+    let secrets = loaded.secrets.map_err(|_| {
+        AppError::Unprocessable(
+            "Connector secrets could not be decrypted; re-enter credentials to recover".into(),
+        )
+    })?;
     let impl_conn = state
         .connectors
         .get(&view.kind)

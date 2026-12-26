@@ -6,51 +6,53 @@ Enforces rule 2: a dependency on a teammate must be backed by a blocker naming t
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from datetime import date, timedelta
+from typing import Literal
 
 from ..schemas import ExtractedUpdate
 from . import people
 from .text import dedupe
 
-COMPLETE = re.compile(r"\b(completed|finished|done|wrapped up|shipped|merged)\b", re.I)
+COMPLETE = re.compile(r"\b(completed|finished|done|wrapped up|shipped|merged)\b", re.IGNORECASE)
 NOT_DONE = re.compile(
     r"\b(not yet|didn'?t|did not|couldn'?t|could not|haven'?t|have not|not completed|not finished|unable to finish)\b",
-    re.I,
+    re.IGNORECASE,
 )
-PARTIAL = re.compile(r"\b(in progress|partially|still working|halfway|almost there)\b", re.I)
+PARTIAL = re.compile(r"\b(in progress|partially|still working|halfway|almost there)\b", re.IGNORECASE)
 BLOCKER = re.compile(
     r"\b(blocked|blocker|waiting|wait for|pending|can'?t|cannot|unable|need(?:s|ing)?(?!\s+to\b)|missing|stuck|depend\w*)\b",
-    re.I,
+    re.IGNORECASE,
 )
 NEGATED = re.compile(
     r"\b(?:no|not|nothing|none|never|zero|without any|don'?t have any|do not have any|isn'?t|aren'?t)\s+"
     r"(?:\w+\s+){0,2}?(?:blocked|blockers?|blocking|pending|stuck|waiting|dependenc(?:y|ies)|issues?)\b"
     r"|\bcan'?t wait to\b",
-    re.I,
+    re.IGNORECASE,
 )
 PLAN = re.compile(
     r"\b(plan|planning|will|going to|next|working on|i'?ll|needs? to|ha(?:ve|s) to|must|i can(?!'?t|not))\b"
     r"|\bby\s+(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|noon|today|tomorrow|eod|end of (?:the )?day)\b",
-    re.I,
+    re.IGNORECASE,
 )
-HANDOFF = re.compile(r"\b(share|send|give|deliver|provide|hand over|publish|walk \w+ through)\b", re.I)
+HANDOFF = re.compile(r"\b(share|send|give|deliver|provide|hand over|publish|walk \w+ through)\b", re.IGNORECASE)
 DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 RELATIVE_DUE = re.compile(
-    r"\bby\s+(today|tonight|eod|end of (?:the )?day|tomorrow|noon|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", re.I
+    r"\bby\s+(today|tonight|eod|end of (?:the )?day|tomorrow|noon|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", re.IGNORECASE
 )
 SPLIT = re.compile(r"(?<=[.!?])\s+|[\n;]+")
-LABEL = re.compile(r"^\s*(user|employee|engineer)\s*:\s*", re.I)
-ASSISTANT = re.compile(r"^\s*(assistant|agent|standly|ai)\s*:", re.I)
+LABEL = re.compile(r"^\s*(user|employee|engineer)\s*:\s*", re.IGNORECASE)
+ASSISTANT = re.compile(r"^\s*(assistant|agent|standly|ai)\s*:", re.IGNORECASE)
 LEAD = re.compile(
     r"^(i'?m |i am |i |we'?re |we are |we )?(still )?(waiting (on|for)|blocked (on|by)|need(ing|s)?|depend(ing|s)? on)\s+(for\s+|on\s+)?(the\s+)?",
-    re.I,
+    re.IGNORECASE,
 )
-SUBJECT_PREFIX = re.compile(r"^(?:for|on|from|about|of)\s+(?:the\s+)?", re.I)
+SUBJECT_PREFIX = re.compile(r"^(?:for|on|from|about|of)\s+(?:the\s+)?", re.IGNORECASE)
 SUBJECT_TAIL = re.compile(
     r"\s+(?:before|so that|so i|so we|because|since|until|which|to (?:finish|complete|start|continue|unblock))\b.*$",
-    re.I,
+    re.IGNORECASE,
 )
 
 LLMFn = Callable[[str, str], str]
@@ -114,7 +116,7 @@ def extract_rules(
     parts = sentences(text)
     names, speaker = _people(known_names, employee_name, roster)
 
-    status = "unknown"
+    status: Literal["completed", "in_progress", "not_completed", "unknown"] = "unknown"
     if any(NOT_DONE.search(s) for s in parts):
         status = "not_completed"
     elif any(PARTIAL.search(s) for s in parts):
@@ -294,6 +296,6 @@ def extract_update(
             raw = llm(transcript, employee_name)
             ext = ExtractedUpdate.model_validate(json.loads(raw))
             return _enforce_dependency_rule(ext, known_names, roster, aliases), "llm"
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning("LLM standup extraction failed; falling back to rules: %s", exc)
     return extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today), "rules"

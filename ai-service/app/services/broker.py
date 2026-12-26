@@ -13,10 +13,10 @@ from . import dependencies, people
 from .extraction import HANDOFF, sentences
 from .text import overlap, tokens
 
-PROMISE = re.compile(r"\b(i'?ll|i will|i can(?!'?t|not)|i'?m going to|i am going to|will)\b", re.I)
+PROMISE = re.compile(r"\b(i'?ll|i will|i can(?!'?t|not)|i'?m going to|i am going to|will)\b", re.IGNORECASE)
 DUE = re.compile(
     r"\bby\s+(?P<when>\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|noon|eod|end of (?:the )?day|tonight|today|tomorrow|\d{4}-\d{2}-\d{2})",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -91,7 +91,7 @@ def extract_promises(
         elif len(mentioned) == 1:
             beneficiary = next(iter(mentioned))
             subject = re.sub(
-                r"^.*?\b(share|send|give|deliver|provide|hand over|publish)\s+(the\s+)?", "", sentence, flags=re.I
+                r"^.*?\b(share|send|give|deliver|provide|hand over|publish)\s+(the\s+)?", "", sentence, flags=re.IGNORECASE
             )
             subject = DUE.split(people.strip_mentions(subject, people.resolve(subject, roster, employee_id, aliases)))[0]
             subject = subject.strip(" .,")

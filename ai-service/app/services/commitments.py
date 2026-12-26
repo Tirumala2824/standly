@@ -14,15 +14,11 @@ from .text import overlap, tokens
 
 MATCH_THRESHOLD = 0.5
 MATCH_NOISE = frozenset(
-    """
-    finish finished finishing complete completed completing done build built building write wrote
-    writing written fix fixed fixing ship shipped make made start started continue continued
-    continuing progress implement implemented implementing work worked also then still able
-    """.split()
+    ["finish", "finished", "finishing", "complete", "completed", "completing", "done", "build", "built", "building", "write", "wrote", "writing", "written", "fix", "fixed", "fixing", "ship", "shipped", "make", "made", "start", "started", "continue", "continued", "continuing", "progress", "implement", "implemented", "implementing", "work", "worked", "also", "then", "still", "able"]
 )
 CLAUSE_SPLIT = re.compile(
     r"\s*(?:,\s*(?:but|and|while|whereas|however)?\s*|\s+but\s+|\s+and\s+|\s+while\s+|\s+whereas\s+|\s+however,?\s+)",
-    re.I,
+    re.IGNORECASE,
 )
 PRECEDENCE = {"blocked": 0, "not_completed": 1, "in_progress": 2, "completed": 3}
 
@@ -82,7 +78,7 @@ def _clauses(ext: ExtractedUpdate) -> list[Clause]:
         add(b, "blocked", blocker=b)
     if ext.today_plan:
         for sentence in sentences(ext.today_plan):
-            if PARTIAL.search(sentence) or re.search(r"\b(continue|continuing|keep working)\b", sentence, re.I):
+            if PARTIAL.search(sentence) or re.search(r"\b(continue|continuing|keep working)\b", sentence, re.IGNORECASE):
                 out.append(Clause(sentence, "in_progress", match_tokens(sentence)))
     return out
 

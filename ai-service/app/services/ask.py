@@ -187,12 +187,12 @@ def answer_question(
             "blockers",
         )
 
-    scored = []
+    scored: list[tuple[int, dict[str, Any]]] = []
     for u in day_updates:
         hay = f"{u.get('employee_name', '')} {u.get('yesterday_update') or ''} {u.get('today_plan') or ''} {' '.join(u.get('blockers', []))}".lower()
-        hits = sum(1 for t in toks if t in hay)
-        if hits:
-            scored.append((hits, u))
+        token_hits = sum(1 for t in toks if t in hay)
+        if token_hits:
+            scored.append((token_hits, u))
     scored.sort(key=lambda x: -x[0])
     if scored:
         picked = [u for _, u in scored[:6]]
@@ -223,8 +223,10 @@ def synthesize_daily_brief(
     lines = [
         f"# Standly daily brief · {day}" + (f" · {team_filter}" if team_filter else ""),
         "",
-        f"- Participation: {summary.get('calls_completed', 0)} of {summary.get('eligible_engineers', 0)} eligible engineers gave an update "
-        f"({summary.get('calls_pending', 0)} pending, {summary.get('calls_failed', 0)} missed, {summary.get('skipped_today', 0)} skipped)",
+        (
+            f"- Participation: {summary.get('calls_completed', 0)} of {summary.get('eligible_engineers', 0)} eligible engineers gave an update "
+            f"({summary.get('calls_pending', 0)} pending, {summary.get('calls_failed', 0)} missed, {summary.get('skipped_today', 0)} skipped)"
+        ),
         f"- Open commitments: {summary.get('commitments_incomplete', 0)} · awaiting verification: {summary.get('awaiting_verification', 0)}",
         f"- Active blockers: {summary.get('active_blockers', 0)} · new insights today: {summary.get('new_insights', 0)}",
         "",

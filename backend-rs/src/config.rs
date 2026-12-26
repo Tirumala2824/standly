@@ -214,3 +214,100 @@ pub fn random_hex_32() -> String {
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_config(mode: RunMode) -> Config {
+        Config {
+            mode,
+            bind_addr: "127.0.0.1:8000".into(),
+            db_path: PathBuf::from("data/test.db"),
+            seeds_dir: PathBuf::from("../seeds"),
+            ai_service_url: "http://localhost:8001".into(),
+            internal_token: DEFAULT_DEV_INTERNAL_TOKEN.into(),
+            session_secret: "s".repeat(32),
+            bolna_webhook_secret: None,
+            bolna_webhook_allowed_ips: vec![],
+            bolna_api_key: None,
+            bolna_base_url: "https://api.bolna.ai".into(),
+            bolna_agent_id: None,
+            bolna_from_number: None,
+            calling_window: "10:00-18:00".into(),
+            demo_now: None,
+            transcript_retention_days: 30,
+            cors_origins: vec![],
+            proxy_hops: 0,
+            session_ttl_seconds: 3600,
+            login_rate_limit_per_min: 20,
+            webhook_rate_limit_per_min: 120,
+        }
+    }
+
+    #[test]
+    fn run_mode_parse_and_as_str() {
+        assert_eq!(RunMode::parse("local"), RunMode::Local);
+        assert_eq!(RunMode::parse("DEMO"), RunMode::Demo);
+        assert_eq!(RunMode::parse(" production "), RunMode::Production);
+        assert_eq!(RunMode::parse("prod"), RunMode::Production);
+        assert_eq!(RunMode::parse("unknown"), RunMode::Local);
+
+        assert_eq!(RunMode::Local.as_str(), "local");
+        assert_eq!(RunMode::Demo.as_str(), "demo");
+        assert_eq!(RunMode::Production.as_str(), "production");
+    }
+
+    #[test]
+    fn validate_production_enforces_strong_non_default_secrets() {
+        let local_cfg = sample_config(RunMode::Local);
+        assert!(local_cfg.validate_production(None, None, None).is_ok());
+
+        let prod_cfg = sample_config(RunMode::Production);
+        let valid_sess = "a".repeat(32);
+        let valid_wh = "b".repeat(16);
+        let valid_int = "c".repeat(16);
+
+        assert!(prod_cfg
+            .validate_production(Some(&valid_sess), Some(&valid_wh), Some(&valid_int))
+            .is_ok());
+
+        // Short session secret
+        assert!(prod_cfg
+            .validate_production(Some("short"), Some(&valid_wh), Some(&valid_int))
+            .is_err());
+
+        // Short webhook secret
+        assert!(prod_cfg
+            .validate_production(Some(&valid_sess), Some("short"), Some(&valid_int))
+            .is_err());
+
+        // Default dev internal token rejected in production
+        assert!(prod_cfg
+            .validate_production(
+                Some(&valid_sess),
+                Some(&valid_wh),
+                Some(DEFAULT_DEV_INTERNAL_TOKEN)
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn bolna_live_and_demo_clock_pinning() {
+        let mut demo_cfg = sample_config(RunMode::Demo);
+        demo_cfg.bolna_api_key = Some("live-key".into());
+        assert!(
+            !demo_cfg.bolna_live(),
+            "demo mode must never enable live Bolna calls"
+        );
+
+        let pinned = DateTime::parse_from_rfc3339("2026-04-15T10:30:00+05:30").unwrap();
+        demo_cfg.demo_now = Some(pinned);
+        assert_eq!(demo_cfg.today_ist(), "2026-04-15");
+
+        let mut local_cfg = sample_config(RunMode::Local);
+        assert!(!local_cfg.bolna_live());
+        local_cfg.bolna_api_key = Some("live-key".into());
+        assert!(local_cfg.bolna_live());
+    }
+}

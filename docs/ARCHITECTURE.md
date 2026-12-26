@@ -4,7 +4,7 @@ Standly is architected as three focused, independently deployable services that 
 
 ```mermaid
 flowchart LR
-    Browser["Browser / Next.js 14<br/>(frontend :3000)"]
+    Browser["Browser / Next.js 16.5.3<br/>(frontend :3000)"]
     RustAPI["Rust Primary API<br/>(backend-rs :8000)<br/>Axum · Tokio · SQLx"]
     AISvc["Python AI & Skills Service<br/>(ai-service :8001)<br/>FastAPI · Skills Registry"]
     DB[("SQLite WAL<br/>(Postgres-ready schema)")]
@@ -43,8 +43,8 @@ The Python FastAPI service isolates all NLP, transcript analysis, and LLM/determ
 
 - **Authentication**: All non-health endpoints require `X-Standly-Internal-Token` (constant-time comparison).
 - **Modular Skills Runtime (`ai-service/app/skills/`)**:
-  - Abstract `Skill` base class declaring `name`, `version`, `description`, `category`, `input_schema`, `output_schema`, and `async run(payload)`.
-  - Auto-discovery via `pkgutil` on startup (`ai-service/app/skills/builtins/`).
+  - Abstract `Skill` base class declaring a `metadata` property (`SkillMetadata`: `id`, `name`, `version`, `description`, `category`, `input_schema`, `output_schema`, `enabled`) and a synchronous `execute(payload, config=None)` method.
+  - Auto-discovery via `pkgutil` on startup (`ai-service/app/skills/builtins/`), registered with `@register_skill`.
   - 7 built-in skills:
     1. `standup-extraction` — PII-redacted structured standup extraction.
     2. `commitment-matching` — per-clause commitment lifecycle matching.
@@ -54,9 +54,9 @@ The Python FastAPI service isolates all NLP, transcript analysis, and LLM/determ
     6. `eta-broker` — cross-team promise & ETA relay proposals (human-approved).
     7. `ask-standly` — evidence-cited Q&A over team updates.
 
-## 3. Next.js Frontend (`frontend/`)
+## 3. Next.js 16.5.3 Frontend (`frontend/`)
 
-- Server Components forward the incoming session cookie directly to `backend-rs`.
+- Server Components and the `/api/[...path]` App Router proxy (`frontend/app/api/[...path]/route.ts`) read `STANDLY_API_URL` at **runtime** and forward session cookies directly to `backend-rs` (no build-time `next.config.mjs` rewrites).
 - Client mutations (`lib/api.ts`) automatically attach `X-CSRF-Token` from the `standly_csrf` cookie.
 - Includes dedicated admin & self-service views:
   - `/accounts` — RBAC-protected account CRUD, role assignment, deactivation (with immediate session revocation), passcode reset, and active session management.
@@ -73,5 +73,5 @@ The Python FastAPI service isolates all NLP, transcript analysis, and LLM/determ
 
 ### Adding a New AI Skill
 
-1. Create a new Python module in `ai-service/app/skills/builtins/<your_skill>.py` with a subclass of `Skill` (`ai-service/app/skills/base.py`).
-2. Restart `ai-service` — `SkillRegistry.discover_builtins()` automatically registers it and exposes it via `GET /skills`, `POST /skills/{name}/run`, and the Rust `/api/skills` proxy + `/integrations` UI.
+1. Create a new Python module in `ai-service/app/skills/builtins/<your_skill>.py` with a `@register_skill`-decorated subclass of `Skill` (`ai-service/app/skills/base.py`) implementing `metadata` and `execute(payload, config=None)`.
+2. Restart `ai-service` — `SkillRegistry.discover_builtins()` automatically registers it and exposes it via `GET /internal/skills`, `GET /internal/skills/{skill_id}`, `POST /internal/skills/{skill_id}/execute`, and the Rust `/api/skills` proxy (`/api/skills`, `/api/skills/{skill_id}`, `/api/skills/{skill_id}/run`) + `/integrations` UI.

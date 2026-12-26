@@ -636,7 +636,7 @@ async fn compute_scoped_insights(
     let mut insights: Vec<Value> = Vec::new();
 
     // Try delegating dependency detection & blocker clustering to Python AI service skills
-    if let Ok(dep_res) = state
+    match state
         .ai
         .execute_skill(
             "dependency-detection",
@@ -645,17 +645,27 @@ async fn compute_scoped_insights(
         )
         .await
     {
-        if let Some(arr) = dep_res
-            .pointer("/output/insights")
-            .and_then(|v| v.as_array())
-        {
-            for ins in arr {
-                insights.push(ins.clone());
+        Ok(dep_res) => {
+            if let Some(arr) = dep_res
+                .pointer("/output/insights")
+                .and_then(|v| v.as_array())
+            {
+                for ins in arr {
+                    insights.push(ins.clone());
+                }
             }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/insights",
+                skill = "dependency-detection",
+                error = %err,
+                "AI skill execution failed; continuing with fallback insights"
+            );
         }
     }
 
-    if let Ok(blk_res) = state
+    match state
         .ai
         .execute_skill(
             "blocker-clustering",
@@ -664,67 +674,77 @@ async fn compute_scoped_insights(
         )
         .await
     {
-        if let Some(arr) = blk_res
-            .pointer("/output/clusters")
-            .and_then(|v| v.as_array())
-        {
-            for rb in arr {
-                if rb.get("unresolved").and_then(|v| v.as_bool()) != Some(true) {
-                    continue;
-                }
-                let emp = rb
-                    .get("employee")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Unknown");
-                let eid = rb.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
-                let first_uid = rb
-                    .get("first_update_id")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                let blocker = rb.get("blocker").and_then(|v| v.as_str()).unwrap_or("");
-                let days_reported = rb
-                    .get("days_reported")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(2);
-                let first_seen = rb
-                    .get("first_seen")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(as_of);
-                let last_seen = rb
-                    .get("last_seen")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(as_of);
-                let quotes = rb
-                    .get("quotes")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let evidence: Vec<Value> = quotes
-                    .into_iter()
-                    .map(|q| {
-                        json!({
-                            "update_id": q.get("update_id"),
-                            "employee": emp,
-                            "update_date": last_seen,
-                            "quote": q.get("quote"),
+        Ok(blk_res) => {
+            if let Some(arr) = blk_res
+                .pointer("/output/clusters")
+                .and_then(|v| v.as_array())
+            {
+                for rb in arr {
+                    if rb.get("unresolved").and_then(|v| v.as_bool()) != Some(true) {
+                        continue;
+                    }
+                    let emp = rb
+                        .get("employee")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Unknown");
+                    let eid = rb.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let first_uid = rb
+                        .get("first_update_id")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let blocker = rb.get("blocker").and_then(|v| v.as_str()).unwrap_or("");
+                    let days_reported = rb
+                        .get("days_reported")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(2);
+                    let first_seen = rb
+                        .get("first_seen")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(as_of);
+                    let last_seen = rb
+                        .get("last_seen")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(as_of);
+                    let quotes = rb
+                        .get("quotes")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let evidence: Vec<Value> = quotes
+                        .into_iter()
+                        .map(|q| {
+                            json!({
+                                "update_id": q.get("update_id"),
+                                "employee": emp,
+                                "update_date": last_seen,
+                                "quote": q.get("quote"),
+                            })
                         })
-                    })
-                    .collect();
-                insights.push(json!({
-                    "kind": "recurring_blocker",
-                    "subject_key": format!("recurring:{eid}:{first_uid}"),
-                    "status": "confirmed",
-                    "severity": rb.get("severity").and_then(|v| v.as_str()).unwrap_or("medium"),
-                    "employees": [emp],
-                    "employee_ids": [eid],
-                    "title": format!("Recurring blocker for {emp}"),
-                    "body": format!("\"{blocker}\" has been reported on {days_reported} days ({first_seen} to {last_seen}) and is still unresolved."),
-                    "evidence": evidence,
-                    "days_reported": days_reported,
-                    "first_seen": first_seen,
-                    "recommended_action": "Tech Lead should resolve this blocker or name an owner for it.",
-                }));
+                        .collect();
+                    insights.push(json!({
+                        "kind": "recurring_blocker",
+                        "subject_key": format!("recurring:{eid}:{first_uid}"),
+                        "status": "confirmed",
+                        "severity": rb.get("severity").and_then(|v| v.as_str()).unwrap_or("medium"),
+                        "employees": [emp],
+                        "employee_ids": [eid],
+                        "title": format!("Recurring blocker for {emp}"),
+                        "body": format!("\"{blocker}\" has been reported on {days_reported} days ({first_seen} to {last_seen}) and is still unresolved."),
+                        "evidence": evidence,
+                        "days_reported": days_reported,
+                        "first_seen": first_seen,
+                        "recommended_action": "Tech Lead should resolve this blocker or name an owner for it.",
+                    }));
+                }
             }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/insights",
+                skill = "blocker-clustering",
+                error = %err,
+                "AI skill execution failed; continuing without clustered blockers"
+            );
         }
     }
 
@@ -1161,7 +1181,7 @@ async fn dependency_graph(
         }));
     }
 
-    if let Ok(res) = state
+    match state
         .ai
         .execute_skill(
             "dependency-detection",
@@ -1170,23 +1190,34 @@ async fn dependency_graph(
         )
         .await
     {
-        if let Some(mut graph) = res.pointer("/output/graph").cloned() {
-            if let Some(edges) = graph.get("edges").and_then(|v| v.as_array()) {
-                let filtered: Vec<Value> = edges
-                    .iter()
-                    .filter(|e| {
-                        let f = e.get("from_id").and_then(|v| v.as_i64()).unwrap_or(-1);
-                        let t = e.get("to_id").and_then(|v| v.as_i64()).unwrap_or(-1);
-                        dir.allowed_backend_ids.contains(&f) || dir.allowed_backend_ids.contains(&t)
-                    })
-                    .cloned()
-                    .collect();
-                if let Some(obj) = graph.as_object_mut() {
-                    obj.insert("edges".into(), json!(filtered));
-                    obj.insert("promises".into(), json!([]));
+        Ok(res) => {
+            if let Some(mut graph) = res.pointer("/output/graph").cloned() {
+                if let Some(edges) = graph.get("edges").and_then(|v| v.as_array()) {
+                    let filtered: Vec<Value> = edges
+                        .iter()
+                        .filter(|e| {
+                            let f = e.get("from_id").and_then(|v| v.as_i64()).unwrap_or(-1);
+                            let t = e.get("to_id").and_then(|v| v.as_i64()).unwrap_or(-1);
+                            dir.allowed_backend_ids.contains(&f)
+                                || dir.allowed_backend_ids.contains(&t)
+                        })
+                        .cloned()
+                        .collect();
+                    if let Some(obj) = graph.as_object_mut() {
+                        obj.insert("edges".into(), json!(filtered));
+                        obj.insert("promises".into(), json!([]));
+                    }
                 }
+                return Ok(Json(graph));
             }
-            return Ok(Json(graph));
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/dependencies/graph",
+                skill = "dependency-detection",
+                error = %err,
+                "AI skill execution failed; returning empty dependency graph fallback"
+            );
         }
     }
 
@@ -1458,7 +1489,7 @@ async fn daily_report_md(
 ) -> AppResult<impl IntoResponse> {
     let day = q.date.unwrap_or_else(|| state.config.today_ist());
     let report = build_daily_report_value(&state, &user, &day, q.team.as_deref()).await?;
-    if let Ok(res) = state
+    match state
         .ai
         .execute_skill(
             "daily-brief-synthesis",
@@ -1472,11 +1503,21 @@ async fn daily_report_md(
         )
         .await
     {
-        if let Some(md) = res.pointer("/output/markdown").and_then(|v| v.as_str()) {
-            return Ok((
-                [("content-type", "text/plain; charset=utf-8")],
-                md.to_string(),
-            ));
+        Ok(res) => {
+            if let Some(md) = res.pointer("/output/markdown").and_then(|v| v.as_str()) {
+                return Ok((
+                    [("content-type", "text/plain; charset=utf-8")],
+                    md.to_string(),
+                ));
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/reports/daily.md",
+                skill = "daily-brief-synthesis",
+                error = %err,
+                "AI skill execution failed; returning fallback daily brief"
+            );
         }
     }
     let fallback = format!(
@@ -1549,7 +1590,7 @@ async fn voice_query(
         })
         .collect();
 
-    if let Ok(res) = state
+    match state
         .ai
         .execute_skill(
             "ask-standly",
@@ -1564,8 +1605,18 @@ async fn voice_query(
         )
         .await
     {
-        if let Some(out) = res.get("output") {
-            return Ok(Json(out.clone()));
+        Ok(res) => {
+            if let Some(out) = res.get("output") {
+                return Ok(Json(out.clone()));
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/voice/query",
+                skill = "ask-standly",
+                error = %err,
+                "AI skill execution failed; returning degraded fallback answer"
+            );
         }
     }
 

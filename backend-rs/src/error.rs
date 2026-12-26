@@ -89,3 +89,101 @@ impl From<sqlx::Error> for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    #[test]
+    fn status_and_code_maps_all_variants() {
+        let cases = vec![
+            (
+                AppError::BadRequest("bad".into()),
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "bad",
+            ),
+            (
+                AppError::Unauthorized("unauth".into()),
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "unauth",
+            ),
+            (
+                AppError::Forbidden("forbid".into()),
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "forbid",
+            ),
+            (
+                AppError::NotFound("missing".into()),
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "missing",
+            ),
+            (
+                AppError::Conflict("dup".into()),
+                StatusCode::CONFLICT,
+                "conflict",
+                "dup",
+            ),
+            (
+                AppError::Unprocessable("invalid".into()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation_error",
+                "invalid",
+            ),
+            (
+                AppError::TooManyRequests("slow down".into()),
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "slow down",
+            ),
+            (
+                AppError::BadGateway("upstream".into()),
+                StatusCode::BAD_GATEWAY,
+                "upstream_error",
+                "upstream",
+            ),
+            (
+                AppError::ServiceUnavailable("down".into()),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+                "down",
+            ),
+            (
+                AppError::Internal("sensitive sqlite detail".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "Internal server error",
+            ),
+        ];
+
+        for (err, expected_status, expected_code, expected_detail) in cases {
+            let (status, code, detail) = err.status_and_code();
+            assert_eq!(status, expected_status);
+            assert_eq!(code, expected_code);
+            assert_eq!(detail, expected_detail);
+        }
+    }
+
+    #[tokio::test]
+    async fn into_response_serializes_error_envelope_and_redacts_internal() {
+        let resp = AppError::Internal("db password leak".into()).into_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "internal_error");
+        assert_eq!(body["detail"], "Internal server error");
+        assert!(!body.to_string().contains("db password leak"));
+    }
+
+    #[test]
+    fn sqlx_row_not_found_maps_to_not_found() {
+        let err: AppError = sqlx::Error::RowNotFound.into();
+        let (status, code, _) = err.status_and_code();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(code, "not_found");
+    }
+}
