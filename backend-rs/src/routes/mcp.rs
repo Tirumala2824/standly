@@ -6,7 +6,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::ApiAuthUser;
 use crate::db::audit_log;
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -17,7 +17,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/mcp/rpc", post(mcp_rpc))
 }
 
-async fn mcp_info(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn mcp_info(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<Value>> {
     user.require_permission("skills:run")?;
     match state.ai.mcp_info().await {
         Ok(mut info) => {
@@ -50,7 +53,7 @@ struct McpRpcIn {
 
 async fn mcp_rpc(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Json(body): Json<McpRpcIn>,
 ) -> AppResult<Json<Value>> {
     user.require_permission("skills:run")?;

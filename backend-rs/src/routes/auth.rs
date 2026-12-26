@@ -1,21 +1,24 @@
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, HeaderValue},
-    response::IntoResponse,
     routing::{delete, get, post},
     Json, Router,
 };
-use serde::Deserialize;
-use serde_json::json;
 use sqlx::Row;
+use standly_domain::{
+    AppError, AuthUser, ChangePasscodeRequest, ChangePasscodeResponse, DemoAccountView,
+    DemoAccountsResponse, DirectoryActorView, DirectoryResponse, LoginRequest, LoginResponse,
+    OkResponse, RevokeAllSessionsRequest, SessionRevokedResponse, SessionsResponse,
+    SessionsRevokedAllResponse, UserView,
+};
 
 use crate::auth::{
     password::{self, VerifyOutcome},
-    rbac::{self, AuthUser, DEFAULT_DEMO_ACCOUNTS},
+    rbac::{self, ApiAuthUser, DEFAULT_DEMO_ACCOUNTS},
     sessions::{self, CSRF_COOKIE, SESSION_COOKIE},
 };
 use crate::db::audit_log;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::middleware::extract_client_ip;
 use crate::state::AppState;
 
@@ -32,11 +35,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/change-passcode", post(change_passcode))
 }
 
-async fn list_demo_accounts(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+async fn list_demo_accounts(
+    State(state): State<AppState>,
+) -> AppResult<Json<DemoAccountsResponse>> {
     if !state.config.is_demo() {
-        return Err(AppError::NotFound(
-            "account listing is only available in demo mode".into(),
-        ));
+        return Err(
+            AppError::NotFound("account listing is only available in demo mode".into()).into(),
+        );
     }
     let roles = rbac::resolve_all_roles(&state.pool).await?;
     let role_map: std::collections::HashMap<String, &rbac::ResolvedRole> =
@@ -52,49 +57,49 @@ async fn list_demo_accounts(State(state): State<AppState>) -> AppResult<Json<ser
     .fetch_all(&state.pool)
     .await?;
 
-    let accounts: Vec<serde_json::Value> = rows
+    let accounts: Vec<DemoAccountView> = rows
         .into_iter()
         .map(|r| {
             let email: String = r.get("email");
             let role_id: String = r.get("role_id");
             let role = role_map.get(&role_id);
-            json!({
-                "id": r.get::<String, _>("id"),
-                "name": r.get::<String, _>("name"),
-                "email": email,
-                "title": r.get::<String, _>("title"),
-                "team": r.get::<String, _>("team"),
-                "roleId": role_id,
-                "roleLabel": role.map(|x| x.label.as_str()).unwrap_or(&role_id),
-                "roleGroup": role.map(|x| x.group.as_str()).unwrap_or(""),
-                "roleTone": role.map(|x| x.tone.as_str()).unwrap_or("#e7e9df"),
-                "demoPasscode": demo_passcodes.get(email.as_str()).copied(),
-            })
+            let demo_passcode = demo_passcodes.get(email.as_str()).map(|s| s.to_string());
+            DemoAccountView {
+                id: r.get("id"),
+                name: r.get("name"),
+                email,
+                title: r.get("title"),
+                team: r.get("team"),
+                role_label: role
+                    .map(|x| x.label.clone())
+                    .unwrap_or_else(|| role_id.clone()),
+                role_group: role.map(|x| x.group.clone()).unwrap_or_default(),
+                role_tone: role
+                    .map(|x| x.tone.clone())
+                    .unwrap_or_else(|| "#e7e9df".into()),
+                role_id,
+                demo_passcode,
+            }
         })
         .collect();
 
-    Ok(Json(json!({
-        "accounts": accounts,
-        "roles": roles,
-        "permissions": rbac::list_permissions(&state.pool).await?,
-    })))
-}
-
-#[derive(Debug, Deserialize)]
-struct LoginIn {
-    email: String,
-    passcode: String,
+    let permissions = rbac::list_permissions(&state.pool).await?;
+    Ok(Json(DemoAccountsResponse {
+        accounts,
+        roles,
+        permissions,
+    }))
 }
 
 async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<LoginIn>,
-) -> AppResult<impl IntoResponse> {
+    Json(body): Json<LoginRequest>,
+) -> AppResult<(HeaderMap, Json<LoginResponse>)> {
     let email = body.email.trim().to_lowercase();
     let passcode = body.passcode.trim();
     if email.is_empty() || passcode.is_empty() {
-        return Err(AppError::Unauthorized("Invalid credentials".into()));
+        return Err(AppError::Unauthorized("Invalid credentials".into()).into());
     }
 
     let row = sqlx::query(
@@ -107,17 +112,16 @@ async fn login(
 
     let active: i64 = row.get("active");
     if active == 0 {
-        return Err(AppError::Unauthorized("Account is deactivated".into()));
+        return Err(AppError::Unauthorized("Account is deactivated".into()).into());
     }
 
     let account_id: String = row.get("id");
     let stored_hash: String = row.get("passcode_hash");
     let outcome = password::verify_passcode(passcode, &stored_hash);
     if outcome == VerifyOutcome::Invalid {
-        return Err(AppError::Unauthorized("Invalid credentials".into()));
+        return Err(AppError::Unauthorized("Invalid credentials".into()).into());
     }
 
-    // Transparently migrate legacy scrypt hashes to Argon2id on login.
     if outcome == VerifyOutcome::ValidNeedsRehash {
         if let Ok(new_hash) = password::hash_passcode(passcode) {
             let _ = sqlx::query(
@@ -200,24 +204,21 @@ async fn login(
 
     Ok((
         resp_headers,
-        Json(json!({
-            "user": user.to_user_json(),
-            "csrfToken": created.csrf_token,
-        })),
+        Json(LoginResponse {
+            user: user.to_user_view(),
+            csrf_token: created.csrf_token,
+        }),
     ))
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<impl IntoResponse> {
+async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<(HeaderMap, Json<OkResponse>)> {
     if let Some(raw) = sessions::extract_cookie(&headers, SESSION_COOKIE)
         .or_else(|| sessions::extract_bearer_token(&headers))
     {
-        let token_hash = sessions::hash_token(&raw);
-        let _ = sqlx::query(
-            "UPDATE sessions SET revoked_at = datetime('now') WHERE token_hash = ? AND revoked_at IS NULL",
-        )
-        .bind(&token_hash)
-        .execute(&state.pool)
-        .await;
+        sessions::revoke_by_token(&state.pool, &raw).await;
     }
 
     let mut resp_headers = HeaderMap::new();
@@ -231,55 +232,55 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
         HeaderValue::from_str(&sessions::clear_cookie(CSRF_COOKIE, false))
             .map_err(|e| AppError::Internal(e.to_string()))?,
     );
-    Ok((resp_headers, Json(json!({ "ok": true }))))
+    Ok((resp_headers, Json(OkResponse { ok: true })))
 }
 
-async fn me(user: AuthUser) -> Json<serde_json::Value> {
-    Json(user.to_user_json())
+async fn me(ApiAuthUser(user): ApiAuthUser) -> Json<UserView> {
+    Json(user.to_user_view())
 }
 
 async fn directory(
     State(state): State<AppState>,
-    user: AuthUser,
-) -> AppResult<Json<serde_json::Value>> {
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<DirectoryResponse>> {
     let dir = rbac::build_directory(&state.pool, &user).await?;
-    Ok(Json(json!({
-        "actor": {
-            "name": user.name,
-            "email": user.email,
-            "team": user.team,
-            "roleId": user.role.id,
-            "roleLabel": user.role.label,
-            "roleTone": user.role.tone,
-            "scope": user.role.scope,
-            "permissions": user.role.effective_permissions,
-            "visibleRoleIds": user.role.effective_visible_role_ids,
+    Ok(Json(DirectoryResponse {
+        actor: DirectoryActorView {
+            name: user.name,
+            email: user.email,
+            team: user.team,
+            role_id: user.role.id,
+            role_label: user.role.label,
+            role_tone: user.role.tone,
+            scope: user.role.scope,
+            permissions: user.role.effective_permissions,
+            visible_role_ids: user.role.effective_visible_role_ids,
         },
-        "totalUsersInSource": dir.total_users_in_source,
-        "visibleUsers": dir.visible_users,
-        "hiddenUsersCount": dir.hidden_users_count,
-        "hiddenRoles": dir.hidden_roles,
-        "roleCoverage": dir.role_coverage,
-    })))
+        total_users_in_source: dir.total_users_in_source,
+        visible_users: dir.visible_users,
+        hidden_users_count: dir.hidden_users_count,
+        hidden_roles: dir.hidden_roles,
+        role_coverage: dir.role_coverage,
+    }))
 }
 
 async fn list_sessions(
     State(state): State<AppState>,
-    user: AuthUser,
-) -> AppResult<Json<serde_json::Value>> {
-    let list =
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<SessionsResponse>> {
+    let sessions =
         sessions::list_active_sessions(&state.pool, &user.account_id, &user.session_id).await?;
-    Ok(Json(json!({ "sessions": list })))
+    Ok(Json(SessionsResponse { sessions }))
 }
 
 async fn revoke_one_session(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(session_id): Path<String>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Json<SessionRevokedResponse>> {
     let revoked = sessions::revoke_session(&state.pool, &session_id, &user.account_id).await?;
     if !revoked {
-        return Err(AppError::NotFound("session not found".into()));
+        return Err(AppError::NotFound("session not found".into()).into());
     }
     audit_log(
         &state.pool,
@@ -290,55 +291,46 @@ async fn revoke_one_session(
         None,
     )
     .await;
-    Ok(Json(json!({ "revoked": session_id })))
-}
-
-#[derive(Debug, Deserialize, Default)]
-struct RevokeAllIn {
-    #[serde(default)]
-    include_current: bool,
+    Ok(Json(SessionRevokedResponse {
+        revoked: session_id,
+    }))
 }
 
 async fn revoke_all_sessions(
     State(state): State<AppState>,
-    user: AuthUser,
-    body: Option<Json<RevokeAllIn>>,
-) -> AppResult<Json<serde_json::Value>> {
+    ApiAuthUser(user): ApiAuthUser,
+    body: Option<Json<RevokeAllSessionsRequest>>,
+) -> AppResult<Json<SessionsRevokedAllResponse>> {
     let include_current = body.map(|b| b.include_current).unwrap_or(true);
     let keep = if include_current {
         None
     } else {
         Some(user.session_id.as_str())
     };
-    let count = sessions::revoke_all_for_account(&state.pool, &user.account_id, keep).await?;
+    let revoked_count =
+        sessions::revoke_all_for_account(&state.pool, &user.account_id, keep).await?;
     audit_log(
         &state.pool,
         &user.name,
         "sessions_revoked_all",
         "account",
         Some(&user.account_id),
-        Some(&format!("revoked={count}")),
+        Some(&format!("revoked={revoked_count}")),
     )
     .await;
-    Ok(Json(json!({ "revoked_count": count })))
-}
-
-#[derive(Debug, Deserialize)]
-struct ChangePasscodeIn {
-    current_passcode: String,
-    new_passcode: String,
+    Ok(Json(SessionsRevokedAllResponse { revoked_count }))
 }
 
 async fn change_passcode(
     State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<ChangePasscodeIn>,
-) -> AppResult<Json<serde_json::Value>> {
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<ChangePasscodeRequest>,
+) -> AppResult<Json<ChangePasscodeResponse>> {
     let new_pw = body.new_passcode.trim();
     if new_pw.len() < 8 {
-        return Err(AppError::Unprocessable(
-            "New passcode must be at least 8 characters".into(),
-        ));
+        return Err(
+            AppError::Unprocessable("New passcode must be at least 8 characters".into()).into(),
+        );
     }
     let stored: String = sqlx::query_scalar("SELECT passcode_hash FROM auth_accounts WHERE id = ?")
         .bind(&user.account_id)
@@ -346,9 +338,7 @@ async fn change_passcode(
         .await?;
 
     if password::verify_passcode(body.current_passcode.trim(), &stored) == VerifyOutcome::Invalid {
-        return Err(AppError::Unauthorized(
-            "Current passcode is incorrect".into(),
-        ));
+        return Err(AppError::Unauthorized("Current passcode is incorrect".into()).into());
     }
 
     let new_hash = password::hash_passcode(new_pw)
@@ -362,7 +352,7 @@ async fn change_passcode(
     .execute(&state.pool)
     .await?;
 
-    let revoked =
+    let other_sessions_revoked =
         sessions::revoke_all_for_account(&state.pool, &user.account_id, Some(&user.session_id))
             .await?;
     audit_log(
@@ -371,11 +361,12 @@ async fn change_passcode(
         "passcode_changed",
         "account",
         Some(&user.account_id),
-        Some(&format!("other_sessions_revoked={revoked}")),
+        Some(&format!("other_sessions_revoked={other_sessions_revoked}")),
     )
     .await;
 
-    Ok(Json(
-        json!({ "ok": true, "other_sessions_revoked": revoked }),
-    ))
+    Ok(Json(ChangePasscodeResponse {
+        ok: true,
+        other_sessions_revoked,
+    }))
 }

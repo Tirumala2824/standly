@@ -5,6 +5,7 @@ pub mod connectors;
 pub mod db;
 pub mod error;
 pub mod middleware;
+pub mod openapi;
 pub mod routes;
 pub mod seed;
 pub mod state;

@@ -1,16 +1,21 @@
 pub mod accounts;
+pub mod actions;
 pub mod auth;
 pub mod calls;
+pub mod commitments;
 pub mod connectors;
-pub mod data;
 pub mod demo;
 pub mod employees;
 pub mod health;
+pub mod insights;
 pub mod mcp;
 pub mod me;
 pub mod plugins;
+pub mod promises;
 pub mod rbac;
+pub mod reports;
 pub mod skills;
+pub mod updates;
 pub mod voice;
 pub mod webhooks;
 
@@ -61,13 +66,18 @@ pub fn build_router(state: AppState) -> Router {
         .merge(plugins::router())
         .merge(mcp::router())
         .merge(skills::router())
-        .merge(voice::router())
         .merge(employees::router())
         .merge(calls::router())
         .merge(webhooks::router())
         .merge(me::router())
         .merge(demo::router())
-        .merge(data::router())
+        .merge(updates::router())
+        .merge(commitments::router())
+        .merge(insights::router())
+        .merge(actions::router())
+        .merge(promises::router())
+        .merge(reports::router())
+        .merge(voice::router())
         .layer(axum_mw::from_fn(csrf_middleware))
         .layer(axum_mw::from_fn_with_state(
             state.clone(),

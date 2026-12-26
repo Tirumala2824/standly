@@ -27,6 +27,24 @@ from ..services import dependencies as dep_svc
 
 router = APIRouter(prefix="/api", tags=["data"])
 LEAD = "commitments:verify"  # the "lead decisions" permission: review, approve, verify, correct
+_SQLITE_IN_CHUNK_SIZE = 500
+
+
+def _load_insight_employees(conn: sqlite3.Connection, insight_ids: list[str]) -> dict[str, list[str]]:
+    unique_ids = list(dict.fromkeys(insight_ids))
+    if not unique_ids:
+        return {}
+    out: dict[str, list[str]] = {}
+    for start in range(0, len(unique_ids), _SQLITE_IN_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _SQLITE_IN_CHUNK_SIZE]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"SELECT id, employees FROM insights WHERE id IN ({placeholders})",
+            chunk,
+        ).fetchall()
+        for r in rows:
+            out[str(r["id"])] = json.loads(r["employees"])
+    return out
 
 
 def _decode(row: sqlite3.Row) -> dict[str, Any]:
@@ -46,16 +64,43 @@ def _sync_insight_days(conn: sqlite3.Connection, *dates: str | None) -> None:
         reports.sync_insights(conn, day)
 
 
-def _action_visible(conn: sqlite3.Connection, action: dict[str, Any], scope: dict[str, Any]) -> bool:
-    """Enforce target employee scope on targeted actions; fall back to insight visibility when untargeted."""
+def _action_visible(
+    conn: sqlite3.Connection,
+    action: dict[str, Any],
+    scope: dict[str, Any],
+    insight_employees: dict[str, list[str]] | None = None,
+) -> bool:
+    """Enforce target employee scope and insight existence/visibility on actions."""
     target_id = action.get("target_employee_id")
-    if target_id is not None:
-        return int(target_id) in scope["allowedBackendIds"]
     insight_id = action.get("insight_id")
+    if target_id is None and not insight_id:
+        return False
+    if target_id is not None and int(target_id) not in scope["allowedBackendIds"]:
+        return False
     if insight_id:
-        row = conn.execute("SELECT employees FROM insights WHERE id = ?", (insight_id,)).fetchone()
-        return row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
-    return False
+        if insight_employees is not None:
+            emps = insight_employees.get(str(insight_id))
+        else:
+            row = conn.execute("SELECT employees FROM insights WHERE id = ?", (insight_id,)).fetchone()
+            emps = json.loads(row["employees"]) if row is not None else None
+        if emps is None or not rbac.is_insight_visible(emps, scope["allowedNames"]):
+            return False
+    return True
+
+
+@router.get("/meta/summary")
+def meta_summary(
+    user: dict = Depends(rbac.require_session),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
+    directory = rbac.build_directory(conn, user)
+    return reports.meta_summary(
+        conn,
+        allowed_employee_ids=directory["allowedBackendIds"],
+        visible_people_count=len(directory["visibleUsers"]),
+        can_read_all_calls=rbac.has_permission(user, "calls:read_all"),
+        can_read_own_calls=rbac.has_permission(user, "calls:read_own"),
+    )
 
 
 @router.get("/updates")
@@ -145,8 +190,9 @@ def commitments(
     rows = [c for c in commit_svc.list_commitments(conn, day, employee_id)
             if int(c["employee_id"]) in allowed_ids]
     if include_events:
+        events_by_id = commit_svc.events_for_commitments(conn, [int(c["id"]) for c in rows])
         for c in rows:
-            c["events"] = commit_svc.events(conn, int(c["id"]))
+            c["events"] = events_by_id.get(int(c["id"]), [])
     return rows
 
 
@@ -281,9 +327,14 @@ def list_actions(
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
     names = broker.names(conn)
+    actions = action_svc.list_actions(conn, state)
+    insight_employees = _load_insight_employees(
+        conn,
+        [str(a["insight_id"]) for a in actions if a["insight_id"]],
+    )
     out = []
-    for a in action_svc.list_actions(conn, state):
-        if _action_visible(conn, a, scope):
+    for a in actions:
+        if _action_visible(conn, a, scope, insight_employees):
             a["target_name"] = names.get(a["target_employee_id"]) if a["target_employee_id"] else None
             out.append(a)
     return out

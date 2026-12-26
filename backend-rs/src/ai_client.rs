@@ -1,8 +1,12 @@
 use reqwest::Client;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::{json, Value};
+use standly_domain::{
+    AppError, AppResult, ExtractRequest, ExtractResponse, SkillExecuteRequest,
+    SkillExecuteResponse, SkillMetadata,
+};
 use std::time::Duration;
-
-use crate::error::{AppError, AppResult};
 
 pub const INTERNAL_TOKEN_HEADER: &str = "X-Standly-Internal-Token";
 
@@ -40,7 +44,7 @@ impl AiServiceClient {
         }
     }
 
-    async fn get_internal(&self, path: &str) -> AppResult<Value> {
+    async fn get_internal<T: DeserializeOwned>(&self, path: &str) -> AppResult<T> {
         let url = format!("{}{}", self.base_url, path);
         let resp = self
             .http
@@ -52,7 +56,11 @@ impl AiServiceClient {
         self.decode_response(resp).await
     }
 
-    async fn post_internal(&self, path: &str, body: &Value) -> AppResult<Value> {
+    async fn post_internal<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> AppResult<T> {
         let url = format!("{}{}", self.base_url, path);
         let resp = self
             .http
@@ -65,11 +73,11 @@ impl AiServiceClient {
         self.decode_response(resp).await
     }
 
-    pub async fn list_skills(&self) -> AppResult<Value> {
+    pub async fn list_skills(&self) -> AppResult<Vec<SkillMetadata>> {
         self.get_internal("/internal/skills").await
     }
 
-    pub async fn describe_skill(&self, skill_id: &str) -> AppResult<Value> {
+    pub async fn describe_skill(&self, skill_id: &str) -> AppResult<SkillMetadata> {
         self.get_internal(&format!("/internal/skills/{skill_id}"))
             .await
     }
@@ -88,26 +96,9 @@ impl AiServiceClient {
     pub async fn execute_skill(
         &self,
         skill_id: &str,
-        input: Value,
-        config: Option<Value>,
-    ) -> AppResult<Value> {
-        self.execute_skill_with_context(skill_id, input, config, None)
-            .await
-    }
-
-    pub async fn execute_skill_with_context(
-        &self,
-        skill_id: &str,
-        input: Value,
-        config: Option<Value>,
-        context: Option<Value>,
-    ) -> AppResult<Value> {
-        let body = json!({
-            "input": input,
-            "config": config,
-            "context": context,
-        });
-        self.post_internal(&format!("/internal/skills/{skill_id}/execute"), &body)
+        request: &SkillExecuteRequest,
+    ) -> AppResult<SkillExecuteResponse> {
+        self.post_internal(&format!("/internal/skills/{skill_id}/execute"), request)
             .await
     }
 
@@ -181,25 +172,30 @@ impl AiServiceClient {
             .await
     }
 
-    pub async fn extract_standup(&self, payload: Value) -> AppResult<Value> {
-        self.post_internal("/internal/intelligence/extract", &payload)
+    pub async fn extract_standup(&self, request: &ExtractRequest) -> AppResult<ExtractResponse> {
+        self.post_internal("/internal/intelligence/extract", request)
             .await
     }
 
-    async fn decode_response(&self, resp: reqwest::Response) -> AppResult<Value> {
+    async fn decode_response<T: DeserializeOwned>(&self, resp: reqwest::Response) -> AppResult<T> {
         let status = resp.status();
-        let body: Value = resp
-            .json()
+        let bytes = resp
+            .bytes()
             .await
-            .unwrap_or_else(|_| json!({"detail": "invalid response from AI service"}));
+            .map_err(|e| AppError::BadGateway(format!("invalid response from AI service: {e}")))?;
         if status.is_success() {
-            return Ok(body);
+            return serde_json::from_slice::<T>(&bytes).map_err(|e| {
+                AppError::BadGateway(format!("failed to decode AI service response: {e}"))
+            });
         }
-        let detail = body
-            .get("detail")
-            .and_then(|v| v.as_str())
-            .unwrap_or("AI service error")
-            .to_string();
+        let detail = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| {
+                v.get("detail")
+                    .and_then(|d| d.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| "AI service error".to_string());
         match status.as_u16() {
             403 => Err(AppError::Forbidden(detail)),
             404 => Err(AppError::NotFound(detail)),

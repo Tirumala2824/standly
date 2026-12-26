@@ -5,8 +5,10 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use standly_domain::{SkillExecuteRequest, SkillListResponse, SkillMetadata, SkillRunResult};
+use std::collections::HashMap;
 
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::ApiAuthUser;
 use crate::db::audit_log;
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -20,25 +22,34 @@ pub fn router() -> Router<AppState> {
         .route("/api/skills/:skill_id/run", post(run_skill))
 }
 
-async fn list_skills(State(state): State<AppState>, _user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_skills(
+    State(state): State<AppState>,
+    _user: ApiAuthUser,
+) -> AppResult<Json<SkillListResponse>> {
     match state.ai.list_skills().await {
-        Ok(skills) => Ok(Json(json!({ "skills": skills, "reachable": true }))),
-        Err(_) => Ok(Json(json!({ "skills": [], "reachable": false }))),
+        Ok(skills) => Ok(Json(SkillListResponse {
+            skills,
+            reachable: true,
+        })),
+        Err(_) => Ok(Json(SkillListResponse {
+            skills: vec![],
+            reachable: false,
+        })),
     }
 }
 
 async fn describe_skill(
     State(state): State<AppState>,
-    _user: AuthUser,
+    _user: ApiAuthUser,
     Path(skill_id): Path<String>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<SkillMetadata>> {
     let skill = state.ai.describe_skill(&skill_id).await?;
     Ok(Json(skill))
 }
 
 async fn skill_health(
     State(state): State<AppState>,
-    _user: AuthUser,
+    _user: ApiAuthUser,
     Path(skill_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let health = state.ai.skill_health(&skill_id).await?;
@@ -52,7 +63,7 @@ struct ToggleSkillIn {
 
 async fn toggle_skill(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(skill_id): Path<String>,
     Json(body): Json<ToggleSkillIn>,
 ) -> AppResult<Json<Value>> {
@@ -77,24 +88,19 @@ async fn toggle_skill(
 #[derive(Debug, Deserialize)]
 struct RunSkillIn {
     #[serde(default)]
-    input: Value,
-    config: Option<Value>,
+    input: HashMap<String, Value>,
+    config: Option<HashMap<String, Value>>,
     approved_by: Option<String>,
     approval_note: Option<String>,
 }
 
 async fn run_skill(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(skill_id): Path<String>,
     Json(body): Json<RunSkillIn>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<SkillRunResult>> {
     user.require_permission("skills:run")?;
-    let input = if body.input.is_null() {
-        json!({})
-    } else {
-        body.input
-    };
     let perms: Vec<String> = user.role.permissions.to_vec();
     let approved_by = body
         .approved_by
@@ -106,10 +112,12 @@ async fn run_skill(
         "approved_by": approved_by,
         "approval_note": body.approval_note,
     });
-    let result = state
-        .ai
-        .execute_skill_with_context(&skill_id, input, body.config, Some(ctx))
-        .await?;
+    let req = SkillExecuteRequest {
+        input: body.input,
+        config: body.config,
+        context: Some(ctx),
+    };
+    let result = state.ai.execute_skill(&skill_id, &req).await?;
     audit_log(
         &state.pool,
         &user.name,
@@ -119,5 +127,5 @@ async fn run_skill(
         None,
     )
     .await;
-    Ok(Json(result))
+    Ok(Json(SkillRunResult::from(result)))
 }

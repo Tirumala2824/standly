@@ -5,13 +5,13 @@ WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 COPY packages ./packages
-COPY ai-service/requirements.txt ./ai-service/requirements.txt
+COPY ai-service/pyproject.toml ./ai-service/pyproject.toml
+COPY ai-service/app ./ai-service/app
 RUN pip install --no-cache-dir \
     ./packages/standly-core \
     ./packages/standly-extensions \
     ./packages/standly-mcp \
-    && grep -v '^-e \.\./packages/' ./ai-service/requirements.txt > /tmp/req.txt \
-    && pip install --no-cache-dir -r /tmp/req.txt
+    ./ai-service
 
 FROM python:3.12-slim AS runtime
 RUN apt-get update \

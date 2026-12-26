@@ -4,9 +4,8 @@ import "./globals.css";
 import "./product.css";
 import { getJSON } from "@/lib/api";
 import { getCookieHeader, getSessionFromBackend } from "@/lib/auth";
-import type { DirectoryResponse } from "@/lib/rbac";
 import SiteHeader from "@/components/SiteHeader";
-import type { CallRecord } from "@/lib/types";
+import type { MetaSummary } from "@/lib/types";
 
 const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
@@ -38,12 +37,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   if (session) {
     const cookieHeader = await getCookieHeader();
     try {
-      const [dir, calls] = await Promise.all([
-        getJSON<DirectoryResponse>("/api/auth/directory", cookieHeader),
-        getJSON<CallRecord[]>("/api/calls", cookieHeader).catch(() => [] as CallRecord[]),
-      ]);
-      visiblePeopleCount = dir.visibleUsers.length;
-      callsCount = calls.length;
+      const meta = await getJSON<MetaSummary>("/api/meta/summary", cookieHeader);
+      visiblePeopleCount = meta.visible_people_count;
+      callsCount = meta.calls_count;
     } catch {
       // Keep shell resilient if backend is temporarily unreachable.
     }

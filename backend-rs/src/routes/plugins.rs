@@ -6,7 +6,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::rbac::AuthUser;
+use crate::auth::rbac::ApiAuthUser;
 use crate::db::audit_log;
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -21,7 +21,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/plugins/:plugin_id/execute", post(execute_plugin))
 }
 
-async fn list_plugins(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+async fn list_plugins(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<Value>> {
     if !user.has_permission("connectors:manage") && !user.has_permission("skills:run") {
         user.require_permission("skills:run")?;
     }
@@ -33,7 +36,7 @@ async fn list_plugins(State(state): State<AppState>, user: AuthUser) -> AppResul
 
 async fn describe_plugin(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(plugin_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     if !user.has_permission("connectors:manage") && !user.has_permission("skills:run") {
@@ -45,7 +48,7 @@ async fn describe_plugin(
 
 async fn plugin_health(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(plugin_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     if !user.has_permission("connectors:manage") && !user.has_permission("skills:run") {
@@ -63,7 +66,7 @@ struct ConfigurePluginIn {
 
 async fn configure_plugin(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(plugin_id): Path<String>,
     Json(body): Json<ConfigurePluginIn>,
 ) -> AppResult<Json<Value>> {
@@ -93,7 +96,7 @@ struct TogglePluginIn {
 
 async fn toggle_plugin(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(plugin_id): Path<String>,
     Json(body): Json<TogglePluginIn>,
 ) -> AppResult<Json<Value>> {
@@ -126,7 +129,7 @@ struct ExecutePluginIn {
 
 async fn execute_plugin(
     State(state): State<AppState>,
-    user: AuthUser,
+    ApiAuthUser(user): ApiAuthUser,
     Path(plugin_id): Path<String>,
     Json(body): Json<ExecutePluginIn>,
 ) -> AppResult<Json<Value>> {
