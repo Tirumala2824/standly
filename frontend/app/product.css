@@ -321,6 +321,149 @@
 .brief-facts b { display: block; font-size: 22px; font-weight: 500; }
 .brief-facts span { font-size: 12px; color: var(--muted); }
 
+.brief-toolbar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.brief-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.brief-filter-group,
+.brief-action-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.brief-date-input {
+  font-family: var(--f-mono);
+  font-size: 13px;
+}
+.brief-status {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.brief-slack-panel {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  padding: 16px;
+  box-shadow: 0 8px 24px rgba(24, 24, 27, 0.08);
+}
+.brief-slack-meta {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brief-slack-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.brief-preview {
+  margin: 0;
+  padding: 12px;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--raised);
+  font-family: var(--f-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.brief-slack-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---- Connector approval queue ------------------------------------ */
+.approval-queue {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  display: grid;
+  gap: 12px;
+}
+.approval-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.approval-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.approval-item {
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+.approval-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.approval-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.approval-payload {
+  margin: 0;
+  padding: 10px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--raised);
+  font-family: var(--f-mono);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.approval-decision-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.approval-note-input {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
 @media print {
   .skip-link, .topbar, .mode-banner, .no-print { display: none !important; }
   .shell { padding: 0; }

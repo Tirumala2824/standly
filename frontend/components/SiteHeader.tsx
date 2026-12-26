@@ -62,7 +62,11 @@ export default function SiteHeader({ user, visiblePeopleCount, callsCount }: Pro
   const canSeeExec = perms.has("executive:view");
   const canManageRoles = perms.has("roles:manage");
   const canManageAccounts = perms.has("accounts:manage") || canManageRoles;
-  const canSeeIntegrations = perms.has("connectors:manage") || perms.has("skills:run");
+  const canSeeIntegrations =
+    perms.has("connectors:manage") ||
+    perms.has("connectors:read") ||
+    perms.has("connectors:approve") ||
+    perms.has("skills:run");
   const canSeeCalls = perms.has("calls:read_all") || perms.has("calls:read_own");
 
   const tabs: { href: string; label: string; count?: number; active: boolean; show: boolean }[] = [

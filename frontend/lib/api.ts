@@ -57,6 +57,7 @@ export async function getJSONOr<T>(path: string, cookieHeader: string, fallback:
 }
 
 type SendResult<T> = { ok: boolean; status: number; data: T | { detail: string } };
+type TextResult = { ok: boolean; status: number; text: string; detail?: string };
 export type SendOptions = { signal?: AbortSignal };
 
 function createAbortError(reason?: unknown): Error {
@@ -76,6 +77,83 @@ function buildRequestSignal(timeoutMs: number, signal?: AbortSignal): AbortSigna
     return AbortSignal.any([signal, timeoutSignal]);
   }
   return signal;
+}
+
+export async function clientGetJSON<T>(path: string, options?: SendOptions): Promise<SendResult<T>> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal.reason);
+  }
+  try {
+    const res = await fetch(`/api${path.replace(/^\/api/, "")}`, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      signal: buildRequestSignal(CLIENT_TIMEOUT_MS, options?.signal),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (options?.signal?.aborted) {
+      throw createAbortError(options.signal.reason);
+    }
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    if (options?.signal?.aborted) {
+      throw createAbortError(err);
+    }
+    const isTimeout =
+      err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    return {
+      ok: false,
+      status: isTimeout ? 408 : 0,
+      data: {
+        detail: isTimeout
+          ? "Request timed out. Please try again."
+          : "Could not reach the server. Check your connection and try again.",
+      },
+    };
+  }
+}
+
+export async function clientGetText(path: string, options?: SendOptions): Promise<TextResult> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal.reason);
+  }
+  try {
+    const res = await fetch(`/api${path.replace(/^\/api/, "")}`, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      signal: buildRequestSignal(CLIENT_TIMEOUT_MS, options?.signal),
+    });
+    const text = await res.text();
+    if (options?.signal?.aborted) {
+      throw createAbortError(options.signal.reason);
+    }
+    if (!res.ok) {
+      let detail = `Request failed (${res.status})`;
+      try {
+        const parsed = JSON.parse(text) as unknown;
+        detail = errorText(parsed, detail);
+      } catch {
+        if (text.trim()) detail = text.trim();
+      }
+      return { ok: false, status: res.status, text: "", detail };
+    }
+    return { ok: true, status: res.status, text };
+  } catch (err) {
+    if (options?.signal?.aborted) {
+      throw createAbortError(err);
+    }
+    const isTimeout =
+      err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    return {
+      ok: false,
+      status: isTimeout ? 408 : 0,
+      text: "",
+      detail: isTimeout
+        ? "Request timed out. Please try again."
+        : "Could not reach the server. Check your connection and try again.",
+    };
+  }
 }
 
 async function send<T>(

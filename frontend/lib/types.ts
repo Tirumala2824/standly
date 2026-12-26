@@ -37,6 +37,29 @@ export type SessionView = Schemas["SessionView"];
 export type ConnectorCatalogField = Schemas["ConnectorCatalogField"];
 export type ConnectorCatalogEntry = Schemas["ConnectorCatalogEntry"];
 export type ConnectorView = Schemas["ConnectorView"];
+export type ConnectorApprovalState = "pending" | "approved" | "rejected" | "consumed";
+export type ConnectorApprovalView = {
+  id: string;
+  connector_id: string;
+  event: string;
+  payload: Record<string, unknown>;
+  requested_by: string;
+  requested_by_account_id: string;
+  team_id: string;
+  state: ConnectorApprovalState;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+};
+export type ConnectorDispatchResult = {
+  delivered: boolean;
+  status_code?: number | null;
+  message: string;
+};
+export type ConnectorDispatchResponse = {
+  result: ConnectorDispatchResult;
+};
 export type SkillMetadata = Schemas["SkillMetadata"];
 export type SkillRunResult = Schemas["SkillRunResult"];
 
