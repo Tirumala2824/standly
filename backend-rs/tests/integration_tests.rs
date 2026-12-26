@@ -2852,3 +2852,368 @@ fn test_async_skill_metadata_and_approval_contract() {
     assert!(result.approval_required);
     assert_eq!(result.approval_proposal.unwrap()["id"], "draft");
 }
+
+#[tokio::test]
+async fn test_call_read_endpoints_enforce_rbac_visibility_for_manager_and_roles() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Demo)).await.unwrap();
+    let today = state.config.today_ist();
+
+    // Insert a Director employee and a completed call with an inert marker
+    let dir_emp_id = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language)
+         VALUES (1, 'Kavita Desai', '+919900001111', 'Director of Platform Engineering', 1, '00:00', '23:59', 'Asia/Kolkata', 'en')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let dir_call_id = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, transcript, processing_status)
+         VALUES (?, 'exec-dir-rbac-1', 'completed', 'simulated', ?, 'Executive sync: EXEC_TRANSCRIPT_MARKER_7391', 'processed')",
+    )
+    .bind(dir_emp_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Insert an in-scope Backend Development team employee and a completed call
+    let team_emp_id = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language)
+         VALUES (1, 'Neha Verma', '+919900002222', 'Software Engineer · Backend Development', 1, '00:00', '23:59', 'Asia/Kolkata', 'en')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let team_call_id = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, transcript, processing_status)
+         VALUES (?, 'exec-team-rbac-1', 'completed', 'simulated', ?, 'Team standup: TEAM_TRANSCRIPT_MARKER_1042', 'processed')",
+    )
+    .bind(team_emp_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // 1. Manager (has calls:read_all, but visible_role_ids excludes director/vp/c_level)
+    let (mgr_token, _, _, _) = login_as(&app, "em.platform@technova.example", "mgr-eng").await;
+
+    let list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/calls")
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let mgr_calls = body_json(list_res).await;
+    let mgr_call_ids: Vec<i64> = mgr_calls
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_i64())
+        .collect();
+    assert!(
+        !mgr_call_ids.contains(&dir_call_id),
+        "manager must not see hidden Director call in GET /api/calls"
+    );
+    assert!(
+        mgr_call_ids.contains(&team_call_id),
+        "manager should still see in-scope team call in GET /api/calls"
+    );
+
+    // Manager GET /api/calls/:dir_call_id -> 403 Forbidden without leaking transcript
+    let dir_detail_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/calls/{dir_call_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dir_detail_res.status(), StatusCode::FORBIDDEN);
+    let dir_detail_body = body_json(dir_detail_res).await;
+    assert!(
+        !dir_detail_body
+            .to_string()
+            .contains("EXEC_TRANSCRIPT_MARKER_7391"),
+        "403 response must not leak transcript content"
+    );
+
+    // Denied call detail must not record transcript_viewed in audit_log
+    let viewed_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'transcript_viewed' AND target_id = ?",
+    )
+    .bind(dir_call_id.to_string())
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        viewed_count, 0,
+        "denied call detail must not log transcript_viewed"
+    );
+
+    // Manager can still read in-scope team call detail
+    let team_detail_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/calls/{team_call_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(team_detail_res.status(), StatusCode::OK);
+    let team_detail_body = body_json(team_detail_res).await;
+    assert!(team_detail_body["transcript"]
+        .as_str()
+        .unwrap_or("")
+        .contains("TEAM_TRANSCRIPT_MARKER_1042"));
+
+    // Nonexistent call_id still returns 404 Not Found
+    let missing_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/calls/999999")
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_res.status(), StatusCode::NOT_FOUND);
+
+    // 2. Director (scope: "all", visible_role_ids: ["*"]) continues to see all calls
+    let (dir_token, _, _, _) =
+        login_as(&app, "director.platform@technova.example", "exec-dir").await;
+    let dir_list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/calls")
+                .header(header::AUTHORIZATION, format!("Bearer {dir_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dir_list_res.status(), StatusCode::OK);
+    let dir_call_ids: Vec<i64> = body_json(dir_list_res)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_i64())
+        .collect();
+    assert!(dir_call_ids.contains(&dir_call_id));
+    assert!(dir_call_ids.contains(&team_call_id));
+
+    let dir_ok_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/calls/{dir_call_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {dir_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dir_ok_res.status(), StatusCode::OK);
+    assert!(body_json(dir_ok_res).await["transcript"]
+        .as_str()
+        .unwrap_or("")
+        .contains("EXEC_TRANSCRIPT_MARKER_7391"));
+
+    // 3. Team Lead (calls:read_own, scope: "team") retains access to own team only
+    let (lead_token, _, _, _) = login_as(&app, "rahul.sharma@technova.example", "lead-be").await;
+    let lead_list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/calls")
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_list_res.status(), StatusCode::OK);
+    let lead_call_ids: Vec<i64> = body_json(lead_list_res)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_i64())
+        .collect();
+    assert!(!lead_call_ids.contains(&dir_call_id));
+    assert!(lead_call_ids.contains(&team_call_id));
+
+    let lead_dir_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/calls/{dir_call_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {lead_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_dir_res.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_custom_team_scoped_role_with_calls_read_all_cannot_read_other_teams_calls() {
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let today = state.config.today_ist();
+
+    // Create a custom team-scoped role that grants calls:read_all
+    sqlx::query(
+        "INSERT INTO roles (id, label, role_group, tier, inherits, scope, visible_role_ids, tone, permissions)
+         VALUES ('team_call_auditor', 'Team Call Auditor', 'leadership', 50, '[]', 'team', '[\"*\"]', '#9ce8ff', '[\"calls:read_all\"]')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let passcode_hash = hash_passcode("audit-be-pass").unwrap();
+    sqlx::query(
+        "INSERT INTO auth_accounts (id, name, email, title, team, role_id, passcode_hash, active, source)
+         VALUES ('acc-team-auditor', 'Arjun Mehta', 'auditor.backend@technova.example', 'Backend Auditor', 'Backend Development', 'team_call_auditor', ?, 1, 'custom')",
+    )
+    .bind(&passcode_hash)
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    // Employee on the auditor's own team
+    let own_emp_id = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language)
+         VALUES (1, 'Kiran Rao', '+919900003333', 'Backend Engineer · Backend Development', 1, '00:00', '23:59', 'Asia/Kolkata', 'en')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let own_call_id = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, transcript, processing_status)
+         VALUES (?, 'exec-be-team-1', 'completed', 'simulated', ?, 'Backend update: BACKEND_MARKER_2001', 'processed')",
+    )
+    .bind(own_emp_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    // Employee on a different team
+    let other_emp_id = sqlx::query(
+        "INSERT INTO employees (team_id, name, phone, role, consent, calling_window_start, calling_window_end, timezone, language)
+         VALUES (1, 'Sonia Patel', '+919900004444', 'Frontend Engineer · Frontend Engineering', 1, '00:00', '23:59', 'Asia/Kolkata', 'en')",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let other_call_id = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date, transcript, processing_status)
+         VALUES (?, 'exec-fe-team-1', 'completed', 'simulated', ?, 'Frontend update: FRONTEND_MARKER_2002', 'processed')",
+    )
+    .bind(other_emp_id)
+    .bind(&today)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let (auditor_token, _, _, _) =
+        login_as(&app, "auditor.backend@technova.example", "audit-be-pass").await;
+
+    // GET /api/calls must include own-team call and exclude other-team call
+    let list_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/calls")
+                .header(header::AUTHORIZATION, format!("Bearer {auditor_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let call_ids: Vec<i64> = body_json(list_res)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_i64())
+        .collect();
+    assert!(
+        call_ids.contains(&own_call_id),
+        "custom team-scoped role should see own team's calls"
+    );
+    assert!(
+        !call_ids.contains(&other_call_id),
+        "custom team-scoped role with calls:read_all must not see other teams' calls"
+    );
+
+    // GET /api/calls/:own_call_id -> 200 OK
+    let own_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/calls/{own_call_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {auditor_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(own_res.status(), StatusCode::OK);
+    assert!(body_json(own_res).await["transcript"]
+        .as_str()
+        .unwrap_or("")
+        .contains("BACKEND_MARKER_2001"));
+
+    // GET /api/calls/:other_call_id -> 403 Forbidden without leaking transcript
+    let other_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/calls/{other_call_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {auditor_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(other_res.status(), StatusCode::FORBIDDEN);
+    assert!(
+        !body_json(other_res)
+            .await
+            .to_string()
+            .contains("FRONTEND_MARKER_2002"),
+        "403 response must not leak other team's transcript"
+    );
+}
