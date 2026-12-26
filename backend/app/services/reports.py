@@ -62,7 +62,7 @@ def team_employee_ids(conn: sqlite3.Connection, team: str) -> set[int]:
 
 
 def compute_insights(conn: sqlite3.Connection, as_of: str) -> list[dict[str, Any]]:
-    """Derive insights for `as_of` from stored updates. Pure read; see build_insights for persistence."""
+    """Derive insights for `as_of` from stored updates. Pure read; see sync_insights for persistence."""
     updates = load_updates(conn, as_of)
     names = _names(conn)
     by_id = {u["id"]: u for u in updates}
