@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 
+use crate::ai_client::ActorContext;
 use crate::auth::rbac::{self, AuthUser};
 use crate::db::audit_log;
 use crate::error::{AppError, AppResult};
@@ -603,6 +604,7 @@ struct AsOfQuery {
 
 async fn compute_scoped_insights(
     state: &AppState,
+    user: &AuthUser,
     as_of: &str,
     allowed_names: &HashSet<String>,
     allowed_ids: &HashSet<i64>,
@@ -635,12 +637,16 @@ async fn compute_scoped_insights(
 
     let mut insights: Vec<Value> = Vec::new();
 
+    let actor = ActorContext::from_user(user);
+
     // Try delegating dependency detection & blocker clustering to Python AI service skills
     if let Ok(dep_res) = state
         .ai
         .execute_skill(
             "dependency-detection",
             json!({ "updates": updates_json, "names": names_map, "as_of": as_of }),
+            None,
+            Some(&actor),
             None,
         )
         .await
@@ -660,6 +666,8 @@ async fn compute_scoped_insights(
         .execute_skill(
             "blocker-clustering",
             json!({ "updates": updates_json, "names": names_map }),
+            None,
+            Some(&actor),
             None,
         )
         .await
@@ -855,7 +863,14 @@ async fn list_insights(
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let day = q.as_of.unwrap_or_else(|| state.config.today_ist());
     Ok(Json(
-        compute_scoped_insights(&state, &day, &dir.allowed_names, &dir.allowed_backend_ids).await?,
+        compute_scoped_insights(
+            &state,
+            &user,
+            &day,
+            &dir.allowed_names,
+            &dir.allowed_backend_ids,
+        )
+        .await?,
     ))
 }
 
@@ -867,8 +882,14 @@ async fn insight_detail(
 ) -> AppResult<Json<Value>> {
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let day = q.as_of.unwrap_or_else(|| state.config.today_ist());
-    let list =
-        compute_scoped_insights(&state, &day, &dir.allowed_names, &dir.allowed_backend_ids).await?;
+    let list = compute_scoped_insights(
+        &state,
+        &user,
+        &day,
+        &dir.allowed_names,
+        &dir.allowed_backend_ids,
+    )
+    .await?;
     list.into_iter()
         .find(|i| i.get("id").and_then(|v| v.as_str()) == Some(insight_id.as_str()))
         .map(Json)
@@ -900,6 +921,7 @@ async fn review_insight(
     let dir = rbac::build_directory(&state.pool, &user).await?;
     let list = compute_scoped_insights(
         &state,
+        &user,
         &body.as_of,
         &dir.allowed_names,
         &dir.allowed_backend_ids,
@@ -1161,11 +1183,14 @@ async fn dependency_graph(
         }));
     }
 
+    let actor = ActorContext::from_user(&user);
     if let Ok(res) = state
         .ai
         .execute_skill(
             "dependency-detection",
             json!({ "updates": updates_json, "names": names_map, "as_of": day }),
+            None,
+            Some(&actor),
             None,
         )
         .await
@@ -1385,7 +1410,8 @@ async fn build_daily_report_value(
         })
         .count();
 
-    let insights = compute_scoped_insights(state, day, &dir.allowed_names, &scoped_ids).await?;
+    let insights =
+        compute_scoped_insights(state, user, day, &dir.allowed_names, &scoped_ids).await?;
     let not_called_yet: Vec<Value> = eligible
         .iter()
         .filter(|(id, _)| !reported_today.contains(id))
@@ -1458,6 +1484,7 @@ async fn daily_report_md(
 ) -> AppResult<impl IntoResponse> {
     let day = q.date.unwrap_or_else(|| state.config.today_ist());
     let report = build_daily_report_value(&state, &user, &day, q.team.as_deref()).await?;
+    let actor = ActorContext::from_user(&user);
     if let Ok(res) = state
         .ai
         .execute_skill(
@@ -1468,6 +1495,8 @@ async fn daily_report_md(
                 "insights": report.get("insights"),
                 "team_filter": q.team,
             }),
+            None,
+            Some(&actor),
             None,
         )
         .await
@@ -1520,8 +1549,14 @@ async fn voice_query(
     user.require_permission("voice:use")?;
     let day = body.date.unwrap_or_else(|| state.config.today_ist());
     let dir = rbac::build_directory(&state.pool, &user).await?;
-    let insights =
-        compute_scoped_insights(&state, &day, &dir.allowed_names, &dir.allowed_backend_ids).await?;
+    let insights = compute_scoped_insights(
+        &state,
+        &user,
+        &day,
+        &dir.allowed_names,
+        &dir.allowed_backend_ids,
+    )
+    .await?;
     let commits = fetch_commitments(&state, &day, &dir.allowed_backend_ids, None, false).await?;
     let updates_rows = sqlx::query(
         "SELECT u.*, e.name AS employee_name FROM updates u JOIN employees e ON e.id = u.employee_id ORDER BY u.update_date DESC, u.id DESC",
@@ -1549,6 +1584,7 @@ async fn voice_query(
         })
         .collect();
 
+    let actor = ActorContext::from_user(&user);
     if let Ok(res) = state
         .ai
         .execute_skill(
@@ -1560,6 +1596,8 @@ async fn voice_query(
                 "insights": insights,
                 "commitments": commits,
             }),
+            None,
+            Some(&actor),
             None,
         )
         .await

@@ -1,10 +1,103 @@
-use reqwest::Client;
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use chrono::Utc;
+use hmac::{Hmac, Mac};
+use reqwest::{Client, RequestBuilder};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::Sha256;
 use std::time::Duration;
 
+use crate::auth::rbac::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::middleware::REQUEST_ID_HEADER;
 
 pub const INTERNAL_TOKEN_HEADER: &str = "X-Standly-Internal-Token";
+pub const ACTOR_HEADER: &str = "X-Standly-Actor";
+pub const ACTOR_SIGNATURE_HEADER: &str = "X-Standly-Actor-Signature";
+const ACTOR_SIGNING_PREFIX: &[u8] = b"standly-actor-v1:";
+const ACTOR_TTL_SECONDS: i64 = 300;
+
+type HmacSha256 = Hmac<Sha256>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActorContext {
+    pub account_id: String,
+    pub role_id: String,
+    pub team: String,
+    pub permissions: Vec<String>,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+impl ActorContext {
+    pub fn from_user(user: &AuthUser) -> Self {
+        let now = Utc::now().timestamp();
+        Self {
+            account_id: user.account_id.clone(),
+            role_id: user.role.id.clone(),
+            team: user.team.clone(),
+            permissions: user.role.effective_permissions.clone(),
+            iat: now,
+            exp: now + ACTOR_TTL_SECONDS,
+        }
+    }
+}
+
+/// Validates that `skill_id` matches `^[a-z0-9][a-z0-9_-]{0,63}$` to prevent path traversal
+/// or URL injection when forwarding requests to `ai-service`.
+pub fn validate_skill_id(skill_id: &str) -> AppResult<()> {
+    let bytes = skill_id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return Err(AppError::Unprocessable(
+            "Invalid skill_id: must be 1..=64 characters matching ^[a-z0-9][a-z0-9_-]*$".into(),
+        ));
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return Err(AppError::Unprocessable(
+            "Invalid skill_id: must start with a lowercase letter or digit".into(),
+        ));
+    }
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+    {
+        return Err(AppError::Unprocessable(
+            "Invalid skill_id: only lowercase letters, digits, '-' and '_' are permitted".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// RFC 3986 percent-encoding for a single URL path segment.
+pub fn percent_encode_path_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        let is_unreserved =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
+        if is_unreserved {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+pub fn sign_actor_context(
+    internal_token: &str,
+    actor: &ActorContext,
+) -> AppResult<(String, String)> {
+    let json_bytes = serde_json::to_vec(actor)
+        .map_err(|e| AppError::Internal(format!("actor context serialization failed: {e}")))?;
+    let encoded = B64.encode(json_bytes);
+    let mut mac =
+        HmacSha256::new_from_slice(internal_token.as_bytes()).expect("HMAC accepts any key size");
+    mac.update(ACTOR_SIGNING_PREFIX);
+    mac.update(encoded.as_bytes());
+    let sig = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+    Ok((encoded, sig))
+}
 
 #[derive(Debug, Clone)]
 pub struct AiServiceClient {
@@ -26,6 +119,25 @@ impl AiServiceClient {
         }
     }
 
+    fn apply_context(
+        &self,
+        mut req: RequestBuilder,
+        actor: Option<&ActorContext>,
+        request_id: Option<&str>,
+    ) -> AppResult<RequestBuilder> {
+        req = req.header(INTERNAL_TOKEN_HEADER, &self.internal_token);
+        if let Some(rid) = request_id.filter(|s| !s.trim().is_empty()) {
+            req = req.header(REQUEST_ID_HEADER, rid.trim());
+        }
+        if let Some(ctx) = actor {
+            let (encoded, sig) = sign_actor_context(&self.internal_token, ctx)?;
+            req = req
+                .header(ACTOR_HEADER, encoded)
+                .header(ACTOR_SIGNATURE_HEADER, sig);
+        }
+        Ok(req)
+    }
+
     pub async fn health_check(&self) -> bool {
         let url = format!("{}/health", self.base_url);
         match self
@@ -40,24 +152,31 @@ impl AiServiceClient {
         }
     }
 
-    pub async fn list_skills(&self) -> AppResult<Value> {
+    pub async fn list_skills(
+        &self,
+        actor: Option<&ActorContext>,
+        request_id: Option<&str>,
+    ) -> AppResult<Value> {
         let url = format!("{}/internal/skills", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+        let req = self.apply_context(self.http.get(&url), actor, request_id)?;
+        let resp = req
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
         self.decode_response(resp).await
     }
 
-    pub async fn describe_skill(&self, skill_id: &str) -> AppResult<Value> {
-        let url = format!("{}/internal/skills/{skill_id}", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+    pub async fn describe_skill(
+        &self,
+        skill_id: &str,
+        actor: Option<&ActorContext>,
+        request_id: Option<&str>,
+    ) -> AppResult<Value> {
+        validate_skill_id(skill_id)?;
+        let encoded_id = percent_encode_path_segment(skill_id);
+        let url = format!("{}/internal/skills/{encoded_id}", self.base_url);
+        let req = self.apply_context(self.http.get(&url), actor, request_id)?;
+        let resp = req
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
@@ -69,13 +188,15 @@ impl AiServiceClient {
         skill_id: &str,
         input: Value,
         config: Option<Value>,
+        actor: Option<&ActorContext>,
+        request_id: Option<&str>,
     ) -> AppResult<Value> {
-        let url = format!("{}/internal/skills/{skill_id}/execute", self.base_url);
+        validate_skill_id(skill_id)?;
+        let encoded_id = percent_encode_path_segment(skill_id);
+        let url = format!("{}/internal/skills/{encoded_id}/execute", self.base_url);
         let body = serde_json::json!({ "input": input, "config": config });
-        let resp = self
-            .http
-            .post(&url)
-            .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
+        let req = self.apply_context(self.http.post(&url), actor, request_id)?;
+        let resp = req
             .json(&body)
             .send()
             .await
@@ -111,12 +232,31 @@ impl AiServiceClient {
             .unwrap_or("AI service error")
             .to_string();
         match status.as_u16() {
+            403 => Err(AppError::Forbidden(detail)),
             404 => Err(AppError::NotFound(detail)),
             422 => Err(AppError::Unprocessable(detail)),
-            401 | 403 => Err(AppError::BadGateway(format!(
+            401 => Err(AppError::BadGateway(format!(
                 "AI service auth error: {detail}"
             ))),
             _ => Err(AppError::BadGateway(detail)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_skill_ids_strictly() {
+        assert!(validate_skill_id("standup-extraction").is_ok());
+        assert!(validate_skill_id("ask_standly_2").is_ok());
+        assert!(validate_skill_id("").is_err());
+        assert!(validate_skill_id("../intelligence/extract").is_err());
+        assert!(validate_skill_id("a/b").is_err());
+        assert!(validate_skill_id("skill?x=1").is_err());
+        assert!(validate_skill_id("-leading-dash").is_err());
+        assert!(validate_skill_id("UpperCase").is_err());
+        assert!(validate_skill_id(&"a".repeat(65)).is_err());
     }
 }

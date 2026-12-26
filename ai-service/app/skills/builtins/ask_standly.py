@@ -18,6 +18,7 @@ class AskStandlySkill(Skill):
             version="1.0.0",
             description="Answers natural-language standup questions deterministically with cited update evidence and no guessing.",
             category="qa",
+            required_permissions=["skills:run", "voice:use"],
             input_schema={
                 "type": "object",
                 "required": ["question", "date"],
