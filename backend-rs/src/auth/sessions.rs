@@ -1,8 +1,8 @@
 use axum::http::HeaderMap;
 
 pub use standly_storage::sessions::{
-    authenticate_token, create_session, hash_token, list_active_sessions, revoke_all_for_account,
-    revoke_by_token, revoke_session, CreatedSession,
+    authenticate_token, create_session, get_active_csrf_token, hash_token, list_active_sessions,
+    revoke_all_for_account, revoke_by_token, revoke_session, CreatedSession,
 };
 
 pub const SESSION_COOKIE: &str = "standly_session";
@@ -51,10 +51,14 @@ pub fn build_csrf_cookie(csrf_token: &str, max_age: i64, secure: bool) -> String
     c
 }
 
-pub fn clear_cookie(name: &str, http_only: bool) -> String {
-    if http_only {
+pub fn clear_cookie(name: &str, http_only: bool, secure: bool) -> String {
+    let mut c = if http_only {
         format!("{name}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
     } else {
         format!("{name}=; SameSite=Lax; Path=/; Max-Age=0")
+    };
+    if secure {
+        c.push_str("; Secure");
     }
+    c
 }

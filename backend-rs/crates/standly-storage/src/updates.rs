@@ -1,11 +1,11 @@
 use serde_json::Value;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use standly_domain::{
     AppError, AppResult, AuthUser, UpdateCorrection, UpdateCorrectionRequest, UpdateRow,
 };
 use std::collections::{HashMap, HashSet};
 
-use crate::{db::audit_log, map_sqlx_err, rbac};
+use crate::{db::audit_log_tx, map_sqlx_err, rbac};
 
 const LEAD_PERM: &str = "commitments:verify";
 
@@ -96,11 +96,12 @@ pub async fn correct_update(
         }
     }
 
+    let mut tx = pool.begin().await.map_err(map_sqlx_err)?;
     let mut changed = false;
     if let Some(ref v) = body.yesterday_update {
         let old: Option<String> = row.get("yesterday_update");
         insert_correction(
-            pool,
+            &mut *tx,
             update_id,
             "yesterday_update",
             old.as_deref(),
@@ -111,18 +112,26 @@ pub async fn correct_update(
         sqlx::query("UPDATE updates SET yesterday_update = ?, corrected = 1 WHERE id = ?")
             .bind(v)
             .bind(update_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
         changed = true;
     }
     if let Some(ref v) = body.today_plan {
         let old: Option<String> = row.get("today_plan");
-        insert_correction(pool, update_id, "today_plan", old.as_deref(), v, &user.name).await?;
+        insert_correction(
+            &mut *tx,
+            update_id,
+            "today_plan",
+            old.as_deref(),
+            v,
+            &user.name,
+        )
+        .await?;
         sqlx::query("UPDATE updates SET today_plan = ?, corrected = 1 WHERE id = ?")
             .bind(v)
             .bind(update_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
         changed = true;
@@ -130,11 +139,19 @@ pub async fn correct_update(
     if let Some(ref v) = body.blockers {
         let old: String = row.get("blockers");
         let new_s = serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
-        insert_correction(pool, update_id, "blockers", Some(&old), &new_s, &user.name).await?;
+        insert_correction(
+            &mut *tx,
+            update_id,
+            "blockers",
+            Some(&old),
+            &new_s,
+            &user.name,
+        )
+        .await?;
         sqlx::query("UPDATE updates SET blockers = ?, corrected = 1 WHERE id = ?")
             .bind(&new_s)
             .bind(update_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
         changed = true;
@@ -143,7 +160,7 @@ pub async fn correct_update(
         let old: String = row.get("dependencies");
         let new_s = serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
         insert_correction(
-            pool,
+            &mut *tx,
             update_id,
             "dependencies",
             Some(&old),
@@ -154,7 +171,7 @@ pub async fn correct_update(
         sqlx::query("UPDATE updates SET dependencies = ?, corrected = 1 WHERE id = ?")
             .bind(&new_s)
             .bind(update_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
         changed = true;
@@ -163,7 +180,7 @@ pub async fn correct_update(
         let old: String = row.get("uncertain_dependencies");
         let new_s = serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
         insert_correction(
-            pool,
+            &mut *tx,
             update_id,
             "uncertain_dependencies",
             Some(&old),
@@ -174,7 +191,7 @@ pub async fn correct_update(
         sqlx::query("UPDATE updates SET uncertain_dependencies = ?, corrected = 1 WHERE id = ?")
             .bind(&new_s)
             .bind(update_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
         changed = true;
@@ -182,7 +199,7 @@ pub async fn correct_update(
     if let Some(ref v) = body.previous_commitment_status {
         let old: String = row.get("previous_commitment_status");
         insert_correction(
-            pool,
+            &mut *tx,
             update_id,
             "previous_commitment_status",
             Some(&old),
@@ -195,7 +212,7 @@ pub async fn correct_update(
         )
         .bind(v)
         .bind(update_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(map_sqlx_err)?;
         changed = true;
@@ -206,15 +223,15 @@ pub async fn correct_update(
     }
 
     let uid_s = update_id.to_string();
-    audit_log(
-        pool,
+    audit_log_tx(
+        &mut *tx,
         &user.name,
         "update_corrected",
         "update",
         Some(&uid_s),
         body.note.as_deref(),
     )
-    .await;
+    .await?;
 
     let updated = sqlx::query(
         "SELECT u.*, e.name AS employee_name, c.source AS call_source
@@ -223,21 +240,26 @@ pub async fn correct_update(
          WHERE u.id = ?",
     )
     .bind(update_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(map_sqlx_err)?;
+
+    tx.commit().await.map_err(map_sqlx_err)?;
 
     Ok(row_to_update(&updated))
 }
 
-async fn insert_correction(
-    pool: &SqlitePool,
+async fn insert_correction<'e, E>(
+    executor: E,
     update_id: i64,
     field: &str,
     old_value: Option<&str>,
     new_value: &str,
     actor: &str,
-) -> AppResult<()> {
+) -> AppResult<()>
+where
+    E: SqliteExecutor<'e>,
+{
     sqlx::query(
         "INSERT INTO corrections (update_id, field, old_value, new_value, corrected_by) VALUES (?, ?, ?, ?, ?)",
     )
@@ -246,7 +268,7 @@ async fn insert_correction(
     .bind(old_value)
     .bind(new_value)
     .bind(actor)
-    .execute(pool)
+    .execute(executor)
     .await
     .map_err(map_sqlx_err)?;
     Ok(())

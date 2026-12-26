@@ -1,4 +1,4 @@
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 use standly_domain::{AppResult, ExtractedUpdate};
 
 use crate::map_sqlx_err;
@@ -7,6 +7,46 @@ pub struct WebhookCallRow {
     pub id: i64,
     pub employee_id: i64,
     pub call_date: Option<String>,
+}
+
+pub async fn has_finalized_webhook_event(pool: &SqlitePool, event_key: &str) -> AppResult<bool> {
+    let existing: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM webhook_events WHERE event_id = ? AND result IS NOT NULL LIMIT 1",
+    )
+    .bind(event_key)
+    .fetch_optional(pool)
+    .await
+    .map_err(map_sqlx_err)?;
+    Ok(existing.is_some())
+}
+
+pub async fn record_finalized_webhook_event<'e, E>(
+    executor: E,
+    event_key: &str,
+    execution_id: Option<&str>,
+    raw_status: &str,
+    result: &str,
+) -> AppResult<bool>
+where
+    E: SqliteExecutor<'e>,
+{
+    let res = sqlx::query(
+        "INSERT INTO webhook_events (event_id, execution_id, provider_status, result)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(event_id) DO UPDATE SET
+             execution_id = COALESCE(excluded.execution_id, webhook_events.execution_id),
+             provider_status = excluded.provider_status,
+             result = excluded.result
+         WHERE webhook_events.result IS NULL",
+    )
+    .bind(event_key)
+    .bind(execution_id)
+    .bind(raw_status)
+    .bind(result)
+    .execute(executor)
+    .await
+    .map_err(map_sqlx_err)?;
+    Ok(res.rows_affected() > 0)
 }
 
 pub async fn record_webhook_event(
@@ -33,6 +73,23 @@ pub async fn set_webhook_result(pool: &SqlitePool, event_key: &str, result: &str
         .bind(event_key)
         .execute(pool)
         .await;
+}
+
+pub async fn set_webhook_result_tx<'e, E>(
+    executor: E,
+    event_key: &str,
+    result: &str,
+) -> AppResult<()>
+where
+    E: SqliteExecutor<'e>,
+{
+    sqlx::query("UPDATE webhook_events SET result = ? WHERE event_id = ?")
+        .bind(result)
+        .bind(event_key)
+        .execute(executor)
+        .await
+        .map_err(map_sqlx_err)?;
+    Ok(())
 }
 
 pub async fn find_call_by_execution_id(
@@ -87,15 +144,18 @@ pub async fn load_employee_and_roster(
     Ok((emp_name, roster))
 }
 
-pub async fn insert_update_from_extraction(
-    pool: &SqlitePool,
+pub async fn insert_update_from_extraction<'e, E>(
+    executor: E,
     employee_id: i64,
     call_id: i64,
     call_date: &str,
     extracted: Option<(&ExtractedUpdate, &str)>,
     fallback_yesterday: Option<&str>,
     fallback_method: &str,
-) -> AppResult<i64> {
+) -> AppResult<i64>
+where
+    E: SqliteExecutor<'e>,
+{
     let (yesterday, status, plan, blockers, deps, uncertain, method) =
         if let Some((u, method)) = extracted {
             (
@@ -133,19 +193,22 @@ pub async fn insert_update_from_extraction(
     .bind(deps)
     .bind(uncertain)
     .bind(method)
-    .execute(pool)
+    .execute(executor)
     .await
     .map_err(map_sqlx_err)?;
 
     Ok(res.last_insert_rowid())
 }
 
-pub async fn mark_call_processed(pool: &SqlitePool, call_id: i64) -> AppResult<()> {
+pub async fn mark_call_processed<'e, E>(executor: E, call_id: i64) -> AppResult<()>
+where
+    E: SqliteExecutor<'e>,
+{
     sqlx::query(
         "UPDATE calls SET processing_status = 'processed', processing_error = NULL WHERE id = ?",
     )
     .bind(call_id)
-    .execute(pool)
+    .execute(executor)
     .await
     .map_err(map_sqlx_err)?;
     Ok(())

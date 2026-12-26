@@ -4,7 +4,10 @@ use standly_domain::{
     EmployeeLastCall, UpdateEmployeeRequest,
 };
 
-use crate::{db::audit_log, map_sqlx_err, rbac};
+use crate::{
+    db::{audit_log, audit_log_tx},
+    map_sqlx_err, rbac,
+};
 
 pub async fn shape_employee(pool: &SqlitePool, emp_id: i64, today: &str) -> AppResult<Employee> {
     let r = sqlx::query("SELECT * FROM employees WHERE id = ?")
@@ -157,11 +160,13 @@ pub async fn edit_employee(
     user.require_permission("team:manage")?;
     let before = shape_employee(pool, emp_id, today).await?;
 
+    let mut tx = pool.begin().await.map_err(map_sqlx_err)?;
+
     if let Some(ref v) = body.name {
         sqlx::query("UPDATE employees SET name = ? WHERE id = ?")
             .bind(v.trim())
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
@@ -169,7 +174,7 @@ pub async fn edit_employee(
         sqlx::query("UPDATE employees SET phone = ? WHERE id = ?")
             .bind(v.trim())
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
@@ -177,7 +182,7 @@ pub async fn edit_employee(
         sqlx::query("UPDATE employees SET role = ? WHERE id = ?")
             .bind(v)
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
@@ -187,13 +192,13 @@ pub async fn edit_employee(
         )
         .bind(if v { 1 } else { 0 })
         .bind(emp_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(map_sqlx_err)?;
         if v != before.consent {
             let id_str = emp_id.to_string();
-            audit_log(
-                pool,
+            audit_log_tx(
+                &mut *tx,
                 &user.name,
                 if v {
                     "consent_granted"
@@ -204,14 +209,14 @@ pub async fn edit_employee(
                 Some(&id_str),
                 None,
             )
-            .await;
+            .await?;
         }
     }
     if let Some(ref v) = body.calling_window_start {
         sqlx::query("UPDATE employees SET calling_window_start = ? WHERE id = ?")
             .bind(v)
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
@@ -219,7 +224,7 @@ pub async fn edit_employee(
         sqlx::query("UPDATE employees SET calling_window_end = ? WHERE id = ?")
             .bind(v)
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
@@ -227,7 +232,7 @@ pub async fn edit_employee(
         sqlx::query("UPDATE employees SET timezone = ? WHERE id = ?")
             .bind(v)
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
@@ -235,7 +240,7 @@ pub async fn edit_employee(
         sqlx::query("UPDATE employees SET language = ? WHERE id = ?")
             .bind(v)
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
@@ -244,10 +249,12 @@ pub async fn edit_employee(
         sqlx::query("UPDATE employees SET skip_date = ? WHERE id = ?")
             .bind(val)
             .bind(emp_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(map_sqlx_err)?;
     }
+
+    tx.commit().await.map_err(map_sqlx_err)?;
 
     shape_employee(pool, emp_id, today).await
 }

@@ -84,7 +84,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(promises::router())
         .merge(reports::router())
         .merge(voice::router())
-        .layer(axum_mw::from_fn(csrf_middleware))
+        .layer(axum_mw::from_fn_with_state(state.clone(), csrf_middleware))
         .layer(axum_mw::from_fn_with_state(
             state.clone(),
             rate_limit_middleware,
