@@ -1,11 +1,12 @@
 use axum::{body::Bytes, extract::State, http::HeaderMap, routing::post, Json, Router};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
-use sqlx::Row;
+use standly_domain::{AppError, ExtractRequest, WebhookResultResponse};
+use std::collections::HashMap;
 use subtle::ConstantTimeEq;
 
 use crate::connectors::builtins::sign_hmac;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::middleware::extract_client_ip;
 use crate::seed::redact_pii;
 use crate::state::AppState;
@@ -60,11 +61,9 @@ async fn bolna_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Json<WebhookResultResponse>> {
     if !verify_webhook_auth(&state, &headers, &body) {
-        return Err(AppError::Unauthorized(
-            "invalid or missing webhook credentials".into(),
-        ));
+        return Err(AppError::Unauthorized("invalid or missing webhook credentials".into()).into());
     }
 
     let payload: Value = serde_json::from_slice(&body)
@@ -99,55 +98,45 @@ async fn bolna_webhook(
             hex::encode(h.finalize())
         });
 
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO webhook_events (event_id, execution_id, provider_status) VALUES (?, ?, ?)",
+    let inserted = standly_storage::webhooks::record_webhook_event(
+        &state.pool,
+        &event_key,
+        execution_id.as_deref(),
+        &raw_status,
     )
-    .bind(&event_key)
-    .bind(&execution_id)
-    .bind(&raw_status)
-    .execute(&state.pool)
     .await?;
-
-    if inserted.rows_affected() == 0 {
-        return Ok(Json(json!({ "result": "duplicate" })));
+    if !inserted {
+        return Ok(Json(WebhookResultResponse {
+            result: "duplicate".into(),
+        }));
     }
 
     let Some(ref exec_id) = execution_id else {
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'unknown_call' WHERE event_id = ?")
-            .bind(&event_key)
-            .execute(&state.pool)
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "unknown_call")
             .await;
-        return Ok(Json(json!({ "result": "unknown_call" })));
+        return Ok(Json(WebhookResultResponse {
+            result: "unknown_call".into(),
+        }));
     };
 
-    let call =
-        sqlx::query("SELECT id, employee_id, call_date, status FROM calls WHERE execution_id = ?")
-            .bind(exec_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some(call) = call else {
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'unknown_call' WHERE event_id = ?")
-            .bind(&event_key)
-            .execute(&state.pool)
+    let Some(call) =
+        standly_storage::webhooks::find_call_by_execution_id(&state.pool, exec_id).await?
+    else {
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "unknown_call")
             .await;
-        return Ok(Json(json!({ "result": "unknown_call" })));
+        return Ok(Json(WebhookResultResponse {
+            result: "unknown_call".into(),
+        }));
     };
 
-    let call_id: i64 = call.get("id");
-    let employee_id: i64 = call.get("employee_id");
-    let call_date: String = call
-        .get::<Option<String>, _>("call_date")
-        .unwrap_or_else(|| state.config.today_ist());
-    let current_status: String = call.get("status");
-
-    if crate::routes::calls::is_terminal_call_status(&current_status) {
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'ignored' WHERE event_id = ?")
-            .bind(&event_key)
-            .execute(&state.pool)
-            .await;
-        return Ok(Json(json!({ "result": "ignored" })));
+    if standly_storage::calls::is_terminal_call_status(&call.status) {
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "ignored").await;
+        return Ok(Json(WebhookResultResponse {
+            result: "ignored".into(),
+        }));
     }
 
+    let call_date = call.call_date.unwrap_or_else(|| state.config.today_ist());
     let mapped_status = match raw_status.as_str() {
         "call-disconnected" => "disconnected",
         "in-progress" => "in_progress",
@@ -164,118 +153,63 @@ async fn bolna_webhook(
         .and_then(|v| v.as_str());
     let redacted = raw_transcript.map(redact_pii);
 
-    sqlx::query(
-        "UPDATE calls SET status = ?, provider_status = ?, transcript = COALESCE(?, transcript), updated_at = datetime('now') WHERE id = ?",
+    standly_storage::webhooks::update_call_status(
+        &state.pool,
+        call.id,
+        mapped_status,
+        &raw_status,
+        redacted.as_deref(),
     )
-    .bind(mapped_status)
-    .bind(&raw_status)
-    .bind(&redacted)
-    .bind(call_id)
-    .execute(&state.pool)
     .await?;
 
     if mapped_status != "completed" || redacted.as_deref().unwrap_or("").trim().is_empty() {
-        if crate::routes::calls::is_terminal_call_status(mapped_status)
+        if standly_storage::calls::is_terminal_call_status(mapped_status)
             && mapped_status != "completed"
         {
-            let _ = sqlx::query("UPDATE calls SET processing_status = 'no_update' WHERE id = ?")
-                .bind(call_id)
-                .execute(&state.pool)
-                .await;
+            let _ = standly_storage::webhooks::mark_call_no_update(&state.pool, call.id).await;
         }
-        let _ = sqlx::query("UPDATE webhook_events SET result = 'ignored' WHERE event_id = ?")
-            .bind(&event_key)
-            .execute(&state.pool)
-            .await;
-        return Ok(Json(json!({ "result": "ignored" })));
+        standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "ignored").await;
+        return Ok(Json(WebhookResultResponse {
+            result: "ignored".into(),
+        }));
     }
 
-    let emp_name: String = sqlx::query_scalar("SELECT name FROM employees WHERE id = ?")
-        .bind(employee_id)
-        .fetch_one(&state.pool)
-        .await?;
-    let roster: Vec<String> = sqlx::query_scalar("SELECT name FROM employees")
-        .fetch_all(&state.pool)
-        .await?;
+    let (emp_name, roster) =
+        standly_storage::webhooks::load_employee_and_roster(&state.pool, call.employee_id).await?;
+    let extracted_data: Option<HashMap<String, Value>> = data
+        .get("extracted_data")
+        .and_then(|v| v.as_object())
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
 
-    // Delegate structured extraction to Python AI service; fallback to storing redacted text if AI service is unavailable.
     let extracted = state
         .ai
-        .extract_standup(json!({
-            "transcript": redacted.as_deref().unwrap_or(""),
-            "employee_name": emp_name,
-            "known_names": roster,
-            "extracted_data": data.get("extracted_data"),
-            "today": call_date,
-        }))
+        .extract_standup(&ExtractRequest {
+            transcript: redacted.as_deref().unwrap_or("").to_string(),
+            employee_name: emp_name,
+            known_names: roster,
+            roster: None,
+            aliases: None,
+            extracted_data,
+            today: Some(call_date.clone()),
+        })
         .await
         .ok();
 
-    let (yesterday, status, plan, blockers, deps, uncertain, method) =
-        if let Some(ext_resp) = extracted {
-            let u = ext_resp.get("update").cloned().unwrap_or_else(|| json!({}));
-            (
-                u.get("yesterday_update")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                u.get("previous_commitment_status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown")
-                    .to_string(),
-                u.get("today_plan")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                serde_json::to_string(u.get("blockers").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(u.get("uncertain_dependencies").unwrap_or(&json!([])))
-                    .unwrap_or_else(|_| "[]".into()),
-                ext_resp
-                    .get("method")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("ai-service")
-                    .to_string(),
-            )
-        } else {
-            (
-                redacted.clone(),
-                "unknown".to_string(),
-                None,
-                "[]".to_string(),
-                "[]".to_string(),
-                "[]".to_string(),
-                "fallback".to_string(),
-            )
-        };
-
-    sqlx::query(
-        "INSERT INTO updates (employee_id, call_id, update_date, yesterday_update, previous_commitment_status, today_plan, blockers, dependencies, uncertain_dependencies, extraction_method)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    standly_storage::webhooks::insert_update_from_extraction(
+        &state.pool,
+        call.employee_id,
+        call.id,
+        &call_date,
+        extracted.as_ref().map(|e| (&e.update, e.method.as_str())),
+        redacted.as_deref(),
+        "fallback",
     )
-    .bind(employee_id)
-    .bind(call_id)
-    .bind(&call_date)
-    .bind(yesterday)
-    .bind(status)
-    .bind(plan)
-    .bind(blockers)
-    .bind(deps)
-    .bind(uncertain)
-    .bind(method)
-    .execute(&state.pool)
     .await?;
 
-    sqlx::query(
-        "UPDATE calls SET processing_status = 'processed', processing_error = NULL WHERE id = ?",
-    )
-    .bind(call_id)
-    .execute(&state.pool)
-    .await?;
-    sqlx::query("UPDATE webhook_events SET result = 'processed' WHERE event_id = ?")
-        .bind(&event_key)
-        .execute(&state.pool)
-        .await?;
+    standly_storage::webhooks::mark_call_processed(&state.pool, call.id).await?;
+    standly_storage::webhooks::set_webhook_result(&state.pool, &event_key, "processed").await;
 
-    Ok(Json(json!({ "result": "processed" })))
+    Ok(Json(WebhookResultResponse {
+        result: "processed".into(),
+    }))
 }

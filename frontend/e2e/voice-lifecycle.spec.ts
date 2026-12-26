@@ -20,8 +20,8 @@ test.describe("Voice meter decoupling and speech/query lifecycles", () => {
     await page.goto("/ask?previewState=listening");
     const deck = page.locator("aside.deck-card");
     await expect(deck).toHaveAttribute("data-state", "listening");
-    await expect(deck.locator(".deck-status")).toContainText("Listening");
-    await expect(deck.locator(".deck-level")).toContainText("58%");
+    await expect(deck.locator(".deck-status")).toHaveText("Listening");
+    await expect(deck.locator(".deck-level")).toContainText("· 58%");
   });
 
   test("60 Hz meter capture updates VoiceDeck without re-rendering AgentStage or re-binding keydown", async ({
