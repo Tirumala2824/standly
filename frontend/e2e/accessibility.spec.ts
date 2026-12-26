@@ -1034,3 +1034,73 @@ test.describe("table semantics and heading hierarchy", () => {
   });
 });
 
+test.describe("ActivityHeatmap accessibility", () => {
+  test.beforeEach(async ({ page }) => {
+    await signInAs(page, "Vikramaditya Bose");
+  });
+
+  for (const path of ["/", "/calls"]) {
+    test(`24x7 heatmap is keyboard navigable, announces sources, and passes axe on ${path}`, async ({ page }) => {
+      await page.goto(path);
+
+      const heatmap = page.getByTestId("activity-heatmap");
+      await expect(heatmap).toBeVisible();
+
+      // Verify 7x24 matrix (168 cells)
+      const cells = heatmap.locator('[role="gridcell"] button');
+      await expect(cells).toHaveCount(168);
+
+      // Metric tabs and range toggles work with proper ARIA state
+      const blockersTab = heatmap.getByRole("tab", { name: "Blockers" });
+      await blockersTab.click();
+      await expect(blockersTab).toHaveAttribute("aria-selected", "true");
+
+      const windowsTab = heatmap.getByRole("tab", { name: "Calling windows" });
+      await windowsTab.click();
+      await expect(windowsTab).toHaveAttribute("aria-selected", "true");
+
+      const callsTab = heatmap.getByRole("tab", { name: "Calls" });
+      await callsTab.click();
+      await expect(callsTab).toHaveAttribute("aria-selected", "true");
+
+      const todayBtn = heatmap.getByRole("button", { name: "Today" });
+      await todayBtn.click();
+      await expect(todayBtn).toHaveAttribute("aria-pressed", "true");
+
+      const weekBtn = heatmap.getByRole("button", { name: "Week" });
+      await weekBtn.click();
+      await expect(weekBtn).toHaveAttribute("aria-pressed", "true");
+
+      // Keyboard navigation across grid cells opens tooltip with day, hour, count, and source info
+      const rovingCell = heatmap.locator('[role="gridcell"] button[tabindex="0"]');
+      await rovingCell.focus();
+      await expect(rovingCell).toBeFocused();
+      const firstLabel = await rovingCell.getAttribute("aria-label");
+      expect(firstLabel).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{2}:00 IST · \d+ call/);
+
+      const tooltip = heatmap.getByRole("tooltip");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText(/live|simulated|seeded/);
+
+      await page.keyboard.press("ArrowRight");
+      const nextFocused = heatmap.locator('[role="gridcell"] button:focus');
+      await expect(nextFocused).toBeVisible();
+      const nextLabel = await nextFocused.getAttribute("aria-label");
+      expect(nextLabel).not.toBe(firstLabel);
+
+      // Guardrail: zero performance scoring, ranking, or sentiment wording
+      const text = (await heatmap.textContent()) ?? "";
+      expect(text.toLowerCase()).not.toMatch(/performance score|ranking|sentiment|leaderboard/);
+
+      // Clean WCAG 2.2 AA axe scan on the heatmap region
+      const result = await new AxeBuilder({ page })
+        .include('[data-testid="activity-heatmap"]')
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .analyze();
+      const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+    });
+  }
+});
+
+
