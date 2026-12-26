@@ -9,6 +9,7 @@ from . import people
 from .extraction import _subject
 
 WINDOW_DAYS = 3
+EdgesResult = tuple[dict[tuple[int, int], list[dict[str, Any]]], dict[tuple[int, str], dict[str, Any]]]
 
 
 def _latest_in_window(updates: list[dict[str, Any]], as_of: str, window_days: int) -> dict[int, dict[str, Any]]:
@@ -33,7 +34,7 @@ def edges(
     as_of: str | None = None,
     window_days: int = WINDOW_DAYS,
     aliases: list[tuple[str, int, int | None]] | None = None,
-) -> tuple[dict[tuple[int, int], list[dict[str, Any]]], dict[tuple[int, str], dict[str, Any]]]:
+) -> EdgesResult:
     if not updates:
         return {}, {}
     as_of = as_of or max(u["update_date"] for u in updates)
@@ -74,8 +75,11 @@ def detect(
     as_of: str | None = None,
     window_days: int = WINDOW_DAYS,
     aliases: list[tuple[str, int, int | None]] | None = None,
+    precomputed_edges: EdgesResult | None = None,
 ) -> list[dict[str, Any]]:
-    resolved, ambiguous = edges(updates, names, as_of, window_days, aliases)
+    resolved, ambiguous = (
+        precomputed_edges if precomputed_edges is not None else edges(updates, names, as_of, window_days, aliases)
+    )
     results: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
     for (a, b), forward in resolved.items():
@@ -154,8 +158,11 @@ def graph(
     as_of: str,
     window_days: int = WINDOW_DAYS,
     aliases: list[tuple[str, int, int | None]] | None = None,
+    precomputed_edges: EdgesResult | None = None,
 ) -> dict[str, Any]:
-    resolved, _ = edges(updates, names, as_of, window_days, aliases)
+    resolved, _ = (
+        precomputed_edges if precomputed_edges is not None else edges(updates, names, as_of, window_days, aliases)
+    )
     node_ids = sorted({i for pair in resolved for i in pair})
     out_edges = []
     for (a, b), evidence in sorted(resolved.items()):
