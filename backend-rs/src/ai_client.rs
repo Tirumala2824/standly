@@ -1,8 +1,11 @@
 use reqwest::Client;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+use standly_domain::{
+    AppError, AppResult, ExtractRequest, ExtractResponse, SkillExecuteRequest,
+    SkillExecuteResponse, SkillMetadata,
+};
 use std::time::Duration;
-
-use crate::error::{AppError, AppResult};
 
 pub const INTERNAL_TOKEN_HEADER: &str = "X-Standly-Internal-Token";
 
@@ -40,7 +43,7 @@ impl AiServiceClient {
         }
     }
 
-    pub async fn list_skills(&self) -> AppResult<Value> {
+    pub async fn list_skills(&self) -> AppResult<Vec<SkillMetadata>> {
         let url = format!("{}/internal/skills", self.base_url);
         let resp = self
             .http
@@ -52,7 +55,7 @@ impl AiServiceClient {
         self.decode_response(resp).await
     }
 
-    pub async fn describe_skill(&self, skill_id: &str) -> AppResult<Value> {
+    pub async fn describe_skill(&self, skill_id: &str) -> AppResult<SkillMetadata> {
         let url = format!("{}/internal/skills/{skill_id}", self.base_url);
         let resp = self
             .http
@@ -67,29 +70,27 @@ impl AiServiceClient {
     pub async fn execute_skill(
         &self,
         skill_id: &str,
-        input: Value,
-        config: Option<Value>,
-    ) -> AppResult<Value> {
+        request: &SkillExecuteRequest,
+    ) -> AppResult<SkillExecuteResponse> {
         let url = format!("{}/internal/skills/{skill_id}/execute", self.base_url);
-        let body = serde_json::json!({ "input": input, "config": config });
         let resp = self
             .http
             .post(&url)
             .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(&body)
+            .json(request)
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
         self.decode_response(resp).await
     }
 
-    pub async fn extract_standup(&self, payload: Value) -> AppResult<Value> {
+    pub async fn extract_standup(&self, request: &ExtractRequest) -> AppResult<ExtractResponse> {
         let url = format!("{}/internal/intelligence/extract", self.base_url);
         let resp = self
             .http
             .post(&url)
             .header(INTERNAL_TOKEN_HEADER, &self.internal_token)
-            .json(&payload)
+            .json(request)
             .send()
             .await
             .map_err(|e| AppError::BadGateway(format!("AI service unreachable: {e}")))?;
@@ -133,24 +134,29 @@ impl AiServiceClient {
             })?;
             return Ok((status.as_u16(), out_sid, Some(body)));
         }
-        let err = self.decode_response(resp).await?;
+        let err: Value = self.decode_response(resp).await?;
         Ok((status.as_u16(), out_sid, Some(err)))
     }
 
-    async fn decode_response(&self, resp: reqwest::Response) -> AppResult<Value> {
+    async fn decode_response<T: DeserializeOwned>(&self, resp: reqwest::Response) -> AppResult<T> {
         let status = resp.status();
-        let body: Value = resp
-            .json()
+        let bytes = resp
+            .bytes()
             .await
-            .unwrap_or_else(|_| serde_json::json!({"detail": "invalid response from AI service"}));
+            .map_err(|e| AppError::BadGateway(format!("invalid response from AI service: {e}")))?;
         if status.is_success() {
-            return Ok(body);
+            return serde_json::from_slice::<T>(&bytes).map_err(|e| {
+                AppError::BadGateway(format!("failed to decode AI service response: {e}"))
+            });
         }
-        let detail = body
-            .get("detail")
-            .and_then(|v| v.as_str())
-            .unwrap_or("AI service error")
-            .to_string();
+        let detail = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| {
+                v.get("detail")
+                    .and_then(|d| d.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| "AI service error".to_string());
         match status.as_u16() {
             404 => Err(AppError::NotFound(detail)),
             422 => Err(AppError::Unprocessable(detail)),

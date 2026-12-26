@@ -6,6 +6,7 @@ pub mod db;
 pub mod error;
 pub mod mcp;
 pub mod middleware;
+pub mod openapi;
 pub mod routes;
 pub mod seed;
 pub mod state;
