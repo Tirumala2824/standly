@@ -1,49 +1,89 @@
 use serde_json::Value;
-use sqlx::{Row, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
 use standly_domain::{
-    Action, ActionDecisionRequest, ActionDecisionResponse, ActionKind, ActionState, AppError,
-    AppResult, AuthUser,
+    Action, ActionCounts, ActionDecisionRequest, ActionDecisionResponse, ActionKind, ActionState,
+    AppError, AppResult, AuthUser,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{map_sqlx_err, rbac};
 
 const LEAD_PERM: &str = "commitments:verify";
+
+#[derive(Debug, Default, Clone)]
+pub struct ActionListFilter<'a> {
+    pub state: Option<&'a str>,
+    pub exclude_state: Option<&'a str>,
+    pub limit: Option<usize>,
+}
+
+fn push_action_rbac_filter(qb: &mut QueryBuilder<'_, Sqlite>, allowed_ids: &HashSet<i64>) {
+    if allowed_ids.is_empty() {
+        qb.push(" AND a.target_employee_id IS NULL");
+    } else {
+        qb.push(" AND (a.target_employee_id IS NULL OR a.target_employee_id IN (");
+        let mut separated = qb.separated(", ");
+        for id in allowed_ids {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated("))");
+    }
+}
 
 pub async fn list_actions(
     pool: &SqlitePool,
     user: &AuthUser,
     state_filter: Option<&str>,
 ) -> AppResult<Vec<Action>> {
+    list_actions_filtered(
+        pool,
+        user,
+        &ActionListFilter {
+            state: state_filter,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub async fn list_actions_filtered(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    filter: &ActionListFilter<'_>,
+) -> AppResult<Vec<Action>> {
+    if filter.limit == Some(0) {
+        return Ok(Vec::new());
+    }
     let dir = rbac::build_directory(pool, user).await?;
-    let rows = if let Some(st) = state_filter {
-        sqlx::query(
-            "SELECT a.*, e.name AS target_name
-             FROM actions a LEFT JOIN employees e ON e.id = a.target_employee_id
-             WHERE a.state = ? ORDER BY a.id DESC",
-        )
-        .bind(st)
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?
-    } else {
-        sqlx::query(
-            "SELECT a.*, e.name AS target_name
-             FROM actions a LEFT JOIN employees e ON e.id = a.target_employee_id
-             ORDER BY a.id DESC",
-        )
-        .fetch_all(pool)
-        .await
-        .map_err(map_sqlx_err)?
-    };
+    let mut qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
+        "SELECT a.*, e.name AS target_name
+         FROM actions a LEFT JOIN employees e ON e.id = a.target_employee_id
+         WHERE 1=1",
+    );
+
+    push_action_rbac_filter(&mut qb, &dir.allowed_backend_ids);
+
+    if let Some(st) = filter.state.map(str::trim).filter(|s| !s.is_empty()) {
+        qb.push(" AND a.state = ").push_bind(st.to_string());
+    }
+    if let Some(ex) = filter
+        .exclude_state
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        qb.push(" AND a.state != ").push_bind(ex.to_string());
+    }
+
+    qb.push(" ORDER BY a.id DESC");
+
+    if let Some(limit) = filter.limit {
+        qb.push(" LIMIT ").push_bind(limit as i64);
+    }
+
+    let rows = qb.build().fetch_all(pool).await.map_err(map_sqlx_err)?;
 
     Ok(rows
         .into_iter()
-        .filter(|r| {
-            let tid: Option<i64> = r.get("target_employee_id");
-            tid.map(|id| dir.allowed_backend_ids.contains(&id))
-                .unwrap_or(true)
-        })
         .map(|r| {
             let p: String = r.get("payload");
             let kind_s: String = r.get("kind");
@@ -81,6 +121,24 @@ pub async fn list_actions(
             }
         })
         .collect())
+}
+
+pub async fn action_counts(pool: &SqlitePool, user: &AuthUser) -> AppResult<ActionCounts> {
+    let dir = rbac::build_directory(pool, user).await?;
+    let mut qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
+        "SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN a.state = 'proposed' THEN 1 ELSE 0 END), 0) AS proposed,
+                COALESCE(SUM(CASE WHEN a.state != 'proposed' THEN 1 ELSE 0 END), 0) AS decided
+         FROM actions a
+         WHERE 1=1",
+    );
+    push_action_rbac_filter(&mut qb, &dir.allowed_backend_ids);
+    let row = qb.build().fetch_one(pool).await.map_err(map_sqlx_err)?;
+    Ok(ActionCounts {
+        all: row.get("total"),
+        proposed: row.get("proposed"),
+        decided: row.get("decided"),
+    })
 }
 
 pub async fn decide_action(

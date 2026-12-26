@@ -170,7 +170,7 @@ export function extractTopBlockerTerms(dayUpdates: UpdateRow[], limit = 3): stri
 export function buildSuggestedPrompts(
   report: DailyReport,
   dayUpdates: UpdateRow[],
-  commitments: Commitment[]
+  hasOpenCommitments: boolean
 ): string[] {
   const prompts: string[] = [];
   const terms = extractTopBlockerTerms(dayUpdates, 2);
@@ -186,7 +186,7 @@ export function buildSuggestedPrompts(
   if (terms[1]) {
     prompts.push(`${terms[1]} blockers`);
   }
-  if (commitments.some((c) => c.effective_status === "delayed" || c.effective_status === "open")) {
+  if (hasOpenCommitments) {
     prompts.push(`open commitments`);
   }
   return Array.from(new Set(prompts)).slice(0, 4);

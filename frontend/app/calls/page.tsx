@@ -15,7 +15,7 @@ import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { SOURCE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext } from "@/lib/server";
-import type { CallRecord, Employee } from "@/lib/types";
+import type { CallCounts, CallRecord, Employee } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -36,15 +36,18 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
     return <AccessRestricted roleLabel={session.roleLabel} missingPermission="calls:read_all | calls:read_own" resource="Calls" />;
   }
   const { status } = await getAppContext(cookieHeader);
-  const [calls, employees] = await Promise.all([
-    getJSON<CallRecord[]>("/api/calls", cookieHeader),
+  const source = (SOURCES as readonly string[]).includes(sp.source ?? "") ? (sp.source as (typeof SOURCES)[number]) : "all";
+  const statusFilter = sp.status?.trim() || "";
+  const tableParams = new URLSearchParams({ limit: "120" });
+  if (source !== "all") tableParams.set("source", source);
+  if (statusFilter) tableParams.set("status", statusFilter);
+
+  const [shown, attention, counts, employees] = await Promise.all([
+    getJSON<CallRecord[]>(`/api/calls?${tableParams.toString()}`, cookieHeader),
+    getJSON<CallRecord[]>("/api/calls?attention_only=true&limit=10", cookieHeader),
+    getJSON<CallCounts>("/api/calls/counts", cookieHeader),
     getJSONOr<Employee[]>("/api/employees", cookieHeader, []),
   ]);
-  const source = (SOURCES as readonly string[]).includes(sp.source ?? "") ? sp.source! : "all";
-  const shown = calls.filter((c) => (source === "all" || c.source === source) && (!sp.status || c.status === sp.status));
-  const bySource = new Map<string, number>();
-  for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
-  const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
   const canCall = hasPermission(session.permissions, "calls:initiate");
 
   return (
@@ -72,7 +75,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               id: s,
               href: `/calls?source=${s}`,
               label: s === "all" ? "All" : SOURCE_LABEL[s],
-              count: s === "all" ? calls.length : bySource.get(s) ?? 0,
+              count: counts[s],
               active: s === source,
             }))}
           />
@@ -94,7 +97,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                   { label: "Actions" },
                 ]}
               >
-                {shown.slice(0, 120).map((c) => {
+                {shown.map((c) => {
                   const isOwnCall = c.employee_name.toLowerCase() === session.name.toLowerCase();
                   const canCancel = !TERMINAL_STATUSES.has(c.status) && (canCall || isOwnCall);
                   const showFallback = !c.update_id && FALLBACK_STATUSES.has(c.status);
@@ -157,13 +160,13 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           <section className="panel">
             <div className="panel-head">
               <h2>Needs a look</h2>
-              <span className="count">{attention.length}</span>
+              <span className="count">{counts.attention}</span>
             </div>
             {attention.length === 0 ? (
               <div className="empty-box">No pending, failed or retryable calls.</div>
             ) : (
               <ul className="side-list">
-                {attention.slice(0, 10).map((c) => (
+                {attention.map((c) => (
                   <li key={c.id}>
                     <ActionLink href={`/calls/${c.id}`} variant="meta" className="side-title" selfDescribing>
                       #{c.id} · {c.employee_name}

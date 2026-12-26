@@ -5,8 +5,8 @@ use axum::{
 };
 use serde::Deserialize;
 use standly_domain::{
-    Commitment, CommitmentEvent, CommitmentStatusRequest, CommitmentStatusResponse,
-    CommitmentVerifiedResponse,
+    Commitment, CommitmentCounts, CommitmentEvent, CommitmentStatusRequest,
+    CommitmentStatusResponse, CommitmentVerifiedResponse,
 };
 
 use crate::auth::rbac::ApiAuthUser;
@@ -16,6 +16,7 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/commitments", get(list_commitments))
+        .route("/api/commitments/counts", get(commitment_counts))
         .route(
             "/api/commitments/:commitment_id/events",
             get(commitment_events),
@@ -36,6 +37,36 @@ struct CommitmentsQuery {
     employee_id: Option<i64>,
     #[serde(default)]
     include_events: bool,
+    view: Option<String>,
+    q: Option<String>,
+    employee_names: Option<String>,
+    done_on: Option<String>,
+    #[serde(default)]
+    blocked_only: bool,
+    status: Option<String>,
+    sort: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitmentCountsQuery {
+    as_of: Option<String>,
+    q: Option<String>,
+    view: Option<String>,
+}
+
+fn parse_csv(raw: Option<&str>) -> Option<Vec<String>> {
+    let vals: Vec<String> = raw?
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if vals.is_empty() {
+        None
+    } else {
+        Some(vals)
+    }
 }
 
 async fn list_commitments(
@@ -44,15 +75,46 @@ async fn list_commitments(
     Query(q): Query<CommitmentsQuery>,
 ) -> AppResult<Json<Vec<Commitment>>> {
     let as_of = q.as_of.unwrap_or_else(|| state.config.today_ist());
-    let rows = standly_storage::commitments::list_commitments(
+    let employee_names = parse_csv(q.employee_names.as_deref());
+    let statuses = parse_csv(q.status.as_deref())
+        .map(|v| v.into_iter().map(|s| s.to_lowercase()).collect::<Vec<_>>());
+    let filter = standly_storage::commitments::CommitmentListFilter {
+        employee_id: q.employee_id,
+        view: q.view.as_deref(),
+        q: q.q.as_deref(),
+        employee_names: employee_names.as_deref(),
+        done_on: q.done_on.as_deref(),
+        blocked_only: q.blocked_only,
+        statuses: statuses.as_deref(),
+        sort: q.sort.as_deref(),
+        limit: q.limit,
+    };
+    let rows = standly_storage::commitments::list_commitments_filtered(
         &state.pool,
         &user,
         &as_of,
-        q.employee_id,
+        &filter,
         q.include_events,
     )
     .await?;
     Ok(Json(rows))
+}
+
+async fn commitment_counts(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Query(q): Query<CommitmentCountsQuery>,
+) -> AppResult<Json<CommitmentCounts>> {
+    let as_of = q.as_of.unwrap_or_else(|| state.config.today_ist());
+    let counts = standly_storage::commitments::commitment_counts(
+        &state.pool,
+        &user,
+        &as_of,
+        q.q.as_deref(),
+        q.view.as_deref(),
+    )
+    .await?;
+    Ok(Json(counts))
 }
 
 async fn commitment_events(

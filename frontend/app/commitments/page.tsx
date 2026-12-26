@@ -8,7 +8,7 @@ import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatLabel, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate } from "@/lib/server";
-import type { Commitment } from "@/lib/types";
+import type { Commitment, CommitmentCounts } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -31,22 +31,30 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
   const { session, cookieHeader } = await requireSession("/commitments");
   const { status, today } = await getAppContext(cookieHeader);
   const date = isIsoDate(sp.date) ? sp.date : today;
-  const view = (VIEWS as readonly string[]).includes(sp.view ?? "") ? sp.view : "active";
-  const q = (sp.q ?? "").trim().toLowerCase();
+  const view = (VIEWS as readonly string[]).includes(sp.view ?? "") ? (sp.view as (typeof VIEWS)[number]) : "active";
+  const q = (sp.q ?? "").trim();
   const canAct = hasPermission(session.permissions, "commitments:verify");
 
-  const all = await getJSON<Commitment[]>(`/api/commitments?as_of=${date}&include_events=true`, cookieHeader);
-  const filtered = all
-    .filter((c) =>
-      view === "all" ? true : view === "awaiting" ? c.reported_done && !c.verified : c.effective_status !== "reported_done",
-    )
-    .filter((c) => !q || `${c.employee_name} ${c.description}`.toLowerCase().includes(q))
-    .sort((a, b) => (b.events?.length ?? 0) - (a.events?.length ?? 0) || a.employee_name.localeCompare(b.employee_name));
-  const counts = {
-    active: all.filter((c) => c.effective_status !== "reported_done").length,
-    awaiting: all.filter((c) => c.reported_done && !c.verified).length,
-    all: all.length,
-  };
+  const listParams = new URLSearchParams({
+    as_of: date,
+    view,
+    include_events: "true",
+    sort: "events_desc",
+    limit: "80",
+  });
+  if (q) listParams.set("q", q);
+
+  const countParams = new URLSearchParams({ as_of: date });
+  if (q) {
+    countParams.set("q", q);
+    countParams.set("view", view);
+  }
+
+  const [filtered, counts] = await Promise.all([
+    getJSON<Commitment[]>(`/api/commitments?${listParams.toString()}`, cookieHeader),
+    getJSON<CommitmentCounts>(`/api/commitments/counts?${countParams.toString()}`, cookieHeader),
+  ]);
+  const totalMatching = q ? (counts.matching ?? filtered.length) : counts[view];
 
   return (
     <>
@@ -83,7 +91,7 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
         {filtered.length === 0 ? (
           <div className="empty-box">No commitments in this view.</div>
         ) : (
-          filtered.slice(0, 80).map((c) => (
+          filtered.map((c) => (
             <div key={c.id} className="commit-row">
               <div>
                 <div className="cell-name">{c.employee_name}</div>
@@ -110,7 +118,7 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
             </div>
           ))
         )}
-        {filtered.length > 80 ? <p className="explain">Showing 80 of {filtered.length}. Search to narrow down.</p> : null}
+        {totalMatching > 80 ? <p className="explain">Showing 80 of {totalMatching}. Search to narrow down.</p> : null}
       </section>
     </>
   );

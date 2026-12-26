@@ -22,7 +22,6 @@ import { errorText, postJSON } from "@/lib/api";
 import type {
   AgentReply,
   AgentState,
-  Commitment,
   DailyReport,
   Employee,
   Insight,
@@ -119,7 +118,7 @@ type Props = {
   employees: Employee[];
   totalUpdatesCount: number;
   dayUpdates: UpdateRow[];
-  commitments: Commitment[];
+  hasOpenCommitments: boolean;
   previewState?: AgentState;
 };
 
@@ -135,7 +134,7 @@ export default function AgentStage({
   employees,
   totalUpdatesCount,
   dayUpdates,
-  commitments,
+  hasOpenCommitments,
   previewState,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -148,8 +147,8 @@ export default function AgentStage({
   const dedupedInsights = useMemo(() => uniqueInsights(report.insights), [report.insights]);
   const empMeta = useMemo(() => buildEmployeeMeta(employees), [employees]);
   const suggestedPrompts = useMemo(
-    () => buildSuggestedPrompts(report, dayUpdates, commitments),
-    [commitments, dayUpdates, report]
+    () => buildSuggestedPrompts(report, dayUpdates, hasOpenCommitments),
+    [hasOpenCommitments, dayUpdates, report]
   );
   const dynamicPlaceholder = useMemo(() => {
     const terms = extractTopBlockerTerms(dayUpdates, 1);

@@ -24,17 +24,16 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
   const yesterday = shiftDate(date, -1);
   const tq = team ? `&team=${encodeURIComponent(team)}` : "";
 
-  const [r, prev, commitments] = await Promise.all([
+  const [r, prev, doneToday, blocked] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?date=${date}${tq}`, cookieHeader),
     getJSONOr<DailyReport | null>(`/api/reports/daily?date=${yesterday}${tq}`, cookieHeader, null),
-    getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}&include_events=true`, cookieHeader, []),
+    getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}&done_on=${date}`, cookieHeader, []),
+    getJSONOr<Commitment[]>(`/api/commitments?as_of=${date}&blocked_only=true&limit=15`, cookieHeader, []),
   ]);
   const s = r.summary;
   const prevIds = new Set((prev?.insights ?? []).map((i) => i.id));
   const fresh = r.insights.filter((i) => !prevIds.has(i.id));
   const cleared = (prev?.insights ?? []).filter((i) => !r.insights.some((x) => x.id === i.id));
-  const doneToday = commitments.filter((c) => c.events?.some((e) => e.day === date && e.status === "reported_done"));
-  const blocked = commitments.filter((c) => c.effective_status !== "reported_done" && c.blocker);
   const conflicts = r.insights.filter((i) => i.kind === "circular_dependency");
   const top = r.insights.filter((i) => i.needs_review).slice(0, 6);
 
@@ -111,7 +110,7 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
         <h2>Blocked work</h2>
         {blocked.length === 0 ? <p className="cell-muted">No open commitment carries a blocker.</p> : (
           <ul>
-            {blocked.slice(0, 15).map((c) => (
+            {blocked.map((c) => (
               <li key={c.id}>{c.employee_name}: {c.description} <span className="cell-muted">— “{c.blocker}”</span></li>
             ))}
           </ul>

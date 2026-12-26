@@ -193,6 +193,28 @@
           }
         }
       },
+      "ActionCounts": {
+        "type": "object",
+        "required": [
+          "all",
+          "proposed",
+          "decided"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "proposed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "decided": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ActionDecisionRequest": {
         "type": "object",
         "required": [
@@ -549,6 +571,38 @@
           },
           "created_at": {
             "type": "string"
+          }
+        }
+      },
+      "CallCounts": {
+        "type": "object",
+        "required": [
+          "all",
+          "live",
+          "simulated",
+          "seed",
+          "attention"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "live": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "simulated": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "attention": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -1062,6 +1116,35 @@
             "items": {
               "$ref": "#/components/schemas/CommitmentEvent"
             }
+          }
+        }
+      },
+      "CommitmentCounts": {
+        "type": "object",
+        "required": [
+          "active",
+          "awaiting",
+          "all"
+        ],
+        "properties": {
+          "active": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "awaiting": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "matching": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },

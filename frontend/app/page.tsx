@@ -13,7 +13,7 @@ import { requireSession } from "@/lib/auth";
 import { formatDayMonth, formatShortDate } from "@/lib/brief";
 import { hasPermission } from "@/lib/rbac";
 import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
-import type { Action, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
+import type { Action, ActionCounts, DailyReport, DependencyGraphData, Employee, MetaSummary, TimelineEvent } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -35,9 +35,10 @@ export default async function DashboardPage({ searchParams }: Props) {
   const team = sp.team?.trim() || "";
   const q = `date=${encodeURIComponent(date)}${team ? `&team=${encodeURIComponent(team)}` : ""}`;
 
-  const [report, actions, graph, timeline, meta, employees] = await Promise.all([
+  const [report, proposed, actionCounts, graph, timeline, meta, employees] = await Promise.all([
     getJSON<DailyReport>(`/api/reports/daily?${q}`, cookieHeader),
-    getJSONOr<Action[]>("/api/actions", cookieHeader, []),
+    getJSONOr<Action[]>("/api/actions?state=proposed&limit=4", cookieHeader, []),
+    getJSONOr<ActionCounts>("/api/actions/counts", cookieHeader, { all: 0, proposed: 0, decided: 0 }),
     getJSONOr<DependencyGraphData>(`/api/dependencies/graph?as_of=${date}`, cookieHeader, { as_of: date, nodes: [], edges: [], promises: [] }),
     getJSONOr<TimelineEvent[]>(`/api/timeline?date=${date}`, cookieHeader, []),
     getJSONOr<MetaSummary | null>("/api/meta/summary", cookieHeader, null),
@@ -54,7 +55,6 @@ export default async function DashboardPage({ searchParams }: Props) {
   const attention = report.insights.filter((i) => i.needs_review);
   const circular = report.insights.filter((i) => i.kind === "circular_dependency");
   const recurring = report.insights.filter((i) => i.kind === "recurring_blocker");
-  const proposed = actions.filter((a) => a.state === "proposed");
   const dayDates = [-2, -1, 0, 1].map((d) => shiftDate(today, d)).filter((d) => d <= today);
   const hasData = s.updates_today > 0 || s.calls_pending > 0 || report.insights.length > 0;
   const latestData = meta?.latest_update_date ?? undefined;
@@ -160,7 +160,7 @@ export default async function DashboardPage({ searchParams }: Props) {
         </div>
         <div className="kpi">
           <span className="kpi-label">Waiting for approval</span>
-          <span className="kpi-value">{proposed.length}</span>
+          <span className="kpi-value">{actionCounts.proposed}</span>
           <span className="kpi-note">nothing runs without you</span>
         </div>
       </section>
@@ -192,9 +192,9 @@ export default async function DashboardPage({ searchParams }: Props) {
           <section className="panel" aria-labelledby="approve-h">
             <div className="panel-head">
               <h2 id="approve-h">Waiting for your approval</h2>
-              <span className="count">{proposed.length}</span>
+              <span className="count">{actionCounts.proposed}</span>
             </div>
-            <ActionQueue actions={proposed.slice(0, 4)} canDecide={canReview} date={date} />
+            <ActionQueue actions={proposed} canDecide={canReview} date={date} />
           </section>
 
           {status?.is_demo && canCall && date === today ? (
