@@ -189,7 +189,7 @@ export default function VoiceDeck({
             alignItems: "center",
             justifyContent: "space-between",
             paddingTop: 8,
-            borderTop: "1px solid var(--line, rgba(24,24,27,0.1))",
+            borderTop: "1px solid var(--deck-line, rgba(255,255,255,0.12))",
             fontSize: 12,
           }}
         >
@@ -199,7 +199,15 @@ export default function VoiceDeck({
               aria-label="Voice provider mode"
               value={providerMode}
               onChange={(ev) => onProviderModeChange(ev.target.value as VoiceProviderMode)}
-              style={{ fontSize: 12, padding: "2px 6px" }}
+              style={{
+                fontSize: 12,
+                minHeight: 28,
+                padding: "2px 8px",
+                borderRadius: "var(--r-control)",
+                border: "1px solid var(--deck-line-strong)",
+                background: "var(--deck-raised)",
+                color: "var(--deck-text)",
+              }}
             >
               <option value="auto">Auto (Server + Browser fallback)</option>
               <option value="browser">Browser local</option>
@@ -211,6 +219,7 @@ export default function VoiceDeck({
               type="checkbox"
               checked={autoSpeak}
               onChange={(ev) => onAutoSpeakChange(ev.target.checked)}
+              style={{ width: 24, height: 24, accentColor: "var(--lime)", cursor: "pointer" }}
             />
             <span>Spoken replies</span>
           </label>
