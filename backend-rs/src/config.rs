@@ -239,14 +239,31 @@ impl Config {
         self.bolna_api_key.is_some() && !self.is_demo()
     }
 
-    pub fn now_ist(&self) -> DateTime<FixedOffset> {
-        let ist = FixedOffset::east_opt(5 * 3600 + 30 * 60).expect("valid IST offset");
+    pub fn now_utc(&self) -> DateTime<Utc> {
         if self.is_demo() {
             if let Some(pinned) = self.demo_now {
-                return pinned.with_timezone(&ist);
+                return pinned.with_timezone(&Utc);
             }
         }
-        Utc::now().with_timezone(&ist)
+        Utc::now()
+    }
+
+    pub fn now_in_tz(&self, tz_name: &str) -> DateTime<chrono_tz::Tz> {
+        let tz = standly_storage::time::resolve_tz(tz_name);
+        self.now_utc().with_timezone(&tz)
+    }
+
+    pub fn today_in_tz(&self, tz_name: &str) -> String {
+        standly_storage::time::today_in_tz(self.now_utc(), tz_name)
+    }
+
+    pub fn today_naive_in_tz(&self, tz_name: &str) -> NaiveDate {
+        standly_storage::time::today_naive_in_tz(self.now_utc(), tz_name)
+    }
+
+    pub fn now_ist(&self) -> DateTime<FixedOffset> {
+        let ist = FixedOffset::east_opt(5 * 3600 + 30 * 60).expect("valid IST offset");
+        self.now_utc().with_timezone(&ist)
     }
 
     pub fn today_ist(&self) -> String {

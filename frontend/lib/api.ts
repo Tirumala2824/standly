@@ -79,7 +79,7 @@ function buildRequestSignal(timeoutMs: number, signal?: AbortSignal): AbortSigna
 }
 
 async function send<T>(
-  method: "POST" | "PATCH" | "DELETE",
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   options?: SendOptions
@@ -123,6 +123,10 @@ async function send<T>(
 
 export function postJSON<T>(path: string, body?: unknown, options?: SendOptions): Promise<SendResult<T>> {
   return send<T>("POST", path, body, options);
+}
+
+export function putJSON<T>(path: string, body: unknown): Promise<SendResult<T>> {
+  return send<T>("PUT", path, body);
 }
 
 export function patchJSON<T>(path: string, body: unknown): Promise<SendResult<T>> {

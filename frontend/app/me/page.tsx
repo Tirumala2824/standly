@@ -7,7 +7,7 @@ import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
 import { ApiError, getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
-import type { Commitment, PromiseRow, SessionView, UpdateRow } from "@/lib/types";
+import type { SelfRecordResponse, SessionView } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -15,26 +15,14 @@ export const metadata: Metadata = {
   title: "My Standup",
 };
 
-type MyRecord = {
-  employee: {
-    id: number; name: string; role: string | null; consent: boolean; calling_window_start: string; calling_window_end: string;
-    timezone: string; language: string; skip_date: string | null; skipping_today: boolean;
-  };
-  updates: UpdateRow[];
-  commitments: Commitment[];
-  promises: PromiseRow[];
-  transcript_views: { actor: string; created_at: string; call_id: string }[];
-  never_stored: string[];
-};
-
 export default async function MyStandlyPage() {
   const { cookieHeader } = await requireSession("/me");
   const sessionsData = await getJSONOr<{ sessions: SessionView[] }>("/api/auth/sessions", cookieHeader, {
     sessions: [],
   });
-  let rec: MyRecord;
+  let rec: SelfRecordResponse;
   try {
-    rec = await getJSON<MyRecord>("/api/me", cookieHeader);
+    rec = await getJSON<SelfRecordResponse>("/api/me", cookieHeader);
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {
       return (
@@ -75,13 +63,33 @@ export default async function MyStandlyPage() {
         <div className="panel-head"><h2>Calling preferences</h2></div>
         <dl className="field-grid">
           <dt>Calls</dt>
-          <dd>{e.consent ? <Tag tone="pos">Allowed</Tag> : <Tag tone="neg">Stopped</Tag>}{e.skipping_today ? " · skipping today" : ""}</dd>
+          <dd>
+            {e.consent ? <Tag tone="pos">Allowed</Tag> : <Tag tone="neg">Stopped</Tag>}
+            {e.skipping_today ? " · skipping today" : ""}
+            {e.out_of_office_today ? " · out of office today" : ""}
+          </dd>
           <dt>Window</dt>
           <dd className="mono">{e.calling_window_start}–{e.calling_window_end} · {e.timezone}</dd>
           <dt>Language</dt>
           <dd>{e.language}</dd>
+          {e.ooo_start_date && e.ooo_end_date ? (
+            <>
+              <dt>Out of office</dt>
+              <dd className="mono">{e.ooo_start_date} to {e.ooo_end_date}</dd>
+            </>
+          ) : null}
         </dl>
-        <SelfService consent={e.consent} skipping={e.skipping_today} />
+        <SelfService
+          consent={e.consent}
+          skipping={e.skipping_today}
+          callingWindowStart={e.calling_window_start}
+          callingWindowEnd={e.calling_window_end}
+          timezone={e.timezone}
+          language={e.language}
+          oooStartDate={e.ooo_start_date ?? null}
+          oooEndDate={e.ooo_end_date ?? null}
+          outOfOfficeToday={e.out_of_office_today}
+        />
       </section>
 
       <div className="call-split">

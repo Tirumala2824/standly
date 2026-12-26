@@ -2069,6 +2069,8 @@ dependencies = [
 name = "standly-domain"
 version = "1.0.0"
 dependencies = [
+ "chrono",
+ "chrono-tz",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

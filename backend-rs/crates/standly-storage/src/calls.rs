@@ -310,22 +310,34 @@ pub async fn initiate_call(
             "employee has not given consent to be called".into(),
         ));
     }
+    let cw_start: String = emp.get("calling_window_start");
+    let cw_end: String = emp.get("calling_window_end");
+    let tz: String = emp.get("timezone");
+    let local_today = crate::time::today_in_tz(now_ist.with_timezone(&chrono::Utc), &tz);
     let skip_date: Option<String> = emp.get("skip_date");
-    if skip_date.as_deref() == Some(today) {
+    if skip_date.as_deref() == Some(local_today.as_str()) {
         return Err(AppError::Conflict(
             "employee asked to skip today's call".into(),
         ));
     }
-    let cw_start: String = emp.get("calling_window_start");
-    let cw_end: String = emp.get("calling_window_end");
-    let tz: String = emp.get("timezone");
+    let ooo_start: Option<String> = emp.get("ooo_start_date");
+    let ooo_end: Option<String> = emp.get("ooo_end_date");
+    if crate::time::is_date_in_ooo_range(&local_today, ooo_start.as_deref(), ooo_end.as_deref()) {
+        return Err(AppError::Conflict(format!(
+            "employee is out of office ({} to {})",
+            ooo_start.unwrap_or_default(),
+            ooo_end.unwrap_or_default()
+        )));
+    }
     if !check_calling_window(now_ist, &cw_start, &cw_end, &tz) {
         return Err(AppError::Conflict(format!(
             "outside calling window {cw_start}-{cw_end} ({tz})"
         )));
     }
 
-    let (context, action_ids) = build_call_context_with_actions(pool, employee_id, today).await?;
+    let _ = today;
+    let (context, action_ids) =
+        build_call_context_with_actions(pool, employee_id, &local_today).await?;
     let exec_id = format!("dry-{}", &Uuid::new_v4().simple().to_string()[..12]);
     let status = "dry_run";
     let source = CallSource::Simulated;
@@ -337,7 +349,7 @@ pub async fn initiate_call(
     .bind(employee_id)
     .bind(&exec_id)
     .bind(status)
-    .bind(today)
+    .bind(&local_today)
     .execute(pool)
     .await
     .map_err(map_sqlx_err)?;

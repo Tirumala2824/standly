@@ -1,15 +1,16 @@
 use axum::{
     extract::State,
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, patch, post, put},
     Json, Router,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 use standly_domain::{
-    AppError, ConsentRequest, ConsentResponse, DeletionRequestResponse, SelfRecordResponse,
-    SkipTodayResponse,
+    AppError, ConsentRequest, ConsentResponse, DeletionRequestResponse, OooRangeResponse,
+    SelfEmployeeProfile, SelfRecordResponse, SetOooRequest, SkipClearedResponse, SkipTodayResponse,
+    UpdateSelfPreferencesRequest,
 };
 
 use crate::auth::rbac::ApiAuthUser;
@@ -22,7 +23,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/me", get(my_record))
         .route("/api/me/check-in", post(my_check_in))
         .route("/api/me/consent", post(my_consent))
-        .route("/api/me/skip-today", post(my_skip_today))
+        .route("/api/me/preferences", patch(my_preferences))
+        .route(
+            "/api/me/skip-today",
+            post(my_skip_today).delete(my_unskip_today),
+        )
+        .route("/api/me/ooo", put(my_set_ooo).delete(my_clear_ooo))
         .route("/api/me/export", get(my_export))
         .route("/api/me/deletion-request", post(my_deletion_request))
 }
@@ -31,9 +37,9 @@ async fn my_record(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
 ) -> AppResult<Json<SelfRecordResponse>> {
-    let today = state.config.today_ist();
+    let now_utc = state.config.now_utc();
     Ok(Json(
-        standly_storage::me::build_self_record(&state.pool, &user, &today, None).await?,
+        standly_storage::me::build_self_record(&state.pool, &user, now_utc, None).await?,
     ))
 }
 
@@ -52,14 +58,15 @@ async fn my_check_in(
     ApiAuthUser(user): ApiAuthUser,
     Json(body): Json<CheckInIn>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
-    let emp = sqlx::query("SELECT id, name FROM employees WHERE lower(name) = lower(?)")
+    let emp = sqlx::query("SELECT id, name, timezone FROM employees WHERE lower(name) = lower(?)")
         .bind(&user.name)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("No engineer record is linked to this account".into()))?;
     let emp_id: i64 = emp.get("id");
     let emp_name: String = emp.get("name");
-    let today = state.config.today_ist();
+    let emp_tz: String = emp.get("timezone");
+    let today = state.config.today_in_tz(&emp_tz);
 
     let yesterday = body.yesterday_update.trim().to_string();
     let today_plan = body.today_plan.trim().to_string();
@@ -194,23 +201,60 @@ async fn my_consent(
     Ok(Json(ConsentResponse { consent }))
 }
 
+async fn my_preferences(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<UpdateSelfPreferencesRequest>,
+) -> AppResult<Json<SelfEmployeeProfile>> {
+    let now_utc = state.config.now_utc();
+    let profile =
+        standly_storage::me::update_self_preferences(&state.pool, &user, body, now_utc).await?;
+    Ok(Json(profile))
+}
+
 async fn my_skip_today(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
 ) -> AppResult<Json<SkipTodayResponse>> {
-    let today = state.config.today_ist();
-    let skip_date = standly_storage::me::self_skip_today(&state.pool, &user, &today).await?;
+    let now_utc = state.config.now_utc();
+    let skip_date = standly_storage::me::self_skip_today(&state.pool, &user, now_utc).await?;
     Ok(Json(SkipTodayResponse { skip_date }))
+}
+
+async fn my_unskip_today(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<SkipClearedResponse>> {
+    let res = standly_storage::me::self_unskip_today(&state.pool, &user).await?;
+    Ok(Json(res))
+}
+
+async fn my_set_ooo(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+    Json(body): Json<SetOooRequest>,
+) -> AppResult<Json<OooRangeResponse>> {
+    let now_utc = state.config.now_utc();
+    let res = standly_storage::me::set_self_ooo(&state.pool, &user, body, now_utc).await?;
+    Ok(Json(res))
+}
+
+async fn my_clear_ooo(
+    State(state): State<AppState>,
+    ApiAuthUser(user): ApiAuthUser,
+) -> AppResult<Json<OooRangeResponse>> {
+    let res = standly_storage::me::clear_self_ooo(&state.pool, &user).await?;
+    Ok(Json(res))
 }
 
 async fn my_export(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
 ) -> AppResult<Json<SelfRecordResponse>> {
-    let today = state.config.today_ist();
-    let exported_at = Some(state.config.now_ist().to_rfc3339());
+    let now_utc = state.config.now_utc();
+    let exported_at = Some(now_utc.to_rfc3339());
     Ok(Json(
-        standly_storage::me::build_self_record(&state.pool, &user, &today, exported_at).await?,
+        standly_storage::me::build_self_record(&state.pool, &user, now_utc, exported_at).await?,
     ))
 }
 

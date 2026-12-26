@@ -2267,6 +2267,7 @@
           "timezone",
           "language",
           "skipping_today",
+          "out_of_office_today",
           "created_at"
         ],
         "properties": {
@@ -2315,6 +2316,21 @@
             ]
           },
           "skipping_today": {
+            "type": "boolean"
+          },
+          "ooo_start_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ooo_end_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "out_of_office_today": {
             "type": "boolean"
           },
           "consent_updated_at": {
@@ -3137,6 +3153,29 @@
           }
         }
       },
+      "OooRangeResponse": {
+        "type": "object",
+        "required": [
+          "out_of_office_today"
+        ],
+        "properties": {
+          "ooo_start_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ooo_end_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "out_of_office_today": {
+            "type": "boolean"
+          }
+        }
+      },
       "PermissionDef": {
         "type": "object",
         "required": [
@@ -3812,7 +3851,8 @@
           "calling_window_end",
           "timezone",
           "language",
-          "skipping_today"
+          "skipping_today",
+          "out_of_office_today"
         ],
         "properties": {
           "id": {
@@ -3850,6 +3890,21 @@
             ]
           },
           "skipping_today": {
+            "type": "boolean"
+          },
+          "ooo_start_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ooo_end_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "out_of_office_today": {
             "type": "boolean"
           }
         }
@@ -3980,6 +4035,21 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "SetOooRequest": {
+        "type": "object",
+        "required": [
+          "ooo_start_date",
+          "ooo_end_date"
+        ],
+        "properties": {
+          "ooo_start_date": {
+            "type": "string"
+          },
+          "ooo_end_date": {
+            "type": "string"
           }
         }
       },
@@ -4288,6 +4358,23 @@
             "type": "boolean"
           },
           "approval_proposal": {}
+        }
+      },
+      "SkipClearedResponse": {
+        "type": "object",
+        "required": [
+          "skipping_today"
+        ],
+        "properties": {
+          "skip_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skipping_today": {
+            "type": "boolean"
+          }
         }
       },
       "SkipTodayResponse": {
@@ -4725,6 +4812,35 @@
             "type": "boolean"
           },
           "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateSelfPreferencesRequest": {
+        "type": "object",
+        "properties": {
+          "calling_window_start": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "calling_window_end": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
             "type": [
               "string",
               "null"

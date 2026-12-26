@@ -1,7 +1,78 @@
+use chrono::{NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use utoipa::ToSchema;
+
+use crate::{AppError, AppResult};
+
+/// Validate an IANA timezone identifier (e.g. `America/New_York`, `Asia/Kolkata`, `Europe/London`).
+pub fn validate_iana_timezone(tz: &str) -> AppResult<String> {
+    let trimmed = tz.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Unprocessable(
+            "timezone must be a valid IANA timezone identifier".into(),
+        ));
+    }
+    trimmed.parse::<chrono_tz::Tz>().map_err(|_| {
+        AppError::Unprocessable(format!(
+            "invalid IANA timezone '{trimmed}'; use an identifier like 'America/New_York' or 'Asia/Kolkata'"
+        ))
+    })?;
+    Ok(trimmed.to_string())
+}
+
+/// Validate a 24-hour `HH:MM` calling window time string.
+pub fn validate_calling_window_time(value: &str, field: &str) -> AppResult<String> {
+    let trimmed = value.trim();
+    if trimmed.len() != 5 || NaiveTime::parse_from_str(trimmed, "%H:%M").is_err() {
+        return Err(AppError::Unprocessable(format!(
+            "{field} must be in HH:MM 24-hour format (e.g. 09:30)"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validate a language code (non-empty, max 16 chars, ASCII letters/digits/hyphens).
+pub fn validate_language(lang: &str) -> AppResult<String> {
+    let trimmed = lang.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 16
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::Unprocessable(
+            "language must be a valid language code (e.g. 'en', 'hi', 'es')".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validate an ISO `YYYY-MM-DD` date string.
+pub fn validate_iso_date(value: &str, field: &str) -> AppResult<(String, NaiveDate)> {
+    let trimmed = value.trim();
+    if trimmed.len() != 10 {
+        return Err(AppError::Unprocessable(format!(
+            "{field} must be a valid YYYY-MM-DD date"
+        )));
+    }
+    let parsed = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+        .map_err(|_| AppError::Unprocessable(format!("{field} must be a valid YYYY-MM-DD date")))?;
+    Ok((trimmed.to_string(), parsed))
+}
+
+/// Validate an inclusive out-of-office date range where `ooo_end_date >= ooo_start_date`.
+pub fn validate_ooo_range(start: &str, end: &str) -> AppResult<(String, String)> {
+    let (start_str, start_date) = validate_iso_date(start, "ooo_start_date")?;
+    let (end_str, end_date) = validate_iso_date(end, "ooo_end_date")?;
+    if end_date < start_date {
+        return Err(AppError::Unprocessable(
+            "ooo_end_date must be on or after ooo_start_date".into(),
+        ));
+    }
+    Ok((start_str, end_str))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct HealthResponse {
@@ -322,6 +393,9 @@ pub struct Employee {
     pub language: String,
     pub skip_date: Option<String>,
     pub skipping_today: bool,
+    pub ooo_start_date: Option<String>,
+    pub ooo_end_date: Option<String>,
+    pub out_of_office_today: bool,
     pub consent_updated_at: Option<String>,
     pub created_at: String,
     pub last_call: Option<EmployeeLastCall>,
@@ -362,6 +436,16 @@ fn default_lang() -> String {
     "en".into()
 }
 
+impl CreateEmployeeRequest {
+    pub fn validate(&self) -> AppResult<()> {
+        validate_iana_timezone(&self.timezone)?;
+        validate_calling_window_time(&self.calling_window_start, "calling_window_start")?;
+        validate_calling_window_time(&self.calling_window_end, "calling_window_end")?;
+        validate_language(&self.language)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct UpdateEmployeeRequest {
     pub name: Option<String>,
@@ -373,6 +457,29 @@ pub struct UpdateEmployeeRequest {
     pub timezone: Option<String>,
     pub language: Option<String>,
     pub skip_date: Option<String>,
+}
+
+impl UpdateEmployeeRequest {
+    pub fn validate(&self) -> AppResult<()> {
+        if let Some(ref tz) = self.timezone {
+            validate_iana_timezone(tz)?;
+        }
+        if let Some(ref start) = self.calling_window_start {
+            validate_calling_window_time(start, "calling_window_start")?;
+        }
+        if let Some(ref end) = self.calling_window_end {
+            validate_calling_window_time(end, "calling_window_end")?;
+        }
+        if let Some(ref lang) = self.language {
+            validate_language(lang)?;
+        }
+        if let Some(ref skip) = self.skip_date {
+            if !skip.trim().is_empty() {
+                validate_iso_date(skip, "skip_date")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -946,6 +1053,9 @@ pub struct SelfEmployeeProfile {
     pub language: String,
     pub skip_date: Option<String>,
     pub skipping_today: bool,
+    pub ooo_start_date: Option<String>,
+    pub ooo_end_date: Option<String>,
+    pub out_of_office_today: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -980,6 +1090,57 @@ pub struct ConsentResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SkipTodayResponse {
     pub skip_date: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SkipClearedResponse {
+    pub skip_date: Option<String>,
+    pub skipping_today: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateSelfPreferencesRequest {
+    pub calling_window_start: Option<String>,
+    pub calling_window_end: Option<String>,
+    pub timezone: Option<String>,
+    pub language: Option<String>,
+}
+
+impl UpdateSelfPreferencesRequest {
+    pub fn validate(&self) -> AppResult<()> {
+        if let Some(ref tz) = self.timezone {
+            validate_iana_timezone(tz)?;
+        }
+        if let Some(ref start) = self.calling_window_start {
+            validate_calling_window_time(start, "calling_window_start")?;
+        }
+        if let Some(ref end) = self.calling_window_end {
+            validate_calling_window_time(end, "calling_window_end")?;
+        }
+        if let Some(ref lang) = self.language {
+            validate_language(lang)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SetOooRequest {
+    pub ooo_start_date: String,
+    pub ooo_end_date: String,
+}
+
+impl SetOooRequest {
+    pub fn validate(&self) -> AppResult<(String, String)> {
+        validate_ooo_range(&self.ooo_start_date, &self.ooo_end_date)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OooRangeResponse {
+    pub ooo_start_date: Option<String>,
+    pub ooo_end_date: Option<String>,
+    pub out_of_office_today: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

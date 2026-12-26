@@ -555,6 +555,9 @@ export interface components {
             language: string;
             skip_date?: string | null;
             skipping_today: boolean;
+            ooo_start_date?: string | null;
+            ooo_end_date?: string | null;
+            out_of_office_today: boolean;
             consent_updated_at?: string | null;
             created_at: string;
             last_call?: null | components["schemas"]["EmployeeLastCall"];
@@ -739,6 +742,11 @@ export interface components {
         OkResponse: {
             ok: boolean;
         };
+        OooRangeResponse: {
+            ooo_start_date?: string | null;
+            ooo_end_date?: string | null;
+            out_of_office_today: boolean;
+        };
         PermissionDef: {
             key: string;
             label: string;
@@ -911,6 +919,9 @@ export interface components {
             language: string;
             skip_date?: string | null;
             skipping_today: boolean;
+            ooo_start_date?: string | null;
+            ooo_end_date?: string | null;
+            out_of_office_today: boolean;
         };
         SelfRecordResponse: {
             employee: components["schemas"]["SelfEmployeeProfile"];
@@ -939,6 +950,10 @@ export interface components {
         SessionsRevokedAllResponse: {
             /** Format: int64 */
             revoked_count: number;
+        };
+        SetOooRequest: {
+            ooo_start_date: string;
+            ooo_end_date: string;
         };
         SimulateCallRequest: {
             /** Format: int64 */
@@ -1027,6 +1042,10 @@ export interface components {
             warnings?: string[];
             approval_required?: boolean;
             approval_proposal?: unknown;
+        };
+        SkipClearedResponse: {
+            skip_date?: string | null;
+            skipping_today: boolean;
         };
         SkipTodayResponse: {
             skip_date: string;
@@ -1122,6 +1141,12 @@ export interface components {
             extraction_method: string;
             corrected: boolean;
             created_at?: string | null;
+        };
+        UpdateSelfPreferencesRequest: {
+            calling_window_start?: string | null;
+            calling_window_end?: string | null;
+            timezone?: string | null;
+            language?: string | null;
         };
         UserView: {
             accountId: string;

@@ -1,11 +1,19 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition } from "react";
+import { useId, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
+import {
+  DEFAULT_TIMEZONE,
+  LANGUAGE_OPTIONS,
+  detectBrowserTimezone,
+  getTimezoneOptions,
+} from "@/lib/timezones";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
-type EmployeeField = "name" | "phone" | "role" | "start" | "end";
+type EmployeeField = "name" | "phone" | "role" | "start" | "end" | "timezone" | "language";
+
+const emptySubscribe = () => () => {};
 
 function inferEmployeeErrorFields(text: string): Set<EmployeeField> {
   const lower = text.toLowerCase();
@@ -13,7 +21,9 @@ function inferEmployeeErrorFields(text: string): Set<EmployeeField> {
   if (lower.includes("name")) fields.add("name");
   if (lower.includes("phone")) fields.add("phone");
   if (lower.includes("role")) fields.add("role");
-  if (lower.includes("window") || lower.includes("start") || lower.includes("end") || lower.includes("time")) {
+  if (lower.includes("timezone")) fields.add("timezone");
+  if (lower.includes("language")) fields.add("language");
+  if (lower.includes("window") || lower.includes("start") || lower.includes("end") || (lower.includes("time") && !lower.includes("timezone"))) {
     fields.add("start");
     fields.add("end");
   }
@@ -30,6 +40,18 @@ export default function EmployeeForm() {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<StatusMessageValue | null>(null);
   const [invalidFields, setInvalidFields] = useState<Set<EmployeeField>>(() => new Set());
+  const browserTimezone = useSyncExternalStore(
+    emptySubscribe,
+    detectBrowserTimezone,
+    () => DEFAULT_TIMEZONE
+  );
+  const [timezoneOverride, setTimezoneOverride] = useState<string | null>(null);
+  const [language, setLanguage] = useState<string>("en");
+  const timezone = timezoneOverride ?? browserTimezone;
+  const timezoneOptions = useMemo(
+    () => getTimezoneOptions([timezone]),
+    [timezone]
+  );
 
   function clearFieldError(field: EmployeeField) {
     setInvalidFields((prev) => {
@@ -51,6 +73,8 @@ export default function EmployeeForm() {
       consent: f.get("consent") === "on",
       calling_window_start: String(f.get("start") || "10:00"),
       calling_window_end: String(f.get("end") || "18:00"),
+      timezone: String(f.get("timezone") || timezone).trim(),
+      language: String(f.get("language") || language).trim(),
     };
     if (!body.name) {
       setInvalidFields(new Set(["name"]));
@@ -69,6 +93,8 @@ export default function EmployeeForm() {
       if (res.ok) {
         setMsg({ kind: "ok", text: `Added ${body.name}` });
         form.reset();
+        setTimezoneOverride(null);
+        setLanguage("en");
         router.refresh();
       } else {
         const err = errorText(res.data, "Request failed");
@@ -133,6 +159,42 @@ export default function EmployeeForm() {
           onChange={() => clearFieldError("end")}
           {...fieldErrorProps("end")}
         />
+      </label>
+      <label className="field-label">
+        Timezone
+        <select
+          name="timezone"
+          value={timezone}
+          onChange={(e) => {
+            setTimezoneOverride(e.target.value);
+            clearFieldError("timezone");
+          }}
+          {...fieldErrorProps("timezone")}
+        >
+          {timezoneOptions.map((tz) => (
+            <option key={tz} value={tz}>
+              {tz}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field-label">
+        Language
+        <select
+          name="language"
+          value={language}
+          onChange={(e) => {
+            setLanguage(e.target.value);
+            clearFieldError("language");
+          }}
+          {...fieldErrorProps("language")}
+        >
+          {LANGUAGE_OPTIONS.map((opt) => (
+            <option key={opt.code} value={opt.code}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
       </label>
       <label className="check-row">
         <input name="consent" type="checkbox" /> Consent to calls
