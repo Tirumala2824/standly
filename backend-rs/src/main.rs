@@ -31,7 +31,7 @@ async fn main() {
 
     let bind_addr = cfg.bind_addr.clone();
     let mode = cfg.mode.as_str().to_string();
-    let (app, _state) = match build_app(cfg).await {
+    let (app, state) = match build_app(cfg).await {
         Ok(v) => v,
         Err(e) => {
             tracing::error!(error = %e, "failed to initialize application");
@@ -44,8 +44,12 @@ async fn main() {
         .expect("failed to bind TCP listener");
     tracing::info!(addr = %bind_addr, mode = %mode, "standly-api listening");
 
+    let mcp_shutdown = state.mcp.clone();
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            mcp_shutdown.cancel_all();
+        })
         .await
         .expect("server exited with error");
     tracing::info!("standly-api shut down cleanly");

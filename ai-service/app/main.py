@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .config import load_settings, validate_production_config
-from .routes import intelligence, skills
+from .routes import intelligence, mcp_server, skills
 from .skills import SkillRegistry, registry
 
 
@@ -70,6 +70,7 @@ def create_app(skill_registry: SkillRegistry | None = None) -> FastAPI:
 
     app.include_router(skills.router)
     app.include_router(intelligence.router)
+    app.include_router(mcp_server.router)
 
     @app.get("/health", tags=["meta"])
     async def health() -> dict:

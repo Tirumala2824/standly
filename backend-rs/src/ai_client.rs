@@ -235,6 +235,47 @@ impl AiServiceClient {
         self.decode_response(resp).await
     }
 
+    pub async fn mcp_rpc(
+        &self,
+        payload: Value,
+        session_id: Option<&str>,
+        request_id: Option<&str>,
+    ) -> AppResult<(u16, Option<String>, Option<Value>)> {
+        let url = format!("{}/internal/mcp", self.base_url);
+        let mut req = self
+            .http
+            .post(&url)
+            .header(INTERNAL_TOKEN_HEADER, &self.internal_token);
+        if let Some(sid) = session_id {
+            req = req.header("Mcp-Session-Id", sid);
+        }
+        if let Some(rid) = request_id {
+            req = req.header("X-Request-Id", rid);
+        }
+        let resp = req
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| AppError::BadGateway(format!("AI MCP service unreachable: {e}")))?;
+        let status = resp.status();
+        let out_sid = resp
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        if status.as_u16() == 202 {
+            return Ok((202, out_sid, None));
+        }
+        if status.is_success() {
+            let body: Value = resp.json().await.map_err(|e| {
+                AppError::BadGateway(format!("invalid JSON from AI MCP service: {e}"))
+            })?;
+            return Ok((status.as_u16(), out_sid, Some(body)));
+        }
+        let err: Value = self.decode_response(resp).await?;
+        Ok((status.as_u16(), out_sid, Some(err)))
+    }
+
     async fn decode_response<T: DeserializeOwned>(&self, resp: reqwest::Response) -> AppResult<T> {
         let status = resp.status();
         let bytes = resp

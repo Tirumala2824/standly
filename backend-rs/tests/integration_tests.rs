@@ -32,6 +32,11 @@ fn test_config(dir: &TempDir, mode: RunMode) -> Config {
         session_ttl_seconds: 3600,
         login_rate_limit_per_min: 100,
         webhook_rate_limit_per_min: 100,
+        mcp_stdio_allowlist: vec![],
+        mcp_default_timeout_ms: 15_000,
+        mcp_max_timeout_ms: 60_000,
+        mcp_stdio_max_memory_mb: 256,
+        mcp_require_approval_writes: true,
     }
 }
 
