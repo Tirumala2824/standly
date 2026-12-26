@@ -1,6 +1,6 @@
 //! Shared outbound SSRF guard for built-in connectors.
 //!
-//! Enforces scheme restrictions (`https://` in production, `mock://` only in local/demo),
+//! Enforces scheme restrictions (`https://` for all live URLs, `mock://` only in local/demo),
 //! optional host allowlists, DNS resolution prior to connection, private/loopback/link-local/
 //! metadata IP blocking, IP pinning to prevent DNS rebinding, and redirect suppression.
 
@@ -29,7 +29,7 @@ pub fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
 }
 
 /// Returns true if an IPv6 address is loopback, unspecified, multicast, unique-local,
-/// link-local, documentation, or embeds a blocked IPv4 address.
+/// link-local, site-local, discard-only, documentation, or embeds a blocked IPv4 address.
 pub fn is_blocked_ipv6(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return is_blocked_ipv4(v4);
@@ -40,11 +40,31 @@ pub fn is_blocked_ipv6(ip: Ipv6Addr) -> bool {
         }
     }
     let seg = ip.segments();
+    // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052) embedding an IPv4 address
+    if seg[0] == 0x0064
+        && seg[1] == 0xff9b
+        && seg[2] == 0
+        && seg[3] == 0
+        && seg[4] == 0
+        && seg[5] == 0
+    {
+        let embedded = Ipv4Addr::new(
+            (seg[6] >> 8) as u8,
+            seg[6] as u8,
+            (seg[7] >> 8) as u8,
+            seg[7] as u8,
+        );
+        if is_blocked_ipv4(embedded) {
+            return true;
+        }
+    }
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
         || (seg[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
         || (seg[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+        || (seg[0] & 0xffc0) == 0xfec0 // fec0::/10 deprecated site-local
+        || (seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0) // 100::/64 discard-only
         || (seg[0] == 0x2001 && seg[1] == 0x0db8) // 2001:db8::/32 documentation
         || seg[0] == 0x2002 // 6to4
         || (seg[0] == 0x2001 && seg[1] == 0x0000) // Teredo
@@ -84,7 +104,7 @@ fn host_matches_allowlist(host: &str, allowed_hosts: &[String]) -> bool {
 
 /// Static (pre-DNS) validation of a connector target URL.
 /// Returns `Ok(true)` if the URL is a `mock://` target allowed in local/demo mode,
-/// or `Ok(false)` if it is a valid HTTP(S) target ready for DNS resolution.
+/// or `Ok(false)` if it is a valid `https://` target ready for DNS resolution.
 /// Never echoes the raw URL or secret credentials in error messages.
 pub fn validate_url_static(
     raw_url: &str,
@@ -104,13 +124,8 @@ pub fn validate_url_static(
     }
 
     let parsed = Url::parse(trimmed).map_err(|_| "SSRF blocked: invalid target URL".to_string())?;
-    let scheme = parsed.scheme();
-    if *mode == RunMode::Production {
-        if scheme != "https" {
-            return Err("SSRF blocked: production connectors require https:// URLs".into());
-        }
-    } else if scheme != "https" && scheme != "http" {
-        return Err("SSRF blocked: target URL must use https:// or http://".into());
+    if parsed.scheme() != "https" {
+        return Err("SSRF blocked: target URL must use https://".into());
     }
 
     if !parsed.username().is_empty() || parsed.password().is_some() {
@@ -141,6 +156,21 @@ pub fn validate_url_static(
     Ok(false)
 }
 
+/// Builds an outbound connector `reqwest::Client` with an 8-second timeout,
+/// redirects disabled (`Policy::none()`), and optional DNS IP pinning.
+pub fn build_outbound_client(
+    pinned: Option<(&str, &[SocketAddr])>,
+) -> Result<Client, reqwest::Error> {
+    let mut builder = Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent("Standly/1.0")
+        .redirect(Policy::none());
+    if let Some((host, addrs)) = pinned {
+        builder = builder.resolve_to_addrs(host, addrs);
+    }
+    builder.build()
+}
+
 /// Validates the target URL, resolves DNS immediately before connecting, rejects any blocked IP,
 /// and returns a `reqwest::Client` pinned to the validated `SocketAddr`s with redirects disabled.
 /// Returns `Ok(None)` when the target is an allowed `mock://` URL in local/demo mode.
@@ -163,14 +193,15 @@ pub async fn resolve_and_build_client(
         .port_or_known_default()
         .ok_or_else(|| "SSRF blocked: target URL is missing a valid port".to_string())?;
 
-    let addrs: Vec<SocketAddr> = if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+    let client = if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
         if is_blocked_ip(ip) {
             return Err(
                 "SSRF blocked: target IP address is loopback, private, link-local, or reserved"
                     .into(),
             );
         }
-        vec![SocketAddr::new(ip, port)]
+        build_outbound_client(None)
+            .map_err(|_| "SSRF blocked: failed to build outbound HTTP client".to_string())?
     } else {
         let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
             .await
@@ -187,16 +218,9 @@ pub async fn resolve_and_build_client(
                 );
             }
         }
-        resolved
+        build_outbound_client(Some((host, &resolved)))
+            .map_err(|_| "SSRF blocked: failed to build pinned HTTP client".to_string())?
     };
-
-    let client = Client::builder()
-        .timeout(Duration::from_secs(8))
-        .user_agent("Standly/1.0")
-        .redirect(Policy::none())
-        .resolve_to_addrs(host, &addrs)
-        .build()
-        .map_err(|_| "SSRF blocked: failed to build pinned HTTP client".to_string())?;
 
     Ok(Some(client))
 }
@@ -204,6 +228,15 @@ pub async fn resolve_and_build_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        http::{header, StatusCode},
+        routing::get,
+        Router,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
     #[test]
     fn blocks_loopback_private_link_local_and_metadata_ips() {
@@ -217,14 +250,26 @@ mod tests {
             "169.254.169.254",
             "0.0.0.0",
             "100.64.0.1",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "255.255.255.255",
             "::1",
             "::",
             "fe80::1",
+            "fec0::1",
             "fc00::1",
             "fd12:3456::1",
+            "ff02::1",
+            "2001:db8::1",
+            "100::1",
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
             "::ffff:10.0.0.5",
+            "::ffff:192.168.1.10",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254",
         ] {
             let ip: IpAddr = raw.parse().unwrap();
             assert!(is_blocked_ip(ip), "expected {raw} to be blocked");
@@ -237,18 +282,106 @@ mod tests {
     }
 
     #[test]
-    fn enforces_scheme_and_mock_rules_by_mode() {
+    fn enforces_https_and_mock_rules_across_all_modes() {
         assert!(validate_url_static("mock://test", &RunMode::Local, &[]).unwrap());
         assert!(validate_url_static("mock://test", &RunMode::Demo, &[]).unwrap());
         assert!(validate_url_static("mock://test", &RunMode::Production, &[]).is_err());
-        assert!(validate_url_static("http://example.com/hook", &RunMode::Production, &[]).is_err());
+
+        // Plaintext http:// is rejected in all modes (Local, Demo, Production)
+        for mode in [&RunMode::Local, &RunMode::Demo, &RunMode::Production] {
+            assert!(validate_url_static("http://example.com/hook", mode, &[]).is_err());
+            assert!(
+                validate_url_static("http://hooks.slack.com/services/T0/B0/X", mode, &[]).is_err()
+            );
+            assert!(validate_url_static("ftp://example.com/file", mode, &[]).is_err());
+            assert!(!validate_url_static("https://example.com/hook", mode, &[]).unwrap());
+        }
+
+        // Embedded credentials are rejected
         assert!(
-            !validate_url_static("https://example.com/hook", &RunMode::Production, &[]).unwrap()
+            validate_url_static("https://user:pass@example.com/hook", &RunMode::Local, &[])
+                .is_err()
         );
-        assert!(validate_url_static("http://127.0.0.1:8000", &RunMode::Local, &[]).is_err());
         assert!(
-            validate_url_static("http://169.254.169.254/latest", &RunMode::Local, &[]).is_err()
+            validate_url_static("https://user@example.com/hook", &RunMode::Local, &[]).is_err()
         );
-        assert!(validate_url_static("http://10.0.0.1/internal", &RunMode::Local, &[]).is_err());
+
+        // Literal loopback/private/IPv6/IPv4-mapped IPv6 are rejected even over https://
+        for target in [
+            "https://127.0.0.1:8443/probe",
+            "https://169.254.169.254/latest",
+            "https://10.0.0.1/internal",
+            "https://[::1]/internal",
+            "https://[::ffff:127.0.0.1]/internal",
+            "https://localhost/internal",
+            "https://metadata.google.internal/computeMetadata/v1/",
+        ] {
+            assert!(
+                validate_url_static(target, &RunMode::Local, &[]).is_err(),
+                "expected {target} to be rejected"
+            );
+        }
+
+        // Host allowlist enforcement (Slack webhook)
+        let slack_allow = vec!["hooks.slack.com".to_string()];
+        assert!(!validate_url_static(
+            "https://hooks.slack.com/services/T0/B0/X",
+            &RunMode::Local,
+            &slack_allow
+        )
+        .unwrap());
+        assert!(validate_url_static(
+            "https://evil.example.com/services/T0/B0/X",
+            &RunMode::Local,
+            &slack_allow
+        )
+        .is_err());
+        assert!(validate_url_static(
+            "https://hooks.slack.com.evil.com/services/T0/B0/X",
+            &RunMode::Local,
+            &slack_allow
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn outbound_client_does_not_follow_302_redirects() {
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let target_hits_clone = target_hits.clone();
+
+        let app = Router::new()
+            .route(
+                "/redirect-start",
+                get(|| async { (StatusCode::FOUND, [(header::LOCATION, "/redirect-target")]) }),
+            )
+            .route(
+                "/redirect-target",
+                get(move || {
+                    let counter = target_hits_clone.clone();
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        (StatusCode::OK, "reached")
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = build_outbound_client(None).unwrap();
+        let resp = client
+            .get(format!("http://{addr}/redirect-start"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FOUND);
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "outbound client must never follow 3xx redirects"
+        );
     }
 }

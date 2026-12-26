@@ -1206,6 +1206,7 @@ fn http_client() -> Client {
     Client::builder()
         .timeout(Duration::from_secs(8))
         .user_agent("Standly/1.0")
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("reqwest client")
 }

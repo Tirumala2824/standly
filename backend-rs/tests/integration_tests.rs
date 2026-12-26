@@ -1188,6 +1188,415 @@ async fn test_connector_ssrf_guard_blocks_internal_and_metadata_ips() {
 }
 
 #[tokio::test]
+async fn test_all_five_connectors_block_http_loopback_private_and_non_slack_urls_with_zero_hits() {
+    use axum::routing::any;
+    use standly_api::connectors::crypto::encrypt_secrets;
+    use std::collections::HashMap;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    // Start a live loopback probe listener recording any outbound connector hits.
+    let probe_hits = Arc::new(AtomicUsize::new(0));
+    let probe_hits_a = probe_hits.clone();
+    let probe_hits_b = probe_hits.clone();
+    let probe_app = axum::Router::new()
+        .route(
+            "/redirect-start",
+            any(move || {
+                let c = probe_hits_a.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    (StatusCode::FOUND, [(header::LOCATION, "/redirect-target")])
+                }
+            }),
+        )
+        .fallback(any(move || {
+            let c = probe_hits_b.clone();
+            async move {
+                c.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::OK, "probe-hit")
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let probe_port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        axum::serve(listener, probe_app).await.unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(test_config(&dir, RunMode::Local)).await.unwrap();
+    let (mgr_token, _, _, _) = login_as(&app, "em.platform@technova.example", "mgr-eng").await;
+
+    // 1. POST /api/connectors rejects http://, loopback, private, IPv6, IPv4-mapped IPv6,
+    //    embedded credentials, and non-Slack webhook URLs with HTTP 422 across all 5 connectors.
+    let rejected_creates: Vec<Value> = vec![
+        json!({
+            "kind": "webhook",
+            "name": "Bad Webhook Loopback",
+            "config": { "url": format!("http://127.0.0.1:{probe_port}/webhook-probe") },
+            "secrets": { "signing_secret": "short-val" }
+        }),
+        json!({
+            "kind": "webhook",
+            "name": "Bad Webhook Plain HTTP",
+            "config": { "url": "http://example.com/webhook" },
+            "secrets": { "signing_secret": "short-val" }
+        }),
+        json!({
+            "kind": "webhook",
+            "name": "Bad Webhook IPv6 Loopback",
+            "config": { "url": "https://[::1]/webhook" },
+            "secrets": { "signing_secret": "short-val" }
+        }),
+        json!({
+            "kind": "webhook",
+            "name": "Bad Webhook IPv4-Mapped IPv6",
+            "config": { "url": "https://[::ffff:127.0.0.1]/webhook" },
+            "secrets": { "signing_secret": "short-val" }
+        }),
+        json!({
+            "kind": "webhook",
+            "name": "Bad Webhook Embedded Creds",
+            "config": { "url": "https://user:pass@example.com/webhook" },
+            "secrets": { "signing_secret": "short-val" }
+        }),
+        json!({
+            "kind": "bolna",
+            "name": "Bad Bolna Loopback",
+            "config": { "agent_id": "agent-1", "base_url": format!("http://127.0.0.1:{probe_port}/bolna-probe") },
+            "secrets": { "api_key": "key-1" }
+        }),
+        json!({
+            "kind": "bolna",
+            "name": "Bad Bolna HTTP",
+            "config": { "agent_id": "agent-1", "base_url": "http://api.bolna.ai" },
+            "secrets": { "api_key": "key-1" }
+        }),
+        json!({
+            "kind": "slack",
+            "name": "Bad Slack Loopback",
+            "config": { "channel": "#eng" },
+            "secrets": { "webhook_url": format!("http://127.0.0.1:{probe_port}/slack-probe") }
+        }),
+        json!({
+            "kind": "slack",
+            "name": "Bad Slack Non-Slack Host",
+            "config": { "channel": "#eng" },
+            "secrets": { "webhook_url": "https://example.com/services/T0/B0/X" }
+        }),
+        json!({
+            "kind": "slack",
+            "name": "Bad Slack Plain HTTP",
+            "config": { "channel": "#eng" },
+            "secrets": { "webhook_url": "http://hooks.slack.com/services/T0/B0/X" }
+        }),
+        json!({
+            "kind": "github",
+            "name": "Bad GitHub Loopback",
+            "config": { "repo": "acme/platform", "api_base": format!("http://127.0.0.1:{probe_port}/github-probe") },
+            "secrets": { "token": "tok-1" }
+        }),
+        json!({
+            "kind": "github",
+            "name": "Bad GitHub Plain HTTP",
+            "config": { "repo": "acme/platform", "api_base": "http://api.github.com" },
+            "secrets": { "token": "tok-1" }
+        }),
+        json!({
+            "kind": "linear_jira",
+            "name": "Bad Linear Loopback",
+            "config": { "provider": "linear", "base_url": format!("http://127.0.0.1:{probe_port}/linear-probe") },
+            "secrets": { "api_token": "tok-1" }
+        }),
+        json!({
+            "kind": "linear_jira",
+            "name": "Bad Linear Private IP",
+            "config": { "provider": "jira", "base_url": "https://10.0.0.10/rest" },
+            "secrets": { "api_token": "tok-1" }
+        }),
+    ];
+
+    for payload in &rejected_creates {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/connectors")
+                    .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "POST /api/connectors must reject {}",
+            payload["name"]
+        );
+    }
+
+    // 2. Valid mock:// connectors succeed on POST, and PATCH rejects http://, private IPs, and non-Slack URLs with 422.
+    let create_wh = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "webhook",
+                        "name": "Valid Mock Webhook",
+                        "require_approval": false,
+                        "config": { "url": "mock://webhook" },
+                        "secrets": { "signing_secret": "short-val" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_wh.status(), StatusCode::CREATED);
+    let wh_body = body_json(create_wh).await;
+    let wh_id = wh_body["connector"]["id"].as_str().unwrap().to_string();
+    let mgr_team_id = wh_body["connector"]["team_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    for bad_url in [
+        "http://example.com/hook",
+        "https://127.0.0.1/hook",
+        "https://10.0.0.5/hook",
+        "https://[::1]/hook",
+        "https://[::ffff:169.254.169.254]/hook",
+    ] {
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/connectors/{wh_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "config": { "url": bad_url } }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            patch_res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "PATCH /api/connectors/:id must reject {bad_url}"
+        );
+    }
+
+    let create_slack = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/connectors")
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "kind": "slack",
+                        "name": "Valid Mock Slack",
+                        "require_approval": false,
+                        "config": { "channel": "#eng" },
+                        "secrets": { "webhook_url": "mock://slack" }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_slack.status(), StatusCode::CREATED);
+    let slack_id = body_json(create_slack).await["connector"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    for bad_slack in [
+        "http://hooks.slack.com/services/T0/B0/X",
+        "https://evil.example.com/services/T0/B0/X",
+        &format!("http://127.0.0.1:{probe_port}/slack-probe"),
+    ] {
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/connectors/{slack_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "secrets": { "webhook_url": bad_slack } }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            patch_res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "PATCH /api/connectors/:id must reject Slack webhook {bad_slack}"
+        );
+    }
+
+    // 3. Seed pre-existing DB connectors targeting the loopback probe listener across all 5 types
+    //    (including /redirect-start) and verify /test and /dispatch record ZERO loopback hits.
+    let mut wh_sec = HashMap::new();
+    wh_sec.insert("signing_secret".to_string(), "short-val".to_string());
+    let enc_wh = encrypt_secrets(&state.config.connector_encryption_key, &wh_sec).unwrap();
+
+    let mut bolna_sec = HashMap::new();
+    bolna_sec.insert("api_key".to_string(), "key-1".to_string());
+    let enc_bolna = encrypt_secrets(&state.config.connector_encryption_key, &bolna_sec).unwrap();
+
+    let mut slack_sec = HashMap::new();
+    slack_sec.insert(
+        "webhook_url".to_string(),
+        format!("http://127.0.0.1:{probe_port}/slack-probe"),
+    );
+    let enc_slack = encrypt_secrets(&state.config.connector_encryption_key, &slack_sec).unwrap();
+
+    let mut gh_sec = HashMap::new();
+    gh_sec.insert("token".to_string(), "tok-1".to_string());
+    let enc_gh = encrypt_secrets(&state.config.connector_encryption_key, &gh_sec).unwrap();
+
+    let mut lj_sec = HashMap::new();
+    lj_sec.insert("api_token".to_string(), "tok-1".to_string());
+    let enc_lj = encrypt_secrets(&state.config.connector_encryption_key, &lj_sec).unwrap();
+
+    let seeded: Vec<(&str, &str, String, String, bool)> = vec![
+        (
+            "probe-wh",
+            "webhook",
+            json!({ "url": format!("http://127.0.0.1:{probe_port}/webhook-probe") }).to_string(),
+            enc_wh.clone(),
+            true,
+        ),
+        (
+            "probe-redir",
+            "webhook",
+            json!({ "url": format!("http://127.0.0.1:{probe_port}/redirect-start") }).to_string(),
+            enc_wh,
+            true,
+        ),
+        (
+            "probe-bolna",
+            "bolna",
+            json!({ "agent_id": "agent-1", "base_url": format!("http://127.0.0.1:{probe_port}/bolna-probe") }).to_string(),
+            enc_bolna,
+            true,
+        ),
+        (
+            "probe-slack",
+            "slack",
+            json!({ "channel": "#eng" }).to_string(),
+            enc_slack,
+            true,
+        ),
+        (
+            "probe-gh",
+            "github",
+            json!({ "repo": "acme/platform", "api_base": format!("http://127.0.0.1:{probe_port}/github-probe") }).to_string(),
+            enc_gh,
+            false,
+        ),
+        (
+            "probe-lj",
+            "linear_jira",
+            json!({ "provider": "linear", "base_url": format!("http://127.0.0.1:{probe_port}/linear-probe") }).to_string(),
+            enc_lj,
+            false,
+        ),
+    ];
+
+    for (id, kind, cfg_json, enc, supports_dispatch) in seeded {
+        sqlx::query(
+            "INSERT INTO connectors (id, kind, name, enabled, team_id, scopes, allowed_roles, require_approval, config_json, secrets_encrypted)
+             VALUES (?, ?, ?, 1, ?, '[\"health_check\",\"dispatch\"]', '[]', 0, ?, ?)",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(id)
+        .bind(&mgr_team_id)
+        .bind(cfg_json)
+        .bind(enc)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        let test_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/connectors/{id}/test"))
+                    .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            test_res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "POST /api/connectors/{id}/test must be blocked with 422"
+        );
+
+        let dispatch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/connectors/{id}/dispatch"))
+                    .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "event": "standup.brief", "payload": { "text": "hi" } })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        if supports_dispatch {
+            assert_eq!(
+                dispatch_res.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "POST /api/connectors/{id}/dispatch must be blocked with 422"
+            );
+        } else {
+            // Read-only connectors (github, linear_jira) return 200 with delivered=false, status_code=501
+            assert_eq!(dispatch_res.status(), StatusCode::OK);
+            let body = body_json(dispatch_res).await;
+            assert_eq!(body["result"]["delivered"], false);
+            assert_eq!(body["result"]["status_code"], 501);
+        }
+    }
+
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "zero loopback listener hits must be recorded across all five connectors"
+    );
+}
+
+#[tokio::test]
 async fn test_connector_encryption_key_separation_and_legacy_fallback() {
     use standly_api::connectors::crypto::{decrypt_secrets, encrypt_secrets};
     use std::collections::HashMap;
