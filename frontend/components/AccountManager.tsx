@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ResolvedRole } from "@/lib/rbac";
 import type { AccountView } from "@/lib/types";
+import { useDisclosureFocus } from "@/lib/useDisclosureFocus";
 import { RoleTag, Tag } from "./Tags";
 
 export default function AccountManager({
@@ -28,6 +29,33 @@ export default function AccountManager({
   const [resetTarget, setResetTarget] = useState<string | null>(null);
   const [resetPasscode, setResetPasscode] = useState("");
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  const resetFormRef = useRef<HTMLFormElement>(null);
+  const resetInputRef = useRef<HTMLInputElement>(null);
+  const resetBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const lastResetTargetRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (resetTarget !== null) {
+      lastResetTargetRef.current = resetTarget;
+    }
+  }, [resetTarget]);
+
+  useDisclosureFocus({
+    open: resetTarget !== null,
+    openKey: resetTarget,
+    pending: rowBusy !== null,
+    containerRef: resetFormRef,
+    initialFocus: resetInputRef,
+    returnFocus: () => {
+      const id = lastResetTargetRef.current;
+      return id ? resetBtnRefs.current.get(id) ?? null : null;
+    },
+    onClose: () => {
+      setResetTarget(null);
+      setResetPasscode("");
+    },
+  });
 
   const roleMap = new Map(roles.map((r) => [r.id, r]));
 
@@ -236,9 +264,14 @@ export default function AccountManager({
                         ))}
                       </select>
                       <button
+                        ref={(el) => {
+                          if (el) resetBtnRefs.current.set(a.id, el);
+                          else resetBtnRefs.current.delete(a.id);
+                        }}
                         type="button"
                         className="btn btn-ghost"
                         disabled={rowBusy === a.id}
+                        aria-expanded={resetTarget === a.id}
                         onClick={() => {
                           setResetTarget(resetTarget === a.id ? null : a.id);
                           setResetPasscode("");
@@ -270,10 +303,12 @@ export default function AccountManager({
                   </div>
                   {resetTarget === a.id ? (
                     <form
+                      ref={resetFormRef}
                       onSubmit={(ev) => void onResetPasscode(ev, a.id)}
                       style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}
                     >
                       <input
+                        ref={resetInputRef}
                         type="password"
                         minLength={8}
                         placeholder="New passcode (min 8 chars)"

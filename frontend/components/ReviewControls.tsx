@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { DismissReason, InsightState, ReviewDecision } from "@/lib/types";
+import { useDisclosureFocus } from "@/lib/useDisclosureFocus";
 
 const REASONS: { value: DismissReason; label: string }[] = [
   { value: "not_a_dependency", label: "Not a real dependency" },
@@ -41,6 +42,42 @@ export default function ReviewControls({
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  const askBtnRef = useRef<HTMLButtonElement>(null);
+  const editBtnRef = useRef<HTMLButtonElement>(null);
+  const dismissBtnRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const dismissFieldRef = useRef<HTMLSelectElement>(null);
+  const askFieldRef = useRef<HTMLTextAreaElement>(null);
+  const editFieldRef = useRef<HTMLTextAreaElement>(null);
+  const lastModeRef = useRef<Exclude<Mode, null> | null>(null);
+
+  useEffect(() => {
+    if (mode !== null) {
+      lastModeRef.current = mode;
+    }
+  }, [mode]);
+
+  useDisclosureFocus({
+    open: canReview && mode !== null,
+    openKey: mode,
+    pending,
+    containerRef: formRef,
+    initialFocus: () => {
+      if (mode === "dismiss") return dismissFieldRef.current;
+      if (mode === "ask") return askFieldRef.current;
+      if (mode === "edit") return editFieldRef.current;
+      return null;
+    },
+    returnFocus: () => {
+      const m = lastModeRef.current;
+      if (m === "ask") return askBtnRef.current;
+      if (m === "edit") return editBtnRef.current;
+      if (m === "dismiss") return dismissBtnRef.current;
+      return null;
+    },
+    onClose: () => setMode(null),
+  });
+
   if (!canReview) {
     return <p className="explain">Reviewing needs a Tech Lead or manager role.</p>;
   }
@@ -72,25 +109,25 @@ export default function ReviewControls({
         <button type="button" className="btn-ghost" disabled={pending} aria-pressed={state === "resolved"} onClick={() => submit("resolved")}>
           Mark resolved
         </button>
-        <button type="button" className="btn-ghost" disabled={pending} aria-expanded={mode === "ask"} onClick={() => toggle("ask")}>
+        <button ref={askBtnRef} type="button" className="btn-ghost" disabled={pending} aria-expanded={mode === "ask"} onClick={() => toggle("ask")}>
           Ask on next call
         </button>
         <button type="button" className="btn-ghost" disabled={pending} aria-pressed={state === "deferred"} onClick={() => submit("deferred")}>
           Not now
         </button>
-        <button type="button" className="btn-ghost" disabled={pending} aria-expanded={mode === "edit"} onClick={() => toggle("edit")}>
+        <button ref={editBtnRef} type="button" className="btn-ghost" disabled={pending} aria-expanded={mode === "edit"} onClick={() => toggle("edit")}>
           Edit
         </button>
-        <button type="button" className="btn-ghost" disabled={pending} aria-expanded={mode === "dismiss"} onClick={() => toggle("dismiss")}>
+        <button ref={dismissBtnRef} type="button" className="btn-ghost" disabled={pending} aria-expanded={mode === "dismiss"} onClick={() => toggle("dismiss")}>
           Dismiss…
         </button>
       </div>
 
       {mode === "dismiss" && (
-        <div className="review-form">
+        <div ref={formRef} className="review-form">
           <label className="field-label">
             Why is this wrong? This label tunes future alerts.
-            <select value={reason} onChange={(e) => setReason(e.target.value as DismissReason)} disabled={pending}>
+            <select ref={dismissFieldRef} value={reason} onChange={(e) => setReason(e.target.value as DismissReason)} disabled={pending}>
               {REASONS.map((r) => (
                 <option key={r.value} value={r.value}>
                   {r.label}
@@ -108,10 +145,10 @@ export default function ReviewControls({
       )}
 
       {mode === "ask" && (
-        <div className="review-form">
+        <div ref={formRef} className="review-form">
           <label className="field-label">
             Neutral question for the engineer&apos;s next Standly call
-            <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} maxLength={300} />
+            <textarea ref={askFieldRef} rows={2} value={text} onChange={(e) => setText(e.target.value)} maxLength={300} />
           </label>
           <span className="explain">Your request counts as approval. It is asked once, on the next call, and nothing else is sent.</span>
           <div>
@@ -123,10 +160,10 @@ export default function ReviewControls({
       )}
 
       {mode === "edit" && (
-        <div className="review-form">
+        <div ref={formRef} className="review-form">
           <label className="field-label">
             Your interpretation (shown on the card, the AI text is kept for comparison)
-            <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} maxLength={500} />
+            <textarea ref={editFieldRef} rows={3} value={text} onChange={(e) => setText(e.target.value)} maxLength={500} />
           </label>
           <div>
             <button type="button" className="btn-ink btn-sm" disabled={pending || !text.trim()} onClick={() => submit("edited", { edited_summary: text })}>
