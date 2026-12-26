@@ -1,0 +1,4685 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Standly API",
+    "description": "Standly production primary API and internal AI service contracts",
+    "license": {
+      "name": ""
+    },
+    "version": "1.0.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "AccountDeactivatedResponse": {
+        "type": "object",
+        "required": [
+          "deactivated",
+          "sessions_revoked"
+        ],
+        "properties": {
+          "deactivated": {
+            "type": "string"
+          },
+          "sessions_revoked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AccountSingleResponse": {
+        "type": "object",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountView"
+          }
+        }
+      },
+      "AccountView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "title",
+          "team",
+          "roleId",
+          "active",
+          "source",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "AccountsListResponse": {
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountView"
+            }
+          }
+        }
+      },
+      "Action": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "description",
+          "payload",
+          "state",
+          "executes"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "insight_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "promise_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActionKind"
+          },
+          "description": {
+            "type": "string"
+          },
+          "target_employee_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "target_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/ActionState"
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delivered_call_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "executes": {
+            "type": "string"
+          },
+          "created_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ActionDecisionRequest": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ActionDecisionResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "decided_by"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          }
+        }
+      },
+      "ActionKind": {
+        "type": "string",
+        "enum": [
+          "coordinate_sync",
+          "follow_up_question",
+          "relay_eta"
+        ]
+      },
+      "ActionState": {
+        "type": "string",
+        "enum": [
+          "proposed",
+          "approved",
+          "rejected",
+          "delivered"
+        ]
+      },
+      "AddAliasRequest": {
+        "type": "object",
+        "required": [
+          "alias",
+          "employee_id"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "speaker_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "AgentReply": {
+        "type": "object",
+        "required": [
+          "question",
+          "spoken",
+          "lead",
+          "items",
+          "sources"
+        ],
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "spoken": {
+            "type": "string"
+          },
+          "lead": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CitedSource"
+            }
+          },
+          "matchedInsightId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grounded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "intent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handledBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AliasResponse": {
+        "type": "object",
+        "required": [
+          "alias",
+          "employee_id"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "speaker_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "AppMode": {
+        "type": "string",
+        "enum": [
+          "local",
+          "demo",
+          "production"
+        ]
+      },
+      "CallCommitmentEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "actor",
+          "created_at",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_update_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "day": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "CallContext": {
+        "type": "object",
+        "required": [
+          "employee_name",
+          "language",
+          "previous_commitments",
+          "last_reported_blockers",
+          "scrum_questions",
+          "teammates_waiting_on_you",
+          "approved_follow_up_questions",
+          "updates_for_you",
+          "your_open_promises"
+        ],
+        "properties": {
+          "employee_name": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "type": "string"
+          },
+          "previous_commitments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallContextCommitment"
+            }
+          },
+          "last_reported_blockers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scrum_questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "teammates_waiting_on_you": {
+            "type": "array",
+            "items": {}
+          },
+          "approved_follow_up_questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updates_for_you": {
+            "type": "array",
+            "items": {}
+          },
+          "your_open_promises": {
+            "type": "array",
+            "items": {}
+          }
+        }
+      },
+      "CallContextCommitment": {
+        "type": "object",
+        "required": [
+          "description",
+          "status"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "expected_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "blocker": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CallContextPreviewResponse": {
+        "type": "object",
+        "required": [
+          "as_of",
+          "live",
+          "user_data"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "user_data": {
+            "$ref": "#/components/schemas/CallContext"
+          }
+        }
+      },
+      "CallCorrectionSummary": {
+        "type": "object",
+        "required": [
+          "field",
+          "corrected_by",
+          "created_at"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "old_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "corrected_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "CallDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "employee_id",
+          "employee_name",
+          "status",
+          "source",
+          "is_simulated",
+          "processing_status",
+          "created_at",
+          "has_transcript",
+          "commitment_events",
+          "promises",
+          "corrections",
+          "webhook_events"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "provider_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/CallSource"
+          },
+          "is_simulated": {
+            "type": "boolean"
+          },
+          "call_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "processing_status": {
+            "type": "string"
+          },
+          "processing_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_synced_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "has_transcript": {
+            "type": "boolean"
+          },
+          "transcript_purged_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UpdateRow"
+              }
+            ]
+          },
+          "commitment_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallCommitmentEvent"
+            }
+          },
+          "promises": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PromiseRow"
+            }
+          },
+          "corrections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallCorrectionSummary"
+            }
+          },
+          "webhook_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventRow"
+            }
+          }
+        }
+      },
+      "CallInitiateRequest": {
+        "type": "object",
+        "required": [
+          "employee_id"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CallInitiateResponse": {
+        "type": "object",
+        "required": [
+          "call_id",
+          "execution_id",
+          "status",
+          "source",
+          "context"
+        ],
+        "properties": {
+          "call_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/CallSource"
+          },
+          "context": {
+            "$ref": "#/components/schemas/CallContext"
+          }
+        }
+      },
+      "CallRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "employee_id",
+          "employee_name",
+          "status",
+          "source",
+          "is_simulated",
+          "processing_status",
+          "created_at",
+          "has_transcript"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "provider_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/CallSource"
+          },
+          "is_simulated": {
+            "type": "boolean"
+          },
+          "call_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "processing_status": {
+            "type": "string"
+          },
+          "processing_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_synced_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "has_transcript": {
+            "type": "boolean"
+          },
+          "transcript_purged_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "update_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "retry_eligible": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CallSource": {
+        "type": "string",
+        "enum": [
+          "live",
+          "simulated",
+          "seed"
+        ]
+      },
+      "CallsSyncResponse": {
+        "type": "object",
+        "required": [
+          "synced",
+          "updated",
+          "results",
+          "mode"
+        ],
+        "properties": {
+          "synced": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {}
+          },
+          "mode": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangePasscodeRequest": {
+        "type": "object",
+        "required": [
+          "current_passcode",
+          "new_passcode"
+        ],
+        "properties": {
+          "current_passcode": {
+            "type": "string"
+          },
+          "new_passcode": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangePasscodeResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "other_sessions_revoked"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "other_sessions_revoked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CitedSource": {
+        "type": "object",
+        "required": [
+          "update_id",
+          "employee",
+          "quote"
+        ],
+        "properties": {
+          "update_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "call_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quote": {
+            "type": "string"
+          }
+        }
+      },
+      "Commitment": {
+        "type": "object",
+        "required": [
+          "id",
+          "employee_id",
+          "employee_name",
+          "description",
+          "status",
+          "effective_status",
+          "reported_done",
+          "verified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expected_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "effective_status": {
+            "$ref": "#/components/schemas/EffectiveCommitmentStatus"
+          },
+          "reported_done": {
+            "type": "boolean"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "verification_method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verification_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocker": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_update_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "source_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "events": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CommitmentEvent"
+            }
+          }
+        }
+      },
+      "CommitmentEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "actor",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "commitment_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_update_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "day": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "CommitmentStatus": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "in_progress",
+          "not_completed",
+          "unknown"
+        ]
+      },
+      "CommitmentStatusRequest": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CommitmentStatusResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CommitmentVerifiedResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "verified",
+          "verification_method",
+          "verified_by"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "verification_method": {
+            "type": "string"
+          },
+          "verified_by": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorCatalogEntry": {
+        "type": "object",
+        "required": [
+          "kind",
+          "display_name",
+          "description",
+          "config_fields",
+          "secret_fields"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "config_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCatalogField"
+            }
+          },
+          "secret_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCatalogField"
+            }
+          }
+        }
+      },
+      "ConnectorCatalogField": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "required",
+          "placeholder",
+          "description"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorCatalogResponse": {
+        "type": "object",
+        "required": [
+          "catalog"
+        ],
+        "properties": {
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCatalogEntry"
+            }
+          }
+        }
+      },
+      "ConnectorDeletedResponse": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorDispatchResponse": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/ConnectorDispatchResult"
+          }
+        }
+      },
+      "ConnectorDispatchResult": {
+        "type": "object",
+        "required": [
+          "delivered",
+          "message"
+        ],
+        "properties": {
+          "delivered": {
+            "type": "boolean"
+          },
+          "status_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorSingleResponse": {
+        "type": "object",
+        "required": [
+          "connector"
+        ],
+        "properties": {
+          "connector": {
+            "$ref": "#/components/schemas/ConnectorView"
+          }
+        }
+      },
+      "ConnectorTestResponse": {
+        "type": "object",
+        "required": [
+          "result",
+          "connector"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/ConnectorTestResult"
+          },
+          "connector": {
+            "$ref": "#/components/schemas/ConnectorView"
+          }
+        }
+      },
+      "ConnectorTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "latency_ms"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ConnectorView": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "enabled",
+          "config",
+          "secrets",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "last_tested_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_test_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "last_test_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorsListResponse": {
+        "type": "object",
+        "required": [
+          "connectors",
+          "catalog"
+        ],
+        "properties": {
+          "connectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorView"
+            }
+          },
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCatalogEntry"
+            }
+          }
+        }
+      },
+      "ConsentRequest": {
+        "type": "object",
+        "required": [
+          "consent"
+        ],
+        "properties": {
+          "consent": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConsentResponse": {
+        "type": "object",
+        "required": [
+          "consent"
+        ],
+        "properties": {
+          "consent": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CorrectionCount": {
+        "type": "object",
+        "required": [
+          "field",
+          "n"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CreateAccountRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "title",
+          "roleId",
+          "passcode"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "passcode": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateConnectorRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "config": {},
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "CreateEmployeeRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "phone"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "consent": {
+            "type": "boolean"
+          },
+          "calling_window_start": {
+            "type": "string"
+          },
+          "calling_window_end": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateRoleRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "inherits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "type": "string"
+          },
+          "visibleRoleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tone": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DailyReport": {
+        "type": "object",
+        "required": [
+          "date",
+          "summary",
+          "definitions",
+          "not_called_yet",
+          "skipped",
+          "key_insights",
+          "recommended_actions",
+          "insights",
+          "team"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "team_filter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ReportSummary"
+          },
+          "definitions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "not_called_yet": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportEmployeeRef"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportEmployeeRef"
+            }
+          },
+          "key_insights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recommended_actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "insights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Insight"
+            }
+          },
+          "team": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTeamMember"
+            }
+          }
+        }
+      },
+      "DeletionRequestResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "DemoAccountView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "title",
+          "team",
+          "roleId",
+          "roleLabel",
+          "roleGroup",
+          "roleTone"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "roleGroup": {
+            "type": "string"
+          },
+          "roleTone": {
+            "type": "string"
+          },
+          "demoPasscode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DemoAccountsResponse": {
+        "type": "object",
+        "required": [
+          "accounts",
+          "roles",
+          "permissions"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DemoAccountView"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedRole"
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PermissionDef"
+            }
+          }
+        }
+      },
+      "DemoResetResponse": {
+        "type": "object",
+        "required": [
+          "reset",
+          "employees",
+          "updates",
+          "clock"
+        ],
+        "properties": {
+          "reset": {
+            "type": "boolean"
+          },
+          "employees": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updates": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "clock": {
+            "type": "string"
+          }
+        }
+      },
+      "DemoScenario": {
+        "type": "object",
+        "required": [
+          "id",
+          "employee",
+          "title",
+          "shows",
+          "duration_seconds",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "shows": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "duration_seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DemoScenarioDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "employee",
+          "title",
+          "shows",
+          "duration_seconds",
+          "transcript"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "shows": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "duration_seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "transcript": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DemoStatus": {
+        "type": "object",
+        "required": [
+          "mode",
+          "is_demo",
+          "clock",
+          "clock_pinned",
+          "bolna_live",
+          "scenarios"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/AppMode"
+          },
+          "is_demo": {
+            "type": "boolean"
+          },
+          "clock": {
+            "type": "string"
+          },
+          "clock_pinned": {
+            "type": "boolean"
+          },
+          "bolna_live": {
+            "type": "boolean"
+          },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DemoScenario"
+            }
+          }
+        }
+      },
+      "DependencyGraphData": {
+        "type": "object",
+        "required": [
+          "as_of",
+          "nodes",
+          "edges",
+          "promises"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            }
+          },
+          "promises": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PromiseRow"
+            }
+          }
+        }
+      },
+      "DirectoryActorView": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "team",
+          "roleId",
+          "roleLabel",
+          "roleTone",
+          "scope",
+          "permissions",
+          "visibleRoleIds"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "roleTone": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "visibleRoleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DirectoryResponse": {
+        "type": "object",
+        "required": [
+          "actor",
+          "totalUsersInSource",
+          "visibleUsers",
+          "hiddenUsersCount",
+          "hiddenRoles",
+          "roleCoverage"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/DirectoryActorView"
+          },
+          "totalUsersInSource": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visibleUsers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryUser"
+            }
+          },
+          "hiddenUsersCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hiddenRoles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HiddenRoleSummary"
+            }
+          },
+          "roleCoverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleCoverageRow"
+            }
+          }
+        }
+      },
+      "DirectoryUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "title",
+          "team",
+          "roleId",
+          "roleLabel",
+          "roleGroup",
+          "roleTier",
+          "roleTone",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "roleGroup": {
+            "type": "string"
+          },
+          "roleTier": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "roleTone": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "consent": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "callingWindow": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "backendEmployeeId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "DismissReason": {
+        "type": "string",
+        "enum": [
+          "not_a_dependency",
+          "not_a_blocker",
+          "already_resolved",
+          "wrong_person",
+          "wrong_commitment",
+          "duplicate",
+          "wrong_recommendation",
+          "other"
+        ]
+      },
+      "DispatchConnectorRequest": {
+        "type": "object",
+        "required": [
+          "event"
+        ],
+        "properties": {
+          "event": {
+            "type": "string"
+          },
+          "payload": {}
+        }
+      },
+      "EffectiveCommitmentStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "in_progress",
+          "delayed",
+          "reported_done"
+        ]
+      },
+      "EffectivePromiseState": {
+        "type": "string",
+        "enum": [
+          "open",
+          "past_due",
+          "delivered",
+          "cancelled"
+        ]
+      },
+      "Employee": {
+        "type": "object",
+        "required": [
+          "id",
+          "team_id",
+          "name",
+          "phone",
+          "team",
+          "consent",
+          "calling_window_start",
+          "calling_window_end",
+          "timezone",
+          "language",
+          "skipping_today",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "type": "string"
+          },
+          "consent": {
+            "type": "boolean"
+          },
+          "calling_window_start": {
+            "type": "string"
+          },
+          "calling_window_end": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "skip_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skipping_today": {
+            "type": "boolean"
+          },
+          "consent_updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "last_call": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EmployeeLastCall"
+              }
+            ]
+          }
+        }
+      },
+      "EmployeeCallSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "source",
+          "processing_status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "execution_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "call_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "processing_status": {
+            "type": "string"
+          }
+        }
+      },
+      "EmployeeLastCall": {
+        "type": "object",
+        "required": [
+          "status",
+          "source"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "call_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "detail",
+          "code"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "Evidence": {
+        "type": "object",
+        "required": [
+          "update_id",
+          "employee",
+          "quote"
+        ],
+        "properties": {
+          "update_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "update_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quote": {
+            "type": "string"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ExtractRequest": {
+        "type": "object",
+        "required": [
+          "transcript",
+          "employee_name"
+        ],
+        "properties": {
+          "transcript": {
+            "type": "string"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "known_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roster": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "aliases": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                }
+              ]
+            }
+          },
+          "extracted_data": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "today": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ExtractResponse": {
+        "type": "object",
+        "required": [
+          "update",
+          "method",
+          "redacted_transcript"
+        ],
+        "properties": {
+          "update": {
+            "$ref": "#/components/schemas/ExtractedUpdate"
+          },
+          "method": {
+            "type": "string"
+          },
+          "redacted_transcript": {
+            "type": "string"
+          }
+        }
+      },
+      "ExtractedUpdate": {
+        "type": "object",
+        "required": [
+          "employee_name"
+        ],
+        "properties": {
+          "employee_name": {
+            "type": "string"
+          },
+          "yesterday_update": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previous_commitment_status": {
+            "$ref": "#/components/schemas/CommitmentStatus"
+          },
+          "today_plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "uncertain_dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expected_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "GraphEdge": {
+        "type": "object",
+        "required": [
+          "from_id",
+          "to_id",
+          "from",
+          "to",
+          "subject",
+          "mutual",
+          "evidence"
+        ],
+        "properties": {
+          "from_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "to_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "mutual": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          }
+        }
+      },
+      "GraphNode": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "team"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "mode"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          }
+        }
+      },
+      "HiddenRoleSummary": {
+        "type": "object",
+        "required": [
+          "roleId",
+          "roleLabel",
+          "roleGroup",
+          "count",
+          "reason"
+        ],
+        "properties": {
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "roleGroup": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "Insight": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "severity",
+          "title",
+          "body",
+          "employees",
+          "evidence",
+          "recommended_action"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InsightKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InsightStatus"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/InsightSeverity"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "employees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "employee_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "candidates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          },
+          "recommended_action": {
+            "type": "string"
+          },
+          "review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InsightReview"
+              }
+            ]
+          },
+          "review_history": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/InsightReview"
+            }
+          },
+          "state": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InsightState"
+              }
+            ]
+          },
+          "edited_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_evidence_since_review": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "first_seen_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_new": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "needs_review": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "days_reported": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "first_seen": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitment_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "subject_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            }
+          }
+        }
+      },
+      "InsightKind": {
+        "type": "string",
+        "enum": [
+          "circular_dependency",
+          "one_way_dependency",
+          "ambiguous_dependency",
+          "recurring_blocker",
+          "delayed_commitment"
+        ]
+      },
+      "InsightReview": {
+        "type": "object",
+        "required": [
+          "decision",
+          "reviewer_name",
+          "reviewed_at"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ReviewDecision"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DismissReason"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "edited_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer_name": {
+            "type": "string"
+          },
+          "reviewed_at": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "InsightReviewCreatedResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "insight_id",
+          "decision",
+          "reviewer_name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "insight_id": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "edited_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer_name": {
+            "type": "string"
+          }
+        }
+      },
+      "InsightReviewRequest": {
+        "type": "object",
+        "required": [
+          "decision",
+          "as_of"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "edited_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "InsightSeverity": {
+        "type": "string",
+        "enum": [
+          "high",
+          "medium",
+          "low"
+        ]
+      },
+      "InsightState": {
+        "type": "string",
+        "enum": [
+          "open",
+          "accepted",
+          "deferred",
+          "dismissed",
+          "resolved",
+          "clarification_requested"
+        ]
+      },
+      "InsightStatus": {
+        "type": "string",
+        "enum": [
+          "potential",
+          "uncertain",
+          "confirmed"
+        ]
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "email",
+          "passcode"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "passcode": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": [
+          "user",
+          "csrfToken"
+        ],
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserView"
+          },
+          "csrfToken": {
+            "type": "string"
+          }
+        }
+      },
+      "MissingRoleSummary": {
+        "type": "object",
+        "required": [
+          "roleId",
+          "roleLabel"
+        ],
+        "properties": {
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "OkResponse": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PermissionDef": {
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "PromiseRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "owner_id",
+          "beneficiary_id",
+          "beneficiary_name",
+          "subject",
+          "state",
+          "effective_state"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "owner_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "beneficiary_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "beneficiary_name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_update_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "source_call_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "quote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/PromiseState"
+          },
+          "effective_state": {
+            "$ref": "#/components/schemas/EffectivePromiseState"
+          },
+          "created_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PromiseState": {
+        "type": "string",
+        "enum": [
+          "open",
+          "delivered",
+          "cancelled"
+        ]
+      },
+      "PromiseStateRequest": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "PromiseStateResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "QualityResponse": {
+        "type": "object",
+        "required": [
+          "by_kind",
+          "corrections"
+        ],
+        "properties": {
+          "by_kind": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "corrections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorrectionCount"
+            }
+          }
+        }
+      },
+      "RbacRolesResponse": {
+        "type": "object",
+        "required": [
+          "permissions",
+          "roles"
+        ],
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PermissionDef"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedRole"
+            }
+          }
+        }
+      },
+      "ReadinessChecks": {
+        "type": "object",
+        "required": [
+          "database",
+          "ai_service"
+        ],
+        "properties": {
+          "database": {
+            "type": "string"
+          },
+          "ai_service": {
+            "type": "string"
+          }
+        }
+      },
+      "ReadyResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "checks",
+          "mode"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/ReadinessChecks"
+          },
+          "mode": {
+            "type": "string"
+          }
+        }
+      },
+      "RedactRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "RedactResponse": {
+        "type": "object",
+        "required": [
+          "redacted"
+        ],
+        "properties": {
+          "redacted": {
+            "type": "string"
+          }
+        }
+      },
+      "ReportEmployeeRef": {
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee": {
+            "type": "string"
+          }
+        }
+      },
+      "ReportSummary": {
+        "type": "object",
+        "required": [
+          "employees_registered",
+          "eligible_engineers",
+          "calls_completed",
+          "calls_pending",
+          "calls_failed",
+          "not_called_yet",
+          "skipped_today",
+          "updates_today",
+          "blockers_reported_today",
+          "active_blockers",
+          "commitments_incomplete",
+          "awaiting_verification",
+          "insight_count",
+          "new_insights",
+          "needs_review"
+        ],
+        "properties": {
+          "employees_registered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eligible_engineers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls_completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls_pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls_failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "not_called_yet": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped_today": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updates_today": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blockers_reported_today": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_blockers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "commitments_incomplete": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "awaiting_verification": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "insight_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "new_insights": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "needs_review": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ReportTeamMember": {
+        "type": "object",
+        "required": [
+          "employee_id",
+          "employee",
+          "latest_update_date",
+          "blockers",
+          "source_update_id",
+          "reported_today"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "latest_update_date": {
+            "type": "string"
+          },
+          "yesterday_update": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "today_plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source_update_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "call_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "reported_today": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResetPasscodeRequest": {
+        "type": "object",
+        "required": [
+          "new_passcode"
+        ],
+        "properties": {
+          "new_passcode": {
+            "type": "string"
+          }
+        }
+      },
+      "ResetPasscodeResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "account_id",
+          "sessions_revoked"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "sessions_revoked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ResolvedRole": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "group",
+          "tier",
+          "inherits",
+          "scope",
+          "visibleRoleIds",
+          "tone",
+          "permissions",
+          "effectivePermissions",
+          "effectiveVisibleRoleIds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "inherits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "type": "string"
+          },
+          "visibleRoleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tone": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effectivePermissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effectiveVisibleRoleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ReviewDecision": {
+        "type": "string",
+        "enum": [
+          "accepted",
+          "dismissed",
+          "deferred",
+          "resolved",
+          "clarification_requested",
+          "edited"
+        ]
+      },
+      "RevokeAllSessionsRequest": {
+        "type": "object",
+        "properties": {
+          "include_current": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RoleAuditActor": {
+        "type": "object",
+        "required": [
+          "name",
+          "roleId",
+          "roleLabel",
+          "scope"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleAuditResponse": {
+        "type": "object",
+        "required": [
+          "actor",
+          "definedRoleCount",
+          "visibleRoleCount",
+          "missingRoles",
+          "roleCoverage",
+          "totalUsersInSource",
+          "visibleUsersCount"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/RoleAuditActor"
+          },
+          "definedRoleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visibleRoleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missingRoles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingRoleSummary"
+            }
+          },
+          "roleCoverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleCoverageRow"
+            }
+          },
+          "totalUsersInSource": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visibleUsersCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RoleCoverageRow": {
+        "type": "object",
+        "required": [
+          "roleId",
+          "roleLabel",
+          "roleGroup",
+          "roleTier",
+          "roleTone",
+          "totalCount",
+          "visibleCount",
+          "hiddenCount",
+          "visible"
+        ],
+        "properties": {
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "roleGroup": {
+            "type": "string"
+          },
+          "roleTier": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "roleTone": {
+            "type": "string"
+          },
+          "totalCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visibleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hiddenCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RoleCreatedResponse": {
+        "type": "object",
+        "required": [
+          "roles"
+        ],
+        "properties": {
+          "role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResolvedRole"
+              }
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedRole"
+            }
+          }
+        }
+      },
+      "RoleDeletedResponse": {
+        "type": "object",
+        "required": [
+          "deleted",
+          "roles"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedRole"
+            }
+          }
+        }
+      },
+      "SelfEmployeeProfile": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "consent",
+          "calling_window_start",
+          "calling_window_end",
+          "timezone",
+          "language",
+          "skipping_today"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "consent": {
+            "type": "boolean"
+          },
+          "calling_window_start": {
+            "type": "string"
+          },
+          "calling_window_end": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "skip_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skipping_today": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SelfRecordResponse": {
+        "type": "object",
+        "required": [
+          "employee",
+          "updates",
+          "commitments",
+          "promises",
+          "transcript_views",
+          "never_stored"
+        ],
+        "properties": {
+          "employee": {
+            "$ref": "#/components/schemas/SelfEmployeeProfile"
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpdateRow"
+            }
+          },
+          "commitments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Commitment"
+            }
+          },
+          "promises": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PromiseRow"
+            }
+          },
+          "transcript_views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptViewEvent"
+            }
+          },
+          "never_stored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exported_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SessionRevokedResponse": {
+        "type": "object",
+        "required": [
+          "revoked"
+        ],
+        "properties": {
+          "revoked": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionView": {
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "last_seen_at",
+          "expires_at",
+          "is_current"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ip_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "is_current": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SessionsResponse": {
+        "type": "object",
+        "required": [
+          "sessions"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionView"
+            }
+          }
+        }
+      },
+      "SessionsRevokedAllResponse": {
+        "type": "object",
+        "required": [
+          "revoked_count"
+        ],
+        "properties": {
+          "revoked_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "SimulateCallRequest": {
+        "type": "object",
+        "required": [
+          "employee_id"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scenario_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SimulationResult": {
+        "type": "object",
+        "required": [
+          "call_id",
+          "execution_id",
+          "update_id",
+          "source",
+          "status",
+          "context_sent",
+          "trace"
+        ],
+        "properties": {
+          "call_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "update_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source": {
+            "$ref": "#/components/schemas/CallSource"
+          },
+          "status": {
+            "type": "string"
+          },
+          "context_sent": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SimulationTraceStep"
+            }
+          },
+          "update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UpdateRow"
+              }
+            ]
+          }
+        }
+      },
+      "SimulationTraceStep": {
+        "type": "object",
+        "required": [
+          "step",
+          "detail"
+        ],
+        "properties": {
+          "step": {
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "SkillExecuteRequest": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "config": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SkillExecuteResponse": {
+        "type": "object",
+        "required": [
+          "skill_id",
+          "version",
+          "ok",
+          "output",
+          "duration_ms"
+        ],
+        "properties": {
+          "skill_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "output": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "duration_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SkillListResponse": {
+        "type": "object",
+        "required": [
+          "skills"
+        ],
+        "properties": {
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillMetadata"
+            }
+          }
+        }
+      },
+      "SkillMetadata": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "description",
+          "input_schema",
+          "output_schema"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "input_schema": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "output_schema": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "config_schema": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SkillRunResult": {
+        "type": "object",
+        "required": [
+          "skill",
+          "skill_id",
+          "version",
+          "ok",
+          "duration_ms",
+          "output"
+        ],
+        "properties": {
+          "skill": {
+            "type": "string"
+          },
+          "skill_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "output": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SkipTodayResponse": {
+        "type": "object",
+        "required": [
+          "skip_date"
+        ],
+        "properties": {
+          "skip_date": {
+            "type": "string"
+          }
+        }
+      },
+      "TimelineEvent": {
+        "type": "object",
+        "required": [
+          "type",
+          "at",
+          "employee",
+          "text"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/TimelineEventType"
+          },
+          "at": {
+            "type": "string"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "update_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "call_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "commitment_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "TimelineEventType": {
+        "type": "string",
+        "enum": [
+          "update",
+          "commitment",
+          "promise"
+        ]
+      },
+      "TranscriptViewEvent": {
+        "type": "object",
+        "required": [
+          "actor",
+          "created_at"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateAccountRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roleId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateConnectorRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "config": {},
+          "secrets": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UpdateCorrection": {
+        "type": "object",
+        "required": [
+          "id",
+          "update_id",
+          "field",
+          "corrected_by",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "update_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "field": {
+            "type": "string"
+          },
+          "old_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "corrected_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateCorrectionRequest": {
+        "type": "object",
+        "properties": {
+          "yesterday_update": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "today_plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blockers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependencies": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "uncertain_dependencies": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "previous_commitment_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateEmployeeRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "consent": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "calling_window_start": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "calling_window_end": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skip_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "employee_id",
+          "employee_name",
+          "update_date",
+          "previous_commitment_status",
+          "blockers",
+          "dependencies",
+          "uncertain_dependencies",
+          "extraction_method",
+          "corrected"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "call_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "call_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "update_date": {
+            "type": "string"
+          },
+          "yesterday_update": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previous_commitment_status": {
+            "type": "string"
+          },
+          "today_plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "uncertain_dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extraction_method": {
+            "type": "string"
+          },
+          "corrected": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UserView": {
+        "type": "object",
+        "required": [
+          "accountId",
+          "email",
+          "name",
+          "title",
+          "team",
+          "roleId",
+          "roleLabel",
+          "roleGroup",
+          "roleTone",
+          "scope",
+          "permissions",
+          "visibleRoleIds"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "roleId": {
+            "type": "string"
+          },
+          "roleLabel": {
+            "type": "string"
+          },
+          "roleGroup": {
+            "type": "string"
+          },
+          "roleTone": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "visibleRoleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "VoiceQueryRequest": {
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "VoiceStatusResponse": {
+        "type": "object",
+        "required": [
+          "provider",
+          "mode",
+          "app_mode",
+          "configured",
+          "baseUrl",
+          "callingWindowDefault",
+          "canInitiateCalls",
+          "canUseVoice"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "app_mode": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "callingWindowDefault": {
+            "type": "string"
+          },
+          "canInitiateCalls": {
+            "type": "boolean"
+          },
+          "canUseVoice": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WebhookEventRow": {
+        "type": "object",
+        "required": [
+          "event_id",
+          "received_at"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "provider_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received_at": {
+            "type": "string"
+          }
+        }
+      },
+      "WebhookResultResponse": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
