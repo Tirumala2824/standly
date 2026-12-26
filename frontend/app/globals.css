@@ -852,6 +852,44 @@ kbd {
   font-size: 12px;
   color: var(--deck-text-2);
 }
+.deck-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--deck-line);
+  font-size: 12px;
+  color: var(--deck-text-2);
+}
+.deck-control-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.deck-select {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--deck-line-strong);
+  background: var(--deck-raised);
+  color: var(--deck-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.deck-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.deck-checkbox {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--lime);
+  cursor: pointer;
+}
 
 /* =====================================================================
    Cited answer
