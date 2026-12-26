@@ -6,6 +6,7 @@ import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import CancelCallButton from "@/components/CancelCallButton";
 import ModeBanner from "@/components/ModeBanner";
+import OpsRefreshHeader from "@/components/OpsRefreshHeader";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import SyncCallsButton from "@/components/SyncCallsButton";
 import { Tag, callTone } from "@/components/Tags";
@@ -46,6 +47,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   for (const c of calls) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
   const attention = calls.filter((c) => c.processing_status === "failed" || c.retry_eligible || ["queued", "ringing", "in_progress", "disconnected", "dry_run"].includes(c.status));
   const canCall = hasPermission(session.permissions, "calls:initiate");
+  const renderedAt = new Date().toISOString();
 
   return (
     <>
@@ -63,6 +65,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           <SyncCallsButton />
         </div>
       </header>
+
+      <OpsRefreshHeader initialUpdatedAt={renderedAt} route="/calls" />
 
       <div className="dash-grid">
         <div className="dash-col">

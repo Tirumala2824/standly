@@ -4,6 +4,7 @@ import DataTableContainer from "@/components/DataTableContainer";
 import FilterLinkTabs from "@/components/FilterLinkTabs";
 import InsightCard from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import OpsRefreshHeader from "@/components/OpsRefreshHeader";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { formatDayMonth } from "@/lib/brief";
@@ -49,6 +50,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
   const decided = actions.filter((a) => a.state !== "proposed");
+  const renderedAt = new Date().toISOString();
 
   return (
     <>
@@ -63,6 +65,8 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           </p>
         </div>
       </header>
+
+      <OpsRefreshHeader initialUpdatedAt={renderedAt} route="/review" />
 
       <FilterLinkTabs
         label="Filter by decision"

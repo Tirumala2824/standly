@@ -3,6 +3,7 @@ import AccessRestricted from "@/components/AccessRestricted";
 import ConnectorsPanel from "@/components/ConnectorsPanel";
 import McpPanel from "@/components/McpPanel";
 import McpServersPanel from "@/components/McpServersPanel";
+import OpsRefreshHeader from "@/components/OpsRefreshHeader";
 import PluginsPanel from "@/components/PluginsPanel";
 import SkillsPanel from "@/components/SkillsPanel";
 import { getJSONOr } from "@/lib/api";
@@ -96,6 +97,7 @@ export default async function IntegrationsPage() {
   const aiReachable = skillData.reachable ?? skillData.skills.length > 0;
   const pluginsReachable = pluginData.reachable ?? pluginData.plugins.length > 0;
   const mcpToolCount = mcpServers.servers.reduce((acc, s) => acc + s.tools.length, 0);
+  const renderedAt = new Date().toISOString();
 
   return (
     <div className="stack-lg">
@@ -128,6 +130,8 @@ export default async function IntegrationsPage() {
           skills hosted by the Python AI microservice.
         </p>
       </header>
+
+      <OpsRefreshHeader initialUpdatedAt={renderedAt} route="/integrations" />
 
       {canConnectors ? (
         <McpServersPanel servers={mcpServers.servers} policy={mcpServers.policy} />

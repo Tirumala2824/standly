@@ -7,6 +7,7 @@ import DataTableContainer from "@/components/DataTableContainer";
 import DependencyGraph from "@/components/DependencyGraph";
 import InsightCard, { StateChip } from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
+import OpsRefreshHeader from "@/components/OpsRefreshHeader";
 import SimulateCallPanel from "@/components/SimulateCallPanel";
 import { getJSON, getJSONOr } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
@@ -45,6 +46,7 @@ export default async function DashboardPage({ searchParams }: Props) {
   ]);
 
   const canReview = hasPermission(session.permissions, "commitments:verify");
+  const renderedAt = new Date().toISOString();
   const canCall = hasPermission(session.permissions, "calls:initiate");
   const s = report.summary;
   const empById = new Map(employees.map((e) => [e.id, e]));
@@ -115,6 +117,8 @@ export default async function DashboardPage({ searchParams }: Props) {
           </form>
         </div>
       </header>
+
+      <OpsRefreshHeader initialUpdatedAt={renderedAt} route="/" />
 
       {!hasData && latestData && latestData !== date ? (
         <div className="callout-dashed" style={{ marginBottom: 24 }}>
