@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { deleteJSON, errorText, patchJSON, postJSON } from "@/lib/api";
 import type { ResolvedRole } from "@/lib/rbac";
 import type { AccountView } from "@/lib/types";
@@ -17,6 +17,7 @@ export default function AccountManager({
   currentUserId: string;
 }) {
   const router = useRouter();
+  const baseId = useId();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [title, setTitle] = useState("");
@@ -207,6 +208,10 @@ export default function AccountManager({
             {accounts.map((a) => {
               const role = roleMap.get(a.roleId);
               const isSelf = a.id === currentUserId;
+              const isResetOpen = resetTarget === a.id;
+              const resetFormId = `${baseId}-reset-form-${a.id}`;
+              const resetInputId = `${baseId}-reset-input-${a.id}`;
+              const resetHintId = `${baseId}-reset-hint-${a.id}`;
               return (
                 <li key={a.id}>
                   <div className="side-row" style={{ gap: 12, flexWrap: "wrap" }}>
@@ -238,9 +243,11 @@ export default function AccountManager({
                       <button
                         type="button"
                         className="btn btn-ghost"
+                        aria-expanded={isResetOpen}
+                        aria-controls={isResetOpen ? resetFormId : undefined}
                         disabled={rowBusy === a.id}
                         onClick={() => {
-                          setResetTarget(resetTarget === a.id ? null : a.id);
+                          setResetTarget(isResetOpen ? null : a.id);
                           setResetPasscode("");
                         }}
                       >
@@ -268,25 +275,40 @@ export default function AccountManager({
                       )}
                     </div>
                   </div>
-                  {resetTarget === a.id ? (
+                  {isResetOpen ? (
                     <form
+                      id={resetFormId}
                       onSubmit={(ev) => void onResetPasscode(ev, a.id)}
-                      style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}
+                      style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}
                     >
-                      <input
-                        type="password"
-                        minLength={8}
-                        placeholder="New passcode (min 8 chars)"
-                        value={resetPasscode}
-                        onChange={(e) => setResetPasscode(e.target.value)}
-                        required
-                      />
-                      <button type="submit" className="btn-ink" disabled={rowBusy === a.id}>
-                        Confirm reset
-                      </button>
-                      <button type="button" className="btn btn-ghost" onClick={() => setResetTarget(null)}>
-                        Cancel
-                      </button>
+                      <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+                        <label
+                          className="field-label"
+                          htmlFor={resetInputId}
+                          style={{ minWidth: 240, maxWidth: "100%" }}
+                        >
+                          New passcode for {a.name}
+                          <input
+                            id={resetInputId}
+                            type="password"
+                            minLength={8}
+                            autoComplete="new-password"
+                            aria-describedby={resetHintId}
+                            value={resetPasscode}
+                            onChange={(e) => setResetPasscode(e.target.value)}
+                            required
+                          />
+                        </label>
+                        <button type="submit" className="btn-ink" disabled={rowBusy === a.id}>
+                          Confirm reset
+                        </button>
+                        <button type="button" className="btn btn-ghost" onClick={() => setResetTarget(null)}>
+                          Cancel
+                        </button>
+                      </div>
+                      <p id={resetHintId} style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
+                        Minimum 8 characters.
+                      </p>
                     </form>
                   ) : null}
                 </li>
