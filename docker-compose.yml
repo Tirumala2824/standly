@@ -4,9 +4,17 @@ services:
       context: .
       dockerfile: ai-service/Dockerfile
     environment:
+      STANDLY_MODE: ${STANDLY_MODE:-demo}
       STANDLY_INTERNAL_TOKEN: ${STANDLY_INTERNAL_TOKEN:-standly-dev-internal-token}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-15.0}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     expose:
       - "8001"
     healthcheck:

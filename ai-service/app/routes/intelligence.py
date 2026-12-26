@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from ..auth import require_internal_token
 from ..config import load_settings
+from ..providers import build_llm_fn
 from ..schemas import ExtractRequest, ExtractResponse, RedactRequest, RedactResponse
 from ..services import extraction, privacy
 
@@ -25,10 +26,12 @@ def extract_standup(body: ExtractRequest) -> ExtractResponse:
     settings = load_settings()
     redacted = privacy.redact(body.transcript) or ""
     structured = extraction.from_bolna(body.extracted_data, category=settings.bolna_extraction_category)
+    llm = build_llm_fn(settings, known_names=body.known_names, today=body.today)
     ext, method = extraction.extract_update(
         redacted,
         body.employee_name,
         body.known_names,
+        llm=llm,
         structured=structured,
         roster=body.roster,
         aliases=body.aliases,

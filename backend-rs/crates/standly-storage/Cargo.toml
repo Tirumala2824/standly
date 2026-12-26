@@ -1,0 +1,25 @@
+[package]
+name = "standly-storage"
+version = "1.0.0"
+edition = "2021"
+description = "Standly SQLx storage layer, RBAC scoping, and domain repository services"
+
+[dependencies]
+argon2 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+hex = { workspace = true }
+rand = { workspace = true }
+regex = { workspace = true }
+scrypt = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+standly-domain = { path = "../standly-domain" }
+subtle = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

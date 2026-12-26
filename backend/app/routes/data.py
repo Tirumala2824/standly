@@ -64,16 +64,28 @@ def _sync_insight_days(conn: sqlite3.Connection, *dates: str | None) -> None:
         reports.sync_insights(conn, day)
 
 
-def _action_visible(conn: sqlite3.Connection, action: dict[str, Any], scope: dict[str, Any]) -> bool:
-    """Enforce target employee scope on targeted actions; fall back to insight visibility when untargeted."""
+def _action_visible(
+    conn: sqlite3.Connection,
+    action: dict[str, Any],
+    scope: dict[str, Any],
+    insight_employees: dict[str, list[str]] | None = None,
+) -> bool:
+    """Enforce target employee scope and insight existence/visibility on actions."""
     target_id = action.get("target_employee_id")
-    if target_id is not None:
-        return int(target_id) in scope["allowedBackendIds"]
     insight_id = action.get("insight_id")
+    if target_id is None and not insight_id:
+        return False
+    if target_id is not None and int(target_id) not in scope["allowedBackendIds"]:
+        return False
     if insight_id:
-        row = conn.execute("SELECT employees FROM insights WHERE id = ?", (insight_id,)).fetchone()
-        return row is not None and rbac.is_insight_visible(json.loads(row["employees"]), scope["allowedNames"])
-    return False
+        if insight_employees is not None:
+            emps = insight_employees.get(str(insight_id))
+        else:
+            row = conn.execute("SELECT employees FROM insights WHERE id = ?", (insight_id,)).fetchone()
+            emps = json.loads(row["employees"]) if row is not None else None
+        if emps is None or not rbac.is_insight_visible(emps, scope["allowedNames"]):
+            return False
+    return True
 
 
 @router.get("/meta/summary")
@@ -322,16 +334,7 @@ def list_actions(
     )
     out = []
     for a in actions:
-        target_id = a["target_employee_id"]
-        insight_id = a["insight_id"]
-        if target_id is not None:
-            visible = int(target_id) in scope["allowedBackendIds"]
-        elif insight_id:
-            emps = insight_employees.get(str(insight_id))
-            visible = emps is not None and rbac.is_insight_visible(emps, scope["allowedNames"])
-        else:
-            visible = False
-        if visible:
+        if _action_visible(conn, a, scope, insight_employees):
             a["target_name"] = names.get(a["target_employee_id"]) if a["target_employee_id"] else None
             out.append(a)
     return out

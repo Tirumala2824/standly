@@ -3,89 +3,40 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use serde::Serialize;
 
-#[derive(Debug, Serialize)]
-pub struct ErrorEnvelope {
-    pub detail: String,
-    pub code: &'static str,
-}
+pub use standly_domain::{AppError, ErrorEnvelope};
 
-#[derive(Debug, thiserror::Error)]
-pub enum AppError {
-    #[error("{0}")]
-    BadRequest(String),
-    #[error("{0}")]
-    Unauthorized(String),
-    #[error("{0}")]
-    Forbidden(String),
-    #[error("{0}")]
-    NotFound(String),
-    #[error("{0}")]
-    Conflict(String),
-    #[error("{0}")]
-    Unprocessable(String),
-    #[error("{0}")]
-    TooManyRequests(String),
-    #[error("{0}")]
-    BadGateway(String),
-    #[error("{0}")]
-    ServiceUnavailable(String),
-    #[error("internal server error")]
-    Internal(String),
-}
+#[derive(Debug)]
+pub struct ApiError(pub AppError);
 
-impl AppError {
-    pub fn status_and_code(&self) -> (StatusCode, &'static str, String) {
-        match self {
-            AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, "bad_request", m.clone()),
-            AppError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, "unauthorized", m.clone()),
-            AppError::Forbidden(m) => (StatusCode::FORBIDDEN, "forbidden", m.clone()),
-            AppError::NotFound(m) => (StatusCode::NOT_FOUND, "not_found", m.clone()),
-            AppError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m.clone()),
-            AppError::Unprocessable(m) => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "validation_error",
-                m.clone(),
-            ),
-            AppError::TooManyRequests(m) => {
-                (StatusCode::TOO_MANY_REQUESTS, "rate_limited", m.clone())
-            }
-            AppError::BadGateway(m) => (StatusCode::BAD_GATEWAY, "upstream_error", m.clone()),
-            AppError::ServiceUnavailable(m) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "service_unavailable",
-                m.clone(),
-            ),
-            AppError::Internal(internal_msg) => {
-                tracing::error!(error = %internal_msg, "internal server error");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    "Internal server error".to_string(),
-                )
-            }
-        }
+impl From<AppError> for ApiError {
+    fn from(err: AppError) -> Self {
+        Self(err)
     }
 }
 
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        let (status, code, detail) = self.status_and_code();
-        (status, Json(ErrorEnvelope { detail, code })).into_response()
-    }
-}
-
-impl From<sqlx::Error> for AppError {
+impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
-        match &err {
-            sqlx::Error::RowNotFound => AppError::NotFound("record not found".into()),
-            sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
-                AppError::Conflict("record already exists".into())
-            }
-            _ => AppError::Internal(err.to_string()),
-        }
+        Self(standly_storage::map_sqlx_err(err))
     }
 }
 
-pub type AppResult<T> = Result<T, AppError>;
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        if let AppError::Internal(ref internal_msg) = self.0 {
+            tracing::error!(error = %internal_msg, "internal server error");
+        }
+        let (status_u16, code, detail) = self.0.status_code_and_name();
+        let status = StatusCode::from_u16(status_u16).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (
+            status,
+            Json(ErrorEnvelope {
+                detail,
+                code: code.to_string(),
+            }),
+        )
+            .into_response()
+    }
+}
+
+pub type AppResult<T> = Result<T, ApiError>;
