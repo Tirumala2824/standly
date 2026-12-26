@@ -143,6 +143,18 @@ button {
   font-family: var(--f-mono);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Signature: the highlighter. Only on the words that matter. */
 .hl,
 .verdict-highlight {
@@ -676,12 +688,25 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
+}
+.deck-status-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 .deck-status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--deck-text);
+}
+.deck-level {
   font-size: 13px;
   font-weight: 500;
   color: var(--deck-text);
@@ -721,11 +746,16 @@ kbd {
   color: var(--deck-text);
   font-size: 13px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .deck-read-btn:hover {
   background: #28282c;
   border-color: rgba(237, 237, 237, 0.16);
+}
+.deck-card :focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
 }
 .deck-read-btn kbd {
   height: 18px;
