@@ -14,7 +14,7 @@ use crate::connectors::builtins::resolve_webhook_voice_providers;
 use crate::db::propose_action;
 use crate::error::AppResult;
 use crate::middleware::extract_client_ip;
-use crate::seed::redact_pii;
+use crate::seed::{redact_json_value, redact_pii};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -390,8 +390,11 @@ pub async fn ingest_call_execution(
         standly_storage::webhooks::load_employee_and_roster(&state.pool, input.employee_id).await?;
     let extracted_data: Option<HashMap<String, Value>> = input
         .extracted_data
-        .and_then(|v| v.as_object())
-        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+        .map(redact_json_value)
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m.into_iter().collect()),
+            _ => None,
+        });
 
     let extracted = match state
         .ai
@@ -433,6 +436,7 @@ pub async fn ingest_call_execution(
     let ext_update_json = extracted
         .as_ref()
         .and_then(|e| serde_json::to_value(&e.update).ok())
+        .map(|v| redact_json_value(&v))
         .unwrap_or_else(|| {
             json!({
                 "employee_name": emp_name,

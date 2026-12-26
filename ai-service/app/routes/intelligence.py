@@ -48,7 +48,7 @@ async def extract_standup(
         "known_names": body.known_names,
         "roster": {str(k): v for k, v in body.roster.items()} if body.roster is not None else None,
         "aliases": [list(a) for a in body.aliases] if body.aliases is not None else None,
-        "extracted_data": body.extracted_data,
+        "extracted_data": privacy.redact_extracted_data(body.extracted_data),
         "today": body.today,
     }
     try:

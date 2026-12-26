@@ -203,3 +203,86 @@ def test_daily_brief_synthesis_and_ask_standly() -> None:
     assert ask.status_code == 200
     assert ask.json()["output"]["grounded"] is True
     assert ask.json()["output"]["sources"][0]["update_id"] == 10
+
+
+def test_redact_extracted_data_preserves_canonical_keys() -> None:
+    from app.services.privacy import redact_extracted_data
+
+    assert redact_extracted_data(None) is None
+    payload = {
+        "standup": {
+            "employee_name": "Rahul Mehta",
+            "previous_commitment_status": "completed",
+            "expected_date": "2026-12-18",
+            "yesterday_update": "Finished API work, contact test-marker@example.com",
+            "today_plan": {"objective": "Call +1-555-010-9999 about ticket 1234567890"},
+            "blockers": ["Waiting on test-marker@example.com", None, 42],
+            "nested_tuple": ("Reach +1-555-010-9999", True),
+        }
+    }
+    redacted = redact_extracted_data(payload)
+    standup = redacted["standup"]
+    assert standup["employee_name"] == "Rahul Mehta"
+    assert standup["previous_commitment_status"] == "completed"
+    assert standup["expected_date"] == "2026-12-18"
+    assert standup["yesterday_update"] == "Finished API work, contact [email]"
+    assert standup["today_plan"]["objective"] == "Call [phone] about ticket [phone]"
+    assert standup["blockers"] == ["Waiting on [email]", None, 42]
+    assert standup["nested_tuple"] == ("Reach [phone]", True)
+
+
+def test_extract_standup_redacts_extracted_data_pii() -> None:
+    extracted_data = {
+        "standup": {
+            "yesterday_update": "Finished API work, contact test-marker@example.com",
+            "today_plan": "Call +1-555-010-9999 about ticket 1234567890",
+            "previous_commitment_status": "completed",
+            "expected_date": "2026-12-18",
+            "blockers": ["Waiting on test-marker@example.com"],
+            "dependencies": [],
+            "uncertain_dependencies": [],
+        }
+    }
+    resp = client.post(
+        "/internal/intelligence/extract",
+        headers=_headers(),
+        json={
+            "transcript": "user: Finished API work. Email transcript-marker@example.com for details.",
+            "employee_name": "Rahul Mehta",
+            "known_names": ["Rahul Mehta", "Priya Nair"],
+            "extracted_data": extracted_data,
+            "today": "2026-12-18",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["method"] == "bolna"
+    assert "transcript-marker@example.com" not in body["redacted_transcript"]
+    update = body["update"]
+    assert update["previous_commitment_status"] == "completed"
+    assert update["expected_date"] == "2026-12-18"
+    serialized = str(update)
+    for marker in ("test-marker@example.com", "+1-555-010-9999", "1234567890"):
+        assert marker not in serialized
+    assert "[email]" in update["yesterday_update"]
+    assert "[phone]" in update["today_plan"]
+
+    # Also verify direct skill execution redacts extracted_data
+    skill_resp = client.post(
+        "/internal/skills/standup-extraction/execute",
+        headers=_headers(),
+        json={
+            "input": {
+                "transcript": "user: Finished API work.",
+                "employee_name": "Rahul Mehta",
+                "known_names": ["Rahul Mehta"],
+                "extracted_data": extracted_data,
+                "today": "2026-12-18",
+            }
+        },
+    )
+    assert skill_resp.status_code == 200
+    skill_update = skill_resp.json()["output"]["update"]
+    assert skill_update["expected_date"] == "2026-12-18"
+    for marker in ("test-marker@example.com", "+1-555-010-9999", "1234567890"):
+        assert marker not in str(skill_update)

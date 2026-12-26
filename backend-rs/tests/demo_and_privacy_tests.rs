@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use standly_api::build_app;
 use standly_api::config::{Config, RunMode};
-use standly_api::seed::redact_pii;
+use standly_api::seed::{redact_json_value, redact_pii};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
@@ -618,4 +618,277 @@ async fn test_completed_webhook_runs_commitment_matching_and_eta_broker() {
         .unwrap();
     assert_eq!(dup.status(), StatusCode::OK);
     assert_eq!(body_json(dup).await["result"], "duplicate");
+}
+
+#[test]
+fn test_redact_json_value_preserves_canonical_keys_and_redacts_nested_leaves() {
+    let input = json!({
+        "standup": {
+            "employee_name": "Rahul Mehta",
+            "previous_commitment_status": "completed",
+            "expected_date": "2026-12-18",
+            "yesterday_update": "Finished API work, contact test-marker@example.com",
+            "today_plan": {
+                "objective": "Call +1-555-010-9999 about ticket 1234567890"
+            },
+            "blockers": ["Waiting on test-marker@example.com", null, 42, true],
+            "dependencies": ["Reach +1-555-010-9999"],
+            "uncertain_dependencies": ["Ref 1234567890"],
+            "notes": null
+        }
+    });
+
+    let redacted = redact_json_value(&input);
+    let standup = &redacted["standup"];
+    assert_eq!(standup["employee_name"], "Rahul Mehta");
+    assert_eq!(standup["previous_commitment_status"], "completed");
+    assert_eq!(standup["expected_date"], "2026-12-18");
+    assert_eq!(
+        standup["yesterday_update"],
+        "Finished API work, contact [email]"
+    );
+    assert_eq!(
+        standup["today_plan"]["objective"],
+        "Call [phone] about ticket [phone]"
+    );
+    assert_eq!(standup["blockers"][0], "Waiting on [email]");
+    assert!(standup["blockers"][1].is_null());
+    assert_eq!(standup["blockers"][2], 42);
+    assert_eq!(standup["blockers"][3], true);
+    assert_eq!(standup["dependencies"][0], "Reach [phone]");
+    assert_eq!(standup["uncertain_dependencies"][0], "Ref [phone]");
+    assert!(standup["notes"].is_null());
+    assert!(redact_json_value(&Value::Null).is_null());
+}
+
+async fn mock_extract_standup_unredacted_output(
+    State(rec): State<MockAiRecorder>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    rec.calls
+        .lock()
+        .unwrap()
+        .push(("extract-standup".to_string(), body));
+    // Intentionally return unredacted markers to verify backend-rs post-extraction redaction
+    Json(json!({
+        "update": {
+            "employee_name": "Rahul Mehta",
+            "yesterday_update": "Finished API work, contact leaked-post@example.com",
+            "previous_commitment_status": "completed",
+            "today_plan": "Call +1-555-010-9999 about ticket 1234567890",
+            "blockers": ["Waiting on test-marker@example.com"],
+            "dependencies": ["Priya Nair: email dep-marker@example.com"],
+            "uncertain_dependencies": ["Call +1-555-011-2222"],
+            "expected_date": "2026-12-18",
+            "notes": null
+        },
+        "method": "bolna",
+        "redacted_transcript": "user: Finished API work. Email [email] for details."
+    }))
+}
+
+#[tokio::test]
+async fn test_bolna_webhook_and_update_corrections_redact_pii() {
+    let rec = MockAiRecorder::default();
+    let mock_ai = Router::new()
+        .route(
+            "/internal/intelligence/extract",
+            post(mock_extract_standup_unredacted_output),
+        )
+        .route(
+            "/internal/skills/:skill_name/execute",
+            post(mock_execute_skill),
+        )
+        .with_state(rec.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_ai).await;
+    });
+    let ai_url = format!("http://{addr}");
+
+    let dir = TempDir::new().unwrap();
+    let (app, state) = build_app(demo_config(&dir, RunMode::Demo, ai_url))
+        .await
+        .unwrap();
+
+    let mgr_token = login_bearer(&app, "em.platform@technova.example", "mgr-eng").await;
+    let rahul_id: i64 = sqlx::query_scalar("SELECT id FROM employees WHERE name = 'Rahul Mehta'")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+
+    let exec_id = "exec-pii-redaction-1";
+    let call_id: i64 = sqlx::query(
+        "INSERT INTO calls (employee_id, execution_id, status, source, call_date)
+         VALUES (?, ?, 'dry_run', 'bolna', '2026-12-18')",
+    )
+    .bind(rahul_id)
+    .bind(exec_id)
+    .execute(&state.pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+
+    let webhook_payload = json!({
+        "event_id": format!("evt-{exec_id}"),
+        "data": {
+            "execution_id": exec_id,
+            "status": "completed",
+            "transcript": "user: Finished API work. Email transcript-marker@example.com for details.",
+            "extracted_data": {
+                "standup": {
+                    "yesterday_update": "Finished API work, contact test-marker@example.com",
+                    "today_plan": "Call +1-555-010-9999 about ticket 1234567890",
+                    "previous_commitment_status": "completed",
+                    "expected_date": "2026-12-18",
+                    "blockers": ["Waiting on test-marker@example.com"],
+                    "dependencies": [],
+                    "uncertain_dependencies": []
+                }
+            }
+        }
+    });
+
+    let wh_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/bolna")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-standly-webhook-secret", "wh-check-123")
+                .body(Body::from(webhook_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wh_res.status(), StatusCode::OK);
+    assert_eq!(body_json(wh_res).await["result"], "processed");
+
+    // 1. Verify extracted_data sent to ai-service was already redacted while canonical keys remained intact
+    let recorded = rec.calls.lock().unwrap().clone();
+    let (_, extract_req) = recorded
+        .iter()
+        .find(|(s, _)| s == "extract-standup")
+        .expect("extract-standup call recorded");
+    let sent_standup = &extract_req["extracted_data"]["standup"];
+    assert_eq!(sent_standup["previous_commitment_status"], "completed");
+    assert_eq!(sent_standup["expected_date"], "2026-12-18");
+    let sent_str = extract_req.to_string();
+    for marker in [
+        "transcript-marker@example.com",
+        "test-marker@example.com",
+        "+1-555-010-9999",
+        "1234567890",
+    ] {
+        assert!(
+            !sent_str.contains(marker),
+            "ai-service extract request leaked PII marker {marker}: {sent_str}"
+        );
+    }
+
+    // 2. Verify GET /api/calls/{call_id} detail["update"] has all post-extraction fields redacted
+    let call_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/calls/{call_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(call_res.status(), StatusCode::OK);
+    let detail = body_json(call_res).await;
+    let update_str = detail["update"].to_string();
+    for marker in [
+        "test-marker@example.com",
+        "leaked-post@example.com",
+        "dep-marker@example.com",
+        "+1-555-010-9999",
+        "+1-555-011-2222",
+        "1234567890",
+    ] {
+        assert!(
+            !update_str.contains(marker),
+            "persisted update leaked PII marker {marker}: {update_str}"
+        );
+    }
+    assert_eq!(detail["update"]["previous_commitment_status"], "completed");
+
+    // 3. Verify PATCH /api/updates/{update_id} redacts all correction fields in both updates and corrections
+    let update_id = detail["update"]["id"].as_i64().expect("update id");
+    let patch_payload = json!({
+        "yesterday_update": "Synced with prev-corr@example.com",
+        "today_plan": "Follow up with corr-marker@example.com at +1-555-019-8888",
+        "blockers": ["Waiting on blocker-corr@example.com ticket 9876543210"],
+        "dependencies": ["Priya Nair: call +1-555-018-7777"],
+        "uncertain_dependencies": ["Maybe ping unc-corr@example.com"],
+        "previous_commitment_status": "in_progress",
+        "note": "Corrected by lead-note@example.com"
+    });
+    let patch_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/updates/{update_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(patch_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patch_res.status(), StatusCode::OK);
+    let patched = body_json(patch_res).await;
+    assert_eq!(patched["previous_commitment_status"], "in_progress");
+    let patched_str = patched.to_string();
+    for marker in [
+        "prev-corr@example.com",
+        "corr-marker@example.com",
+        "+1-555-019-8888",
+        "blocker-corr@example.com",
+        "9876543210",
+        "+1-555-018-7777",
+        "unc-corr@example.com",
+    ] {
+        assert!(
+            !patched_str.contains(marker),
+            "PATCH /api/updates response leaked PII marker {marker}: {patched_str}"
+        );
+    }
+
+    // Verify corrections audit history also contains no raw PII
+    let corr_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/updates/{update_id}/corrections"))
+                .header(header::AUTHORIZATION, format!("Bearer {mgr_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(corr_res.status(), StatusCode::OK);
+    let corr_str = body_json(corr_res).await.to_string();
+    for marker in [
+        "prev-corr@example.com",
+        "corr-marker@example.com",
+        "+1-555-019-8888",
+        "blocker-corr@example.com",
+        "9876543210",
+        "+1-555-018-7777",
+        "unc-corr@example.com",
+    ] {
+        assert!(
+            !corr_str.contains(marker),
+            "corrections history leaked PII marker {marker}: {corr_str}"
+        );
+    }
 }

@@ -5,7 +5,7 @@ use standly_domain::{
 };
 use std::collections::{HashMap, HashSet};
 
-use crate::{db::audit_log, map_sqlx_err, rbac};
+use crate::{db::audit_log, map_sqlx_err, rbac, seed::redact_pii};
 
 const LEAD_PERM: &str = "commitments:verify";
 
@@ -99,17 +99,18 @@ pub async fn correct_update(
     let mut changed = false;
     if let Some(ref v) = body.yesterday_update {
         let old: Option<String> = row.get("yesterday_update");
+        let redacted_v = redact_pii(v);
         insert_correction(
             pool,
             update_id,
             "yesterday_update",
             old.as_deref(),
-            v,
+            &redacted_v,
             &user.name,
         )
         .await?;
         sqlx::query("UPDATE updates SET yesterday_update = ?, corrected = 1 WHERE id = ?")
-            .bind(v)
+            .bind(&redacted_v)
             .bind(update_id)
             .execute(pool)
             .await
@@ -118,9 +119,18 @@ pub async fn correct_update(
     }
     if let Some(ref v) = body.today_plan {
         let old: Option<String> = row.get("today_plan");
-        insert_correction(pool, update_id, "today_plan", old.as_deref(), v, &user.name).await?;
+        let redacted_v = redact_pii(v);
+        insert_correction(
+            pool,
+            update_id,
+            "today_plan",
+            old.as_deref(),
+            &redacted_v,
+            &user.name,
+        )
+        .await?;
         sqlx::query("UPDATE updates SET today_plan = ?, corrected = 1 WHERE id = ?")
-            .bind(v)
+            .bind(&redacted_v)
             .bind(update_id)
             .execute(pool)
             .await
@@ -129,7 +139,8 @@ pub async fn correct_update(
     }
     if let Some(ref v) = body.blockers {
         let old: String = row.get("blockers");
-        let new_s = serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
+        let redacted_list: Vec<String> = v.iter().map(|item| redact_pii(item)).collect();
+        let new_s = serde_json::to_string(&redacted_list).unwrap_or_else(|_| "[]".into());
         insert_correction(pool, update_id, "blockers", Some(&old), &new_s, &user.name).await?;
         sqlx::query("UPDATE updates SET blockers = ?, corrected = 1 WHERE id = ?")
             .bind(&new_s)
@@ -141,7 +152,8 @@ pub async fn correct_update(
     }
     if let Some(ref v) = body.dependencies {
         let old: String = row.get("dependencies");
-        let new_s = serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
+        let redacted_list: Vec<String> = v.iter().map(|item| redact_pii(item)).collect();
+        let new_s = serde_json::to_string(&redacted_list).unwrap_or_else(|_| "[]".into());
         insert_correction(
             pool,
             update_id,
@@ -161,7 +173,8 @@ pub async fn correct_update(
     }
     if let Some(ref v) = body.uncertain_dependencies {
         let old: String = row.get("uncertain_dependencies");
-        let new_s = serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
+        let redacted_list: Vec<String> = v.iter().map(|item| redact_pii(item)).collect();
+        let new_s = serde_json::to_string(&redacted_list).unwrap_or_else(|_| "[]".into());
         insert_correction(
             pool,
             update_id,
@@ -206,13 +219,14 @@ pub async fn correct_update(
     }
 
     let uid_s = update_id.to_string();
+    let redacted_note = body.note.as_deref().map(redact_pii);
     audit_log(
         pool,
         &user.name,
         "update_corrected",
         "update",
         Some(&uid_s),
-        body.note.as_deref(),
+        redacted_note.as_deref(),
     )
     .await;
 

@@ -2,6 +2,7 @@ use sqlx::{Row, SqlitePool};
 use standly_domain::{AppResult, ExtractedUpdate};
 
 use crate::map_sqlx_err;
+use crate::seed::redact_pii;
 
 pub struct WebhookCallRow {
     pub id: i64,
@@ -98,18 +99,25 @@ pub async fn insert_update_from_extraction(
 ) -> AppResult<i64> {
     let (yesterday, status, plan, blockers, deps, uncertain, method) =
         if let Some((u, method)) = extracted {
+            let redacted_blockers: Vec<String> = u.blockers.iter().map(|s| redact_pii(s)).collect();
+            let redacted_deps: Vec<String> = u.dependencies.iter().map(|s| redact_pii(s)).collect();
+            let redacted_uncertain: Vec<String> = u
+                .uncertain_dependencies
+                .iter()
+                .map(|s| redact_pii(s))
+                .collect();
             (
-                u.yesterday_update.clone(),
+                u.yesterday_update.as_deref().map(redact_pii),
                 u.previous_commitment_status.as_str().to_string(),
-                u.today_plan.clone(),
-                serde_json::to_string(&u.blockers).unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(&u.dependencies).unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(&u.uncertain_dependencies).unwrap_or_else(|_| "[]".into()),
+                u.today_plan.as_deref().map(redact_pii),
+                serde_json::to_string(&redacted_blockers).unwrap_or_else(|_| "[]".into()),
+                serde_json::to_string(&redacted_deps).unwrap_or_else(|_| "[]".into()),
+                serde_json::to_string(&redacted_uncertain).unwrap_or_else(|_| "[]".into()),
                 method.to_string(),
             )
         } else {
             (
-                fallback_yesterday.map(|s| s.to_string()),
+                fallback_yesterday.map(redact_pii),
                 "unknown".to_string(),
                 None,
                 "[]".to_string(),
