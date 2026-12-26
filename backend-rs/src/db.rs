@@ -1,4 +1,4 @@
-pub use standly_storage::db::{audit_log, health_check, init_pool, run_migrations};
+pub use standly_storage::db::{audit_log, health_check, init_pool, run_migrations, shutdown_pool};
 
 #[allow(clippy::too_many_arguments)]
 pub async fn propose_action(

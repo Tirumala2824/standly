@@ -6,6 +6,7 @@ pub mod db;
 pub mod employees;
 pub mod insights;
 pub mod insights_builder;
+pub mod maintenance;
 pub mod me;
 pub mod password;
 pub mod promises;

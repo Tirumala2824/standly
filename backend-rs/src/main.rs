@@ -24,7 +24,7 @@ async fn main() {
     let cfg = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
-            tracing::error!(error = %e, "refusing to start due to insecure configuration");
+            tracing::error!(error = %e, "refusing to start due to invalid configuration");
             std::process::exit(1);
         }
     };
@@ -44,14 +44,31 @@ async fn main() {
         .expect("failed to bind TCP listener");
     tracing::info!(addr = %bind_addr, mode = %mode, "standly-api listening");
 
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let maintenance_handle = standly_api::maintenance::spawn_maintenance_worker(
+        state.pool.clone(),
+        state.config.clone(),
+        shutdown_rx,
+    );
+
+    let pool = state.pool.clone();
     let mcp_shutdown = state.mcp.clone();
+    let shutdown_tx_for_signal = shutdown_tx.clone();
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
+            let _ = shutdown_tx_for_signal.send(true);
             mcp_shutdown.cancel_all();
         })
         .await
         .expect("server exited with error");
+
+    let _ = shutdown_tx.send(true);
+    if let Err(err) = maintenance_handle.await {
+        tracing::warn!(error = %err, "maintenance worker join failed");
+    }
+    drop(state);
+    standly_api::db::shutdown_pool(&pool).await;
     tracing::info!("standly-api shut down cleanly");
 }
 
