@@ -4,22 +4,18 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from standly_extensions import plugin_registry
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import load_settings, validate_production_config
 from .mcp_adapter import SkillMcpAdapter
 from .routes import intelligence, mcp, mcp_server, plugins, skills, voice
 from .skills import SkillRegistry, registry
-
-ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
-ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
-ASGIApp = Callable[[dict[str, Any], ASGIReceive, ASGISend], Awaitable[None]]
 
 
 class RequestSizeLimitMiddleware:
@@ -29,7 +25,7 @@ class RequestSizeLimitMiddleware:
         self.app = app
         self.max_body_bytes = max_body_bytes
 
-    async def __call__(self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
@@ -85,7 +81,7 @@ class RequestSizeLimitMiddleware:
         buffered = b"".join(chunks)
         body_sent = False
 
-        async def replay_receive() -> dict[str, Any]:
+        async def replay_receive() -> Message:
             nonlocal body_sent
             if not body_sent:
                 body_sent = True
