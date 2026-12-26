@@ -1,16 +1,36 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import AccessRestricted from "@/components/AccessRestricted";
 import ActionLink from "@/components/ActionLink";
 import { Tag, callTone } from "@/components/Tags";
 import UpdateCorrectionForm from "@/components/UpdateCorrectionForm";
 import { ApiError, getJSON } from "@/lib/api";
-import { requireSession } from "@/lib/auth";
+import { getCookieHeader, getSessionFromBackend, requireSession } from "@/lib/auth";
 import { formatLabel, formatShortDate, formatStamp } from "@/lib/brief";
 import { SOURCE_LABEL } from "@/lib/labels";
 import { hasPermission } from "@/lib/rbac";
 import type { CallDetail } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const callId = Number(id);
+  if (!Number.isFinite(callId)) {
+    return { title: "Call Details" };
+  }
+  const session = await getSessionFromBackend();
+  if (!session) {
+    return { title: "Call Details" };
+  }
+  try {
+    const cookieHeader = await getCookieHeader();
+    const call = await getJSON<CallDetail>(`/api/calls/${callId}`, cookieHeader);
+    return { title: `Call #${call.id} — ${call.employee_name}` };
+  } catch {
+    return { title: "Call Details" };
+  }
+}
 
 const METHOD: Record<string, string> = {
   bolna: "Bolna post-call extraction, validated against the schema and rule 2",

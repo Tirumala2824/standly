@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import ActionLink from "@/components/ActionLink";
 import ActionQueue from "@/components/ActionQueue";
@@ -14,6 +15,10 @@ import { getAppContext, isIsoDate, shiftDate } from "@/lib/server";
 import type { Action, DailyReport, DependencyGraphData, Employee, TimelineEvent, UpdateRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Today | Standly",
+};
 
 type Props = { searchParams: Promise<{ date?: string; team?: string }> };
 

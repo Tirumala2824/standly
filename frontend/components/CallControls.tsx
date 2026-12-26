@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import RowActionButton from "@/components/RowActionButton";
 import { errorText, postJSON } from "@/lib/api";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
 type Result = { status: string; source: string; execution_id: string };
 
@@ -24,7 +25,7 @@ export default function CallControls({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [pendingAction, setPendingAction] = useState<"call" | "skip" | null>(null);
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
 
   if (!canCall) return null;
   if (!consent) return <span className="explain">No consent: Standly will not call</span>;
@@ -49,6 +50,7 @@ export default function CallControls({
   const skip = () => {
     setPendingAction("skip");
     start(async () => {
+      setMsg(null);
       const res = await postJSON(`/api/employees/${employeeId}/skip-today`);
       setMsg(res.ok ? { kind: "ok", text: "Skipping today" } : { kind: "err", text: errorText(res.data, "Failed") });
       setPendingAction(null);
@@ -78,9 +80,7 @@ export default function CallControls({
           Skip today
         </RowActionButton>
       </div>
-      <div role="status" aria-live="polite">
-        {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
-      </div>
+      <StatusMessage message={msg} />
     </div>
   );
 }

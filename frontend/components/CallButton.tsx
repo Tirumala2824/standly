@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import RowActionButton from "@/components/RowActionButton";
 import { errorText, postJSON } from "@/lib/api";
+import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 
 type CallResponse = { status: string; execution_id: string };
 
@@ -16,7 +17,7 @@ export default function CallButton({
   disabled: boolean;
 }) {
   const [pending, start] = useTransition();
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<StatusMessageValue | null>(null);
 
   return (
     <div>
@@ -41,9 +42,7 @@ export default function CallButton({
       >
         Call
       </RowActionButton>
-      <div role="status" aria-live="polite">
-        {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
-      </div>
+      <StatusMessage message={msg} />
     </div>
   );
 }
