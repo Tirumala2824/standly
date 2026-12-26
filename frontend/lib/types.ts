@@ -41,7 +41,14 @@ export type SkillMetadata = Schemas["SkillMetadata"];
 export type SkillRunResult = Schemas["SkillRunResult"];
 
 // UI-only voice orb state (not an API contract type)
-export type AgentState = "idle" | "connecting" | "listening" | "thinking" | "speaking" | "error";
+export type AgentState =
+  | "idle"
+  | "connecting"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "cancelled"
+  | "error";
 
 export type PluginManifest = {
   id: string;
@@ -107,4 +114,67 @@ export type McpInfo = {
   safeguards?: string[];
   tools: McpTool[];
   resources: McpResource[];
+};
+
+export type McpToolView = {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown>;
+  annotations: Record<string, unknown>;
+  required_permission: string;
+  require_approval: boolean;
+  is_mutating: boolean;
+  discovered_at: string;
+};
+
+export type McpResourceView = {
+  uri: string;
+  name: string;
+  description: string;
+  mime_type: string | null;
+  discovered_at: string;
+};
+
+export type McpPromptView = {
+  name: string;
+  description: string;
+  arguments: unknown;
+  discovered_at: string;
+};
+
+export type McpServerView = {
+  id: string;
+  name: string;
+  transport: "streamable_http" | "stdio";
+  enabled: boolean;
+  url: string | null;
+  command: string | null;
+  args: string[];
+  env_keys: string[];
+  headers: Record<string, string>;
+  secrets: Record<string, string>;
+  timeout_ms: number;
+  default_permission: string;
+  require_approval_for_writes: boolean;
+  protocol_version: string | null;
+  server_info: Record<string, unknown>;
+  capabilities: Record<string, unknown>;
+  last_tested_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_message: string | null;
+  last_refreshed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  tools: McpToolView[];
+  resources: McpResourceView[];
+  prompts: McpPromptView[];
+};
+
+export type McpPolicyInfo = {
+  stdio_allowlist_configured: boolean;
+  stdio_allowlist: string[];
+  default_timeout_ms: number;
+  max_timeout_ms: number;
+  require_approval_writes_default: boolean;
 };

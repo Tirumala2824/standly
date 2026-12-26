@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import ActionQueue from "@/components/ActionQueue";
 import CallControls from "@/components/CallControls";
 import DataTableContainer from "@/components/DataTableContainer";
@@ -57,6 +58,7 @@ export default async function DashboardPage({ searchParams }: Props) {
   const dayDates = [-2, -1, 0, 1].map((d) => shiftDate(today, d)).filter((d) => d <= today);
   const hasData = s.updates_today > 0 || s.calls_pending > 0 || report.insights.length > 0;
   const latestData = meta?.latest_update_date ?? undefined;
+  const promises = graph.promises ?? [];
   const graphForTeam = team
     ? { ...graph, edges: graph.edges.filter((e) => [e.from_id, e.to_id].some((id) => empById.get(id)?.team === team)) }
     : graph;
@@ -168,7 +170,9 @@ export default async function DashboardPage({ searchParams }: Props) {
           <section className="panel" aria-labelledby="attention-h">
             <div className="panel-head">
               <h2 id="attention-h">Needs attention</h2>
-              <Link href={`/review?date=${date}`}>Review queue ({attention.length}) →</Link>
+              <ActionLink variant="meta" arrow="right" href={`/review?date=${date}`} selfDescribing>
+                Review queue ({attention.length})
+              </ActionLink>
             </div>
             <p className="panel-sub">Highest impact first. Every card quotes the updates behind it; your decision is stored, nothing is sent.</p>
             {attention.length === 0 ? (
@@ -224,7 +228,13 @@ export default async function DashboardPage({ searchParams }: Props) {
                           </span>
                         </div>
                         {date === today ? (
-                          <CallControls employeeId={p.employee_id} consent={Boolean(e?.consent)} canCall={canCall} skipping={e?.skipping_today} />
+                          <CallControls
+                            employeeId={p.employee_id}
+                            employeeName={p.employee}
+                            consent={Boolean(e?.consent)}
+                            canCall={canCall}
+                            skipping={e?.skipping_today}
+                          />
                         ) : null}
                       </div>
                     </li>
@@ -237,13 +247,13 @@ export default async function DashboardPage({ searchParams }: Props) {
           <section className="panel" aria-labelledby="promise-h">
             <div className="panel-head">
               <h2 id="promise-h">Promises between teammates</h2>
-              <span className="count">{graph.promises.length}</span>
+              <span className="count">{promises.length}</span>
             </div>
-            {graph.promises.length === 0 ? (
+            {promises.length === 0 ? (
               <div className="empty-box">No open promises. They appear when someone gives a teammate an ETA on a call.</div>
             ) : (
               <ul className="side-list">
-                {graph.promises.map((p) => (
+                {promises.map((p) => (
                   <li key={p.id}>
                     <span className="side-title">
                       {p.owner_name} → {p.beneficiary_name}
@@ -252,7 +262,23 @@ export default async function DashboardPage({ searchParams }: Props) {
                       {p.subject} · due {p.due_time ? `${p.due_time}, ` : ""}
                       {formatShortDate(p.due_date)} · {p.effective_state === "past_due" ? "past due" : "open"}
                     </span>
-                    {p.quote ? <span className="explain">“{p.quote}”{p.source_call_id ? <> · <Link href={`/calls/${p.source_call_id}`}>call</Link></> : null}</span> : null}
+                    {p.quote ? (
+                      <span className="explain">
+                        “{p.quote}”
+                        {p.source_call_id ? (
+                          <>
+                            {" · "}
+                            <ActionLink
+                              variant="meta"
+                              href={`/calls/${p.source_call_id}`}
+                              srContext={`for ${p.owner_name}'s promise to ${p.beneficiary_name}`}
+                            >
+                              call
+                            </ActionLink>
+                          </>
+                        ) : null}
+                      </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -286,7 +312,9 @@ export default async function DashboardPage({ searchParams }: Props) {
       <section className="panel" style={{ marginTop: 24 }} aria-labelledby="graph-h">
         <div className="panel-head">
           <h2 id="graph-h">Who is waiting on whom</h2>
-          <Link href={`/dependencies?date=${date}`}>Blockers and dependencies →</Link>
+          <ActionLink variant="meta" arrow="right" href={`/dependencies?date=${date}`} selfDescribing>
+            Blockers and dependencies
+          </ActionLink>
         </div>
         <p className="panel-sub">Only stated waits from blocker updates. A name mentioned in passing is never an edge.</p>
         <DependencyGraph graph={graphForTeam} />

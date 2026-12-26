@@ -13,12 +13,22 @@ pub struct ConnectorCatalogField {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConnectorManifest {
+    pub allowed_operations: Vec<String>,
+    pub allowed_hosts: Vec<String>,
+    pub require_https_in_prod: bool,
+    pub default_require_approval: bool,
+    pub allowed_env_vars: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ConnectorCatalogEntry {
     pub kind: String,
     pub display_name: String,
     pub description: String,
     pub config_fields: Vec<ConnectorCatalogField>,
     pub secret_fields: Vec<ConnectorCatalogField>,
+    pub manifest: ConnectorManifest,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -41,6 +51,14 @@ pub struct ConnectorView {
     pub kind: String,
     pub name: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub team_id: String,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub allowed_roles: Vec<String>,
+    #[serde(default)]
+    pub require_approval: bool,
     pub config: HashMap<String, Value>,
     pub secrets: HashMap<String, String>,
     pub last_tested_at: Option<String>,
@@ -89,6 +107,14 @@ pub struct CreateConnectorRequest {
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub scopes: Option<Vec<String>>,
+    #[serde(default)]
+    pub allowed_roles: Option<Vec<String>>,
+    #[serde(default)]
+    pub require_approval: Option<bool>,
+    #[serde(default)]
     pub config: Value,
     #[serde(default)]
     pub secrets: HashMap<String, String>,
@@ -102,6 +128,10 @@ fn default_true() -> bool {
 pub struct UpdateConnectorRequest {
     pub name: Option<String>,
     pub enabled: Option<bool>,
+    pub team_id: Option<String>,
+    pub scopes: Option<Vec<String>>,
+    pub allowed_roles: Option<Vec<String>>,
+    pub require_approval: Option<bool>,
     pub config: Option<Value>,
     pub secrets: Option<HashMap<String, String>>,
 }
@@ -111,4 +141,6 @@ pub struct DispatchConnectorRequest {
     pub event: String,
     #[serde(default)]
     pub payload: Value,
+    #[serde(default)]
+    pub approval_id: Option<String>,
 }

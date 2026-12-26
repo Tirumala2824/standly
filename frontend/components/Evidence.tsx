@@ -1,4 +1,4 @@
-import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import { formatShortDate } from "@/lib/brief";
 import type { Evidence } from "@/lib/types";
 
@@ -17,11 +17,22 @@ export default function EvidenceQuotes({
     <ul className="quote-list" aria-label="Source updates">
       {shown.map((e, i) => {
         const callId = e.call_id ?? callByUpdate?.get(e.update_id);
+        const dateLabel = formatShortDate(e.update_date);
         return (
           <li key={`${e.update_id}-${i}`}>
             <span className="quote-meta">
-              {callId ? <Link href={`/calls/${callId}`}>#{e.update_id}</Link> : `#${e.update_id}`} · {e.employee.split(" ")[0]} ·{" "}
-              {formatShortDate(e.update_date)}
+              {callId ? (
+                <ActionLink
+                  variant="meta"
+                  href={`/calls/${callId}`}
+                  srContext={`update from ${e.employee} on ${dateLabel}`}
+                >
+                  #{e.update_id}
+                </ActionLink>
+              ) : (
+                `#${e.update_id}`
+              )}{" "}
+              · {e.employee.split(" ")[0]} · {dateLabel}
             </span>
             <span className="quote-text">“{e.quote}”</span>
           </li>

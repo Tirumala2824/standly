@@ -20,6 +20,9 @@ pub const CSRF_HEADER: &str = "x-csrf-token";
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
 
 #[derive(Debug, Clone)]
+pub struct RequestId(pub String);
+
+#[derive(Debug, Clone)]
 pub struct RateLimiter {
     buckets: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
 }
@@ -79,7 +82,7 @@ pub fn extract_client_ip(headers: &axum::http::HeaderMap, proxy_hops: usize) -> 
 
 /// Adds `X-Request-Id`, structured request latency/status logs (never logging bodies/secrets),
 /// and security response headers.
-pub async fn observability_and_security_headers(req: Request<Body>, next: Next) -> Response {
+pub async fn observability_and_security_headers(mut req: Request<Body>, next: Next) -> Response {
     let request_id = req
         .headers()
         .get(REQUEST_ID_HEADER)
@@ -87,6 +90,8 @@ pub async fn observability_and_security_headers(req: Request<Body>, next: Next) 
         .filter(|s| !s.is_empty() && s.len() <= 128)
         .map(|s| s.to_string())
         .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+    req.extensions_mut().insert(RequestId(request_id.clone()));
 
     let method = req.method().clone();
     let path = req.uri().path().to_string();

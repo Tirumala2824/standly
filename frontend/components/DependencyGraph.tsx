@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import { useMemo, useState } from "react";
 import { formatShortDate } from "@/lib/brief";
 import type { DependencyGraphData, GraphEdge } from "@/lib/types";
@@ -66,8 +66,20 @@ export default function DependencyGraph({
   function path(e: GraphEdge): string {
     const a = layout.pos.get(e.from_id)!;
     const b = layout.pos.get(e.to_id)!;
-    const ay = a.y + NODE_H / 2 + (e.mutual ? -12 : 0);
-    const by = b.y + NODE_H / 2 + (e.mutual ? 12 : 0);
+    const ay = !e.mutual
+      ? a.y + NODE_H / 2
+      : a.y === b.y
+        ? a.y + 2
+        : a.y < b.y
+          ? a.y + 1
+          : a.y + NODE_H - 1;
+    const by = !e.mutual
+      ? b.y + NODE_H / 2
+      : a.y === b.y
+        ? b.y + NODE_H - 2
+        : a.y < b.y
+          ? b.y + 1
+          : b.y + NODE_H - 1;
     if (a.x === b.x) {
       const x = a.x + NODE_W;
       const bend = 40 + Math.abs(by - ay) * 0.25;
@@ -169,7 +181,18 @@ export default function DependencyGraph({
                 return (
                   <li key={ev.update_id}>
                     <span className="quote-meta">
-                      {callId ? <Link href={`/calls/${callId}`}>#{ev.update_id}</Link> : `#${ev.update_id}`} · {formatShortDate(ev.update_date)}
+                      {callId ? (
+                        <ActionLink
+                          variant="meta"
+                          href={`/calls/${callId}`}
+                          srContext={`update from ${active.from} on ${formatShortDate(ev.update_date)}`}
+                        >
+                          #{ev.update_id}
+                        </ActionLink>
+                      ) : (
+                        `#${ev.update_id}`
+                      )}{" "}
+                      · {formatShortDate(ev.update_date)}
                     </span>
                     <span className="quote-text">“{ev.quote}”</span>
                   </li>

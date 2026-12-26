@@ -6,6 +6,11 @@ updates:
       interval: "weekly"
 
   - package-ecosystem: "pip"
-    directory: "/backend"
+    directory: "/ai-service"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "cargo"
+    directory: "/backend-rs"
     schedule:
       interval: "weekly"

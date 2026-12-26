@@ -23,10 +23,26 @@ async function login(email, passcode) {
     body: JSON.stringify({ email, passcode }),
   });
   assert.equal(res.status, 200, `Login failed for ${email}: ${res.status}`);
-  const setCookie = res.headers.get("set-cookie") ?? "";
-  const cookie = setCookie.split(";")[0];
-  assert.ok(cookie.startsWith("standly_session="), `Missing session cookie for ${email}`);
-  return { cookie, body: await res.json() };
+  const setCookies = typeof res.headers.getSetCookie === "function"
+    ? res.headers.getSetCookie()
+    : (res.headers.get("set-cookie") ?? "").split(/,(?=\s*[A-Za-z0-9_-]+=)/);
+  let sessionPair = "";
+  let csrfPair = "";
+  let csrfToken = "";
+  for (const raw of setCookies) {
+    const pair = raw.split(";")[0].trim();
+    if (pair.startsWith("standly_session=")) sessionPair = pair;
+    if (pair.startsWith("standly_csrf=")) {
+      csrfPair = pair;
+      csrfToken = decodeURIComponent(pair.slice("standly_csrf=".length));
+    }
+  }
+  assert.ok(sessionPair.startsWith("standly_session="), `Missing session cookie for ${email}`);
+  const cookie = csrfPair ? `${sessionPair}; ${csrfPair}` : sessionPair;
+  const authHeaders = csrfToken
+    ? { Cookie: cookie, "X-CSRF-Token": csrfToken }
+    : { Cookie: cookie };
+  return { cookie, csrfToken, authHeaders, body: await res.json() };
 }
 
 async function run() {
@@ -47,7 +63,7 @@ async function run() {
   for (const acc of meta.accounts) {
     const passcode = PASSCODES[acc.email];
     assert.ok(passcode, `Missing test passcode mapping for ${acc.email}`);
-    const { cookie } = await login(acc.email, passcode);
+    const { cookie, authHeaders } = await login(acc.email, passcode);
 
     const dirRes = await fetch(`${BASE}/api/auth/directory`, { headers: { Cookie: cookie } });
     assert.equal(dirRes.status, 200, `Directory failed for ${acc.roleId}`);
@@ -74,17 +90,17 @@ async function run() {
     assert.equal(vs.status, 200);
     const vq = await fetch(`${BASE}/api/voice/query`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookie },
+      headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({ question: "open blockers" }),
     });
     assert.equal(vq.status, 200);
     const vqBody = await vq.json();
-    assert.equal(vqBody.handledBy, "fastapi", "Expected voice query to be handled by FastAPI");
+    assert.equal(vqBody.handledBy, "ai-service", "Expected voice query to be handled by ai-service");
 
     if (acc.roleId !== "c_level") {
       const denyRole = await fetch(`${BASE}/api/rbac/roles`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ id: "should_fail", label: "Should Fail" }),
       });
       assert.equal(denyRole.status, 403, `Expected 403 for ${acc.roleId} creating role`);
@@ -97,18 +113,18 @@ async function run() {
   console.log("  PASS hierarchy strictly monotonic & FastAPI voice gateway verified for all 6 roles");
 
   // Executive audit & dynamic SQLite role CRUD
-  const { cookie: cCookie } = await login("cto@technova.example", PASSCODES["cto@technova.example"]);
+  const { cookie: cCookie, authHeaders: cAuthHeaders } = await login("cto@technova.example", PASSCODES["cto@technova.example"]);
   const audit = await (await fetch(`${BASE}/api/rbac/audit`, { headers: { Cookie: cCookie } })).json();
   assert.equal(audit.missingRoles.length, 0);
   console.log(`  PASS /api/rbac/audit: ${audit.visibleRoleCount}/${audit.definedRoleCount} roles covered (0 missing)`);
 
   const created = await fetch(`${BASE}/api/rbac/roles`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: cCookie },
+    headers: { "Content-Type": "application/json", ...cAuthHeaders },
     body: JSON.stringify({ id: "qa_observer_test", label: "QA Observer", group: "custom", tier: 35, scope: "team", visibleRoleIds: ["team"] }),
   });
   assert.equal(created.status, 201);
-  const del = await fetch(`${BASE}/api/rbac/roles/qa_observer_test`, { method: "DELETE", headers: { Cookie: cCookie } });
+  const del = await fetch(`${BASE}/api/rbac/roles/qa_observer_test`, { method: "DELETE", headers: cAuthHeaders });
   assert.equal(del.status, 200);
   console.log("  PASS runtime role create & delete persisted in FastAPI SQLite");
 

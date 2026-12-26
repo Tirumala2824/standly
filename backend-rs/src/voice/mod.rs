@@ -2,8 +2,6 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
-use crate::config::Config;
-
 static EMAIL_RE: OnceLock<Regex> = OnceLock::new();
 static PHONE_RE: OnceLock<Regex> = OnceLock::new();
 static LONG_DIGITS_RE: OnceLock<Regex> = OnceLock::new();
@@ -23,28 +21,13 @@ pub fn redact_pii(text: &str) -> String {
 }
 
 /// Build fallback voice provider metadata when `ai-service` is unreachable.
-pub fn fallback_providers_summary(config: &Config) -> Value {
-    let bolna_configured = config.bolna_api_key.is_some() && config.bolna_agent_id.is_some();
-    let telephony_mode = if config.bolna_live() && bolna_configured {
-        "live"
-    } else if config.is_demo() {
-        "simulated"
-    } else {
-        "dry_run"
-    };
-
+pub fn fallback_providers_summary() -> Value {
     json!({
         "active_provider": "browser-local",
         "active_mode": "browser_fallback",
         "server_stt_available": false,
         "server_tts_available": false,
         "pii_redaction_enabled": true,
-        "telephony": {
-            "provider": "bolna",
-            "mode": telephony_mode,
-            "configured": bolna_configured,
-            "calling_window": config.calling_window,
-        },
         "providers": [
             {
                 "id": "browser-local",

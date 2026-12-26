@@ -12,7 +12,9 @@ Standly's extension architecture is organized into explicit, testable packages u
 
 ## Lifecycle & Safeguards
 
-Every plugin and skill supports:
+The AI service runs built-in and entry-point skills through its async registry. It validates input, config, and output with JSON Schema Draft 2020-12, applies timeouts, and reports per-skill health at `/health` and `/ready`. A disabled skill must not run through either the skills API or MCP.
+
+The shared extension package provides the following lifecycle for plugins and its standalone skills:
 1. **Discovery & registration**: Auto-discovery via `discover_package` / `discover_builtins` or explicit `register()`.
 2. **Configuration & schema validation**: `configure(config)` and `execute(payload)` validate against JSON Schema Draft-07 subsets (`required`, `type`, `enum`, `minLength`, `maxLength`, `minimum`, `maximum`, `additionalProperties`).
 3. **Permission boundaries**: `ExecutionContext(actor, permissions, approved_by)` checks `required_permissions` before execution.
@@ -34,7 +36,8 @@ Every plugin and skill supports:
 MCP is intentionally scoped to exposing Standly's **guarded skills, plugins, and governance resources** to AI agents and IDEs without granting raw database access or bypassing RBAC/PII/HITL rules.
 
 ### Transports
-- **HTTP JSON-RPC 2.0** (authenticated via `backend-rs` RBAC + CSRF + audit log):
+- **MCP gateway**: `POST /api/mcp` forwards session-aware requests to the AI service. `/api/mcp/servers` manages outbound server connections and tool policies. These endpoints are separate from the plugin bridge.
+- **Plugin bridge** (authenticated via `backend-rs` RBAC + CSRF + audit log):
   - `GET /api/mcp/info`
   - `POST /api/mcp/rpc`
 - **Local stdio** (for IDE / desktop MCP clients):

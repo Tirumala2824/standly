@@ -6,7 +6,114 @@ const PAGES = ["/", "/ask", "/review", "/dependencies", "/commitments", "/calls"
 const TABLE_AND_HEADING_PAGES = ["/", "/access", "/calls", "/review", "/executive", "/team", "/me"];
 const TARGET_RULES = ["scrollable-region-focusable", "page-has-heading-one", "heading-order"];
 
+type ContrastFailure = {
+  label: string;
+  ratio: number;
+  threshold: number;
+  foreground: string;
+  background: string;
+};
+
+type ContrastResult = {
+  checked: number;
+  failures: ContrastFailure[];
+};
+
+/**
+ * Evaluates WCAG 2.2 contrast ratios directly in the browser for rendered controls,
+ * status messages, mode pills, voice deck buttons, transcript speaker labels, and SVG edges.
+ */
+async function measureControlBorders(page: Page, selectors: string[], minRatio = 3): Promise<ContrastResult> {
+  return page.evaluate(
+    ({ selectors, minRatio }) => {
+      type RGBA = [number, number, number, number];
+
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+
+      function effectiveBackground(el: Element | null): [number, number, number] {
+        const chain: RGBA[] = [];
+        let cur: Element | null = el;
+        while (cur) {
+          const bg = parseColor(getComputedStyle(cur).backgroundColor);
+          if (bg && bg[3] > 0) chain.push(bg);
+          if (bg && bg[3] >= 1) break;
+          cur = cur.parentElement;
+        }
+        let rgb: [number, number, number] = [255, 255, 255];
+        for (let i = chain.length - 1; i >= 0; i--) {
+          rgb = composite(chain[i], rgb);
+        }
+        return rgb;
+      }
+
+      const failures: ContrastFailure[] = [];
+      const seen = new Set<Element>();
+      let checked = 0;
+
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll(sel)) {
+          if (seen.has(el)) continue;
+          seen.add(el);
+          const style = getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          if ("disabled" in el && (el as HTMLButtonElement | HTMLInputElement).disabled) continue;
+
+          const borderWidth = parseFloat(style.borderTopWidth);
+          if (!borderWidth) continue;
+          const borderRgba = parseColor(style.borderTopColor);
+          if (!borderRgba || borderRgba[3] === 0) continue;
+
+          checked += 1;
+          const parentBg = effectiveBackground(el.parentElement);
+          const opacity = parseFloat(style.opacity || "1");
+          const effectiveBorder = composite([borderRgba[0], borderRgba[1], borderRgba[2], borderRgba[3] * opacity], parentBg);
+          const ratio = contrastRatio(effectiveBorder, parentBg);
+
+          if (ratio < minRatio) {
+            const cls = typeof el.className === "string" ? `.${el.className.trim().replace(/\s+/g, ".")}` : "";
+            failures.push({
+              label: `${el.tagName.toLowerCase()}${cls}`,
+              ratio: Number(ratio.toFixed(2)),
+              threshold: minRatio,
+              foreground: style.borderTopColor,
+              background: `rgb(${parentBg.map((v) => Math.round(v)).join(", ")})`,
+            });
+          }
+        }
+      }
+      return { checked, failures };
+    },
+    { selectors, minRatio },
+  );
+}
+
 async function signInAs(page: Page, name: string) {
+  await page.context().clearCookies();
   await page.goto("/login");
   await page.getByRole("button", { name: new RegExp(name) }).click();
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -474,11 +581,367 @@ test.describe("live regions and error identification", () => {
 
   test("announces sync status on /calls without moving focus", async ({ page }) => {
     await page.goto("/calls");
-    const syncBtn = page.getByRole("button", { name: /Sync calls from Bolna/i });
+    const syncBtn = page.getByRole("button", { name: /Sync calls/i });
     await syncBtn.click();
     const statusRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"], [role="alert"][aria-live="assertive"][aria-atomic="true"]').first();
     await expect(statusRegion).not.toHaveText("", { timeout: 10000 });
     await expect(statusRegion).not.toBeFocused();
+  });
+
+  test("FilterPillGroup exposes aria-pressed and named groups on /ask", async ({ page }) => {
+    await page.goto("/ask");
+    const kindGroup = page.getByRole("group", { name: "Filter by kind" });
+    await expect(kindGroup).toBeVisible();
+
+    const kindButtons = kindGroup.locator("button.filter-pill");
+    const count = await kindButtons.count();
+    expect(count).toBeGreaterThan(1);
+
+    const allBtn = kindButtons.first();
+    await expect(allBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(allBtn).toHaveClass(/\bactive\b/);
+
+    const secondBtn = kindButtons.nth(1);
+    await expect(secondBtn).toHaveAttribute("aria-pressed", "false");
+    await secondBtn.click();
+    await expect(secondBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(secondBtn).toHaveClass(/\bactive\b/);
+    await expect(allBtn).toHaveAttribute("aria-pressed", "false");
+
+    const teamGroup = page.getByRole("group", { name: "Filter by team" });
+    if ((await teamGroup.count()) > 0) {
+      const teamBtn = teamGroup.locator("button.filter-pill").first();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "false");
+      await teamBtn.click();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "true");
+      await expect(teamBtn).toHaveClass(/\bactive\b/);
+    }
+  });
+
+  test("FilterPillGroup exposes aria-pressed and named groups on /team", async ({ page }) => {
+    await page.goto("/team");
+    const roleGroup = page.getByRole("group", { name: "Filter by role" });
+    await expect(roleGroup).toBeVisible();
+
+    const roleButtons = roleGroup.locator("button.filter-pill");
+    expect(await roleButtons.count()).toBeGreaterThan(1);
+    await expect(roleButtons.first()).toHaveAttribute("aria-pressed", "true");
+
+    const nextRole = roleButtons.nth(1);
+    await expect(nextRole).toHaveAttribute("aria-pressed", "false");
+    await nextRole.click();
+    await expect(nextRole).toHaveAttribute("aria-pressed", "true");
+    await expect(nextRole).toHaveClass(/\bactive\b/);
+    await expect(roleButtons.first()).toHaveAttribute("aria-pressed", "false");
+
+    const teamGroup = page.getByRole("group", { name: "Filter by team" });
+    if ((await teamGroup.count()) > 0) {
+      const teamBtn = teamGroup.locator("button.filter-pill").first();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "false");
+      await teamBtn.click();
+      await expect(teamBtn).toHaveAttribute("aria-pressed", "true");
+    }
+  });
+
+  test("FilterPillGroup uses fieldset/legend, aria-pressed, and passes axe on /access", async ({ page }) => {
+    await page.goto("/access");
+
+    const result = await new AxeBuilder({ page }).include("form").withTags(["wcag2a", "wcag2aa"]).analyze();
+    const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+
+    const permsFieldset = page.locator("fieldset.field-group", { has: page.locator("legend.field-group-label", { hasText: /^Permissions/ }) });
+    await expect(permsFieldset).toBeVisible();
+    const permButtons = permsFieldset.locator("button.filter-pill");
+    expect(await permButtons.count()).toBeGreaterThan(0);
+
+    const firstPerm = permButtons.first();
+    const initialPressed = await firstPerm.getAttribute("aria-pressed");
+    expect(["true", "false"]).toContain(initialPressed);
+    await firstPerm.click();
+    await expect(firstPerm).toHaveAttribute("aria-pressed", initialPressed === "true" ? "false" : "true");
+
+    const canSeeFieldset = page.locator("fieldset.field-group", { has: page.locator("legend.field-group-label", { hasText: /^Can see/ }) });
+    await expect(canSeeFieldset).toBeVisible();
+    const allRolesBtn = canSeeFieldset.getByRole("button", { name: "All roles" });
+    await expect(allRolesBtn).toHaveAttribute("aria-pressed", "false");
+    await allRolesBtn.click();
+    await expect(allRolesBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(allRolesBtn).toHaveClass(/\bactive\b/);
+  });
+
+  for (const { path, navName } of [
+    { path: "/calls", navName: "Filter by source" },
+    { path: "/commitments", navName: "Commitment view" },
+    { path: "/review", navName: "Filter by decision" },
+  ]) {
+    test(`FilterLinkTabs exposes aria-current="page" on ${path}`, async ({ page }) => {
+      await page.goto(path);
+      const nav = page.getByRole("navigation", { name: navName });
+      await expect(nav).toBeVisible();
+
+      const activeLinks = nav.locator('a.filter-pill[aria-current="page"]');
+      await expect(activeLinks).toHaveCount(1);
+      await expect(activeLinks.first()).toHaveClass(/\bactive\b/);
+
+      const inactiveLinks = nav.locator('a.filter-pill:not([aria-current="page"])');
+      const inactiveCount = await inactiveLinks.count();
+      expect(inactiveCount).toBeGreaterThan(0);
+      for (let i = 0; i < inactiveCount; i++) {
+        await expect(inactiveLinks.nth(i)).not.toHaveAttribute("aria-current");
+        await expect(inactiveLinks.nth(i)).not.toHaveClass(/\bactive\b/);
+      }
+
+      const targetLink = inactiveLinks.first();
+      const targetHref = await targetLink.getAttribute("href");
+      await targetLink.click();
+      await expect(nav.locator(`a.filter-pill[href="${targetHref}"]`)).toHaveAttribute("aria-current", "page");
+    });
+  }
+
+  test("WCAG 2.2 SC 2.5.8: non-inline interactive targets are at least 24x24px across routes", async ({ page }) => {
+    for (const path of PAGES) {
+      await page.goto(path, { waitUntil: "networkidle" });
+      const undersized = await page.evaluate((currentPath) => {
+        const selector = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"]';
+        const bad: string[] = [];
+        for (const el of Array.from(document.querySelectorAll(selector))) {
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          const isInlineProseLink =
+            el.tagName === "A" &&
+            style.display === "inline" &&
+            Boolean(el.closest("p, .callout-dashed, .brief-doc li")) &&
+            !el.classList.contains("action-link");
+          if (isInlineProseLink) continue;
+          if (rect.width < 23.9 || rect.height < 23.9) {
+            bad.push(`${currentPath}: <${el.tagName.toLowerCase()}> "${(el.textContent || "").trim().slice(0, 40)}" (${rect.width.toFixed(1)}x${rect.height.toFixed(1)})`);
+          }
+        }
+        return bad;
+      }, path);
+      expect(undersized).toEqual([]);
+    }
+  });
+
+  test("ActionLink and RowActionButton expose entity context and visible disabledReason", async ({ page }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+    await expect(page.getByRole("button", { name: /^Call Rahul Mehta$/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Skip today Rahul Mehta$/ })).toBeVisible();
+
+    await page.goto("/team", { waitUntil: "networkidle" });
+    const blockedCall = page.getByRole("button", { name: /^Call Farah Khan$/ });
+    await expect(blockedCall).toBeDisabled();
+    await expect(blockedCall).toHaveAccessibleDescription("Consent required");
+    await expect(page.locator(".row-action-reason", { hasText: "Consent required" }).first()).toBeVisible();
+  });
+});
+
+async function gotoReady(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("status", { name: "Loading" })).toHaveCount(0);
+}
+
+test.describe("WCAG 2.2 contrast gate", () => {
+  test.beforeEach(async ({ page }) => {
+    await signInAs(page, "Vikramaditya Bose");
+  });
+
+  test("controls, status messages, mode pills, transcript labels, voice deck, and SVG edges meet WCAG 2.2 contrast", async ({
+    page,
+  }) => {
+    // 1. Form controls and ghost buttons across core interactive routes (>= 3:1 border contrast)
+    const controlSelectors = [
+      'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])',
+      "select",
+      "textarea",
+      ".btn-ghost",
+      ".dock-submit",
+    ];
+    for (const path of ["/", "/team", "/ask"]) {
+      await gotoReady(page, path);
+      const { checked, failures } = await measureControlBorders(page, controlSelectors, 3);
+      expect(checked, `expected rendered bordered controls on ${path}`).toBeGreaterThan(0);
+      expect(failures, `border contrast failures on ${path}`).toEqual([]);
+    }
+
+    // 2. Voice deck read button on /ask (>= 3:1 border contrast against --deck)
+    await gotoReady(page, "/ask");
+    await expect(page.locator(".deck-read-btn")).toBeVisible();
+    const deckResult = await measureControlBorders(page, [".deck-read-btn"], 3);
+    expect(deckResult.checked, "expected .deck-read-btn on /ask").toBeGreaterThan(0);
+    expect(deckResult.failures, "voice deck button border contrast").toEqual([]);
+
+    // 3. Dependency graph SVG edges on /dependencies (>= 3:1 stroke contrast against --bg)
+    await gotoReady(page, "/dependencies");
+    await expect(page.locator(".g-edge").first()).toBeVisible();
+    const edgeResult = await page.evaluate(() => {
+      type RGBA = [number, number, number, number];
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+
+      const canvas = document.querySelector(".graph-canvas");
+      const canvasBgRgba = canvas ? parseColor(getComputedStyle(canvas).backgroundColor) : null;
+      const canvasBg: [number, number, number] = canvasBgRgba
+        ? [canvasBgRgba[0], canvasBgRgba[1], canvasBgRgba[2]]
+        : [248, 248, 246];
+
+      const failures: ContrastFailure[] = [];
+      let checked = 0;
+      for (const edge of document.querySelectorAll(".g-edge")) {
+        const style = getComputedStyle(edge);
+        const stroke = parseColor(style.stroke);
+        if (!stroke) continue;
+        checked += 1;
+        const opacity = parseFloat(style.opacity || "1") * parseFloat(style.strokeOpacity || "1");
+        const effective = composite([stroke[0], stroke[1], stroke[2], stroke[3] * opacity], canvasBg);
+        const ratio = contrastRatio(effective, canvasBg);
+        if (ratio < 3) {
+          failures.push({
+            label: `.g-edge[data-mutual="${edge.getAttribute("data-mutual")}"]`,
+            ratio: Number(ratio.toFixed(2)),
+            threshold: 3,
+            foreground: `${style.stroke} @ opacity ${opacity}`,
+            background: `rgb(${canvasBg.join(", ")})`,
+          });
+        }
+      }
+      return { checked, failures };
+    });
+    expect(edgeResult.checked, "expected .g-edge SVG paths on /dependencies").toBeGreaterThan(0);
+    expect(edgeResult.failures, "dependency graph SVG edge contrast").toEqual([]);
+
+    // 4. Status messages (.msg.ok, .msg.err on --surface and --raised), mode pills (demo & live),
+    //    and transcript speaker labels (.transcript .who on --raised and --deck) (>= 4.5:1)
+    await gotoReady(page, "/");
+    await expect(page.locator(".mode-pill").first()).toBeVisible();
+    const textFailures = await page.evaluate(() => {
+      type RGBA = [number, number, number, number];
+      function parseColor(raw: string): RGBA | null {
+        const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function composite(fg: RGBA, bg: [number, number, number]): [number, number, number] {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+      }
+      function luminance([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((c) => {
+          const s = c / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function contrastRatio(c1: [number, number, number], c2: [number, number, number]): number {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      function effectiveBackground(el: Element | null): [number, number, number] {
+        const chain: RGBA[] = [];
+        let cur: Element | null = el;
+        while (cur) {
+          const bg = parseColor(getComputedStyle(cur).backgroundColor);
+          if (bg && bg[3] > 0) chain.push(bg);
+          if (bg && bg[3] >= 1) break;
+          cur = cur.parentElement;
+        }
+        let rgb: [number, number, number] = [255, 255, 255];
+        for (let i = chain.length - 1; i >= 0; i--) {
+          rgb = composite(chain[i], rgb);
+        }
+        return rgb;
+      }
+
+      const failures: ContrastFailure[] = [];
+      function checkText(el: Element, label: string, minRatio = 4.5) {
+        const style = getComputedStyle(el);
+        const fg = parseColor(style.color);
+        if (!fg) return;
+        const bg = effectiveBackground(el);
+        const opacity = parseFloat(style.opacity || "1");
+        const effectiveFg = composite([fg[0], fg[1], fg[2], fg[3] * opacity], bg);
+        const ratio = contrastRatio(effectiveFg, bg);
+        if (ratio < minRatio) {
+          failures.push({
+            label,
+            ratio: Number(ratio.toFixed(2)),
+            threshold: minRatio,
+            foreground: `${style.color} @ opacity ${opacity}`,
+            background: `rgb(${bg.map((v) => Math.round(v)).join(", ")})`,
+          });
+        }
+      }
+
+      // Check rendered mode pill on the page
+      const liveRenderedPill = document.querySelector(".mode-pill");
+      if (liveRenderedPill) checkText(liveRenderedPill, "rendered .mode-pill");
+
+      // Probe stylesheet rules for states not simultaneously active on the default demo dashboard
+      const probe = document.createElement("div");
+      probe.setAttribute("aria-hidden", "true");
+      probe.innerHTML = `
+        <div class="panel">
+          <div class="msg ok">Saved</div>
+          <div class="msg err">Failed</div>
+        </div>
+        <div class="review-form">
+          <div class="msg ok">Saved on raised</div>
+          <div class="msg err">Failed on raised</div>
+        </div>
+        <div class="mode-banner" data-mode="live">
+          <span class="mode-pill">LIVE</span>
+        </div>
+        <div class="transcript">
+          <p data-speaker="assistant"><span class="who">Standly agent</span>Hello</p>
+          <p data-speaker="user"><span class="who">Engineer</span>Hi</p>
+        </div>
+      `;
+      document.body.appendChild(probe);
+      try {
+        checkText(probe.querySelector(".panel .msg.ok")!, ".msg.ok on --surface");
+        checkText(probe.querySelector(".panel .msg.err")!, ".msg.err on --surface");
+        checkText(probe.querySelector(".review-form .msg.ok")!, ".msg.ok on --raised");
+        checkText(probe.querySelector(".review-form .msg.err")!, ".msg.err on --raised");
+        checkText(probe.querySelector('.mode-banner[data-mode="live"] .mode-pill')!, '.mode-banner[data-mode="live"] .mode-pill');
+        checkText(probe.querySelector('.transcript p[data-speaker="assistant"] .who')!, '.transcript assistant .who');
+        checkText(probe.querySelector('.transcript p[data-speaker="user"] .who')!, '.transcript user .who');
+      } finally {
+        probe.remove();
+      }
+
+      return failures;
+    });
+    expect(textFailures, "text contrast failures").toEqual([]);
+
+    // 5. Role manager form controls on /access (requires roles:manage)
+    await signInAs(page, "Meenakshi Rao");
+    await gotoReady(page, "/access");
+    const accessResult = await measureControlBorders(page, controlSelectors, 3);
+    expect(accessResult.checked, "expected rendered bordered controls on /access").toBeGreaterThan(0);
+    expect(accessResult.failures, "border contrast failures on /access").toEqual([]);
   });
 });
 

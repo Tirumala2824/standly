@@ -30,6 +30,11 @@ use crate::middleware::{
 };
 use crate::state::AppState;
 
+fn log_ai_fallback(operation: &str, error: &standly_domain::AppError) {
+    let code = error.status_code_and_name().1;
+    tracing::warn!(operation, code, "AI service fallback");
+}
+
 pub fn build_router(state: AppState) -> Router {
     let allowed_origins: Vec<HeaderValue> = state
         .config
@@ -55,6 +60,7 @@ pub fn build_router(state: AppState) -> Router {
             header::ACCEPT,
             header::HeaderName::from_static("x-csrf-token"),
             header::HeaderName::from_static("x-request-id"),
+            header::HeaderName::from_static("mcp-session-id"),
         ]);
 
     Router::new()

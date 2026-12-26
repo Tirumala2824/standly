@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import ActionQueue from "@/components/ActionQueue";
 import DataTableContainer from "@/components/DataTableContainer";
+import FilterLinkTabs from "@/components/FilterLinkTabs";
 import InsightCard from "@/components/InsightCard";
 import ModeBanner from "@/components/ModeBanner";
 import { getJSON, getJSONOr } from "@/lib/api";
@@ -20,7 +20,8 @@ export const metadata: Metadata = {
 
 const FILTERS: (InsightState | "all")[] = ["open", "clarification_requested", "accepted", "deferred", "resolved", "dismissed", "all"];
 
-type Quality = { by_kind: { kind: string; reviewed: number; accepted: number; dismissed: number; acceptance: number | null }[] };
+type QualityByKindRow = { kind: string; reviewed: number; accepted: number; dismissed: number; acceptance: number | null };
+type Quality = { by_kind: QualityByKindRow[] | Record<string, Partial<QualityByKindRow>> };
 
 export default async function ReviewPage({ searchParams }: { searchParams: Promise<{ date?: string; state?: string }> }) {
   const sp = await searchParams;
@@ -35,6 +36,15 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
     getJSONOr<Action[]>("/api/actions", cookieHeader, []),
     canReview ? getJSONOr<Quality>("/api/quality", cookieHeader, { by_kind: [] }) : Promise.resolve({ by_kind: [] } as Quality),
   ]);
+  const byKindRows: QualityByKindRow[] = Array.isArray(quality.by_kind)
+    ? quality.by_kind
+    : Object.entries(quality.by_kind ?? {}).map(([kind, v]) => ({
+        kind: v?.kind ?? kind,
+        reviewed: v?.reviewed ?? 0,
+        accepted: v?.accepted ?? 0,
+        dismissed: v?.dismissed ?? 0,
+        acceptance: v?.acceptance ?? null,
+      }));
   const counts = new Map<string, number>();
   for (const i of insights) counts.set(i.state ?? "open", (counts.get(i.state ?? "open") ?? 0) + 1);
   const shown = filter === "all" ? insights : insights.filter((i) => (i.state ?? "open") === filter);
@@ -54,13 +64,16 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         </div>
       </header>
 
-      <nav className="tabs-row" aria-label="Filter by decision">
-        {FILTERS.map((f) => (
-          <Link key={f} href={`/review?date=${date}&state=${f}`} className={`filter-pill${f === filter ? " active" : ""}`}>
-            {f === "all" ? "All" : STATE_LABEL[f]} <span className="filter-count">{f === "all" ? insights.length : counts.get(f) ?? 0}</span>
-          </Link>
-        ))}
-      </nav>
+      <FilterLinkTabs
+        label="Filter by decision"
+        items={FILTERS.map((f) => ({
+          id: f,
+          href: `/review?date=${date}&state=${f}`,
+          label: f === "all" ? "All" : STATE_LABEL[f],
+          count: f === "all" ? insights.length : counts.get(f) ?? 0,
+          active: f === filter,
+        }))}
+      />
 
       <div className="dash-grid">
         <section className="dash-col" aria-labelledby="review-insights-h">
@@ -98,7 +111,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
                 <h2 id="review-outcomes-h">Review outcomes</h2>
               </div>
               <p className="panel-sub">From your team&apos;s labelled decisions only. Small samples are shown as small samples.</p>
-              {quality.by_kind.length === 0 ? (
+              {byKindRows.length === 0 ? (
                 <div className="empty-box">No reviewed insights yet.</div>
               ) : (
                 <DataTableContainer
@@ -110,7 +123,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
                     { label: "Dismissed" },
                   ]}
                 >
-                  {quality.by_kind.map((k) => (
+                  {byKindRows.map((k) => (
                     <tr key={k.kind}>
                       <td>{k.kind.replace(/_/g, " ")}</td>
                       <td className="mono">{k.reviewed}</td>

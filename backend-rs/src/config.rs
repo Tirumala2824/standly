@@ -39,6 +39,7 @@ pub struct Config {
     pub ai_service_url: String,
     pub internal_token: String,
     pub session_secret: String,
+    pub connector_encryption_key: String,
     pub bolna_webhook_secret: Option<String>,
     pub bolna_webhook_allowed_ips: Vec<String>,
     pub bolna_api_key: Option<String>,
@@ -53,6 +54,11 @@ pub struct Config {
     pub session_ttl_seconds: i64,
     pub login_rate_limit_per_min: u32,
     pub webhook_rate_limit_per_min: u32,
+    pub mcp_stdio_allowlist: Vec<String>,
+    pub mcp_default_timeout_ms: u64,
+    pub mcp_max_timeout_ms: u64,
+    pub mcp_stdio_max_memory_mb: u64,
+    pub mcp_require_approval_writes: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -75,6 +81,9 @@ impl Config {
             .ok()
             .filter(|s| !s.is_empty());
         let session_secret_env = env::var("STANDLY_SESSION_SECRET")
+            .ok()
+            .filter(|s| !s.is_empty());
+        let connector_encryption_key_env = env::var("STANDLY_CONNECTOR_ENCRYPTION_KEY")
             .ok()
             .filter(|s| !s.is_empty());
         let bolna_webhook_secret = env::var("BOLNA_WEBHOOK_SECRET")
@@ -100,6 +109,30 @@ impl Config {
             .filter(|s| !s.is_empty())
             .collect();
 
+        let mcp_stdio_allowlist = env::var("STANDLY_MCP_STDIO_ALLOWLIST")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mcp_default_timeout_ms = env::var("STANDLY_MCP_DEFAULT_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(15_000);
+        let mcp_max_timeout_ms = env::var("STANDLY_MCP_MAX_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60_000);
+        let mcp_stdio_max_memory_mb = env::var("STANDLY_MCP_STDIO_MAX_MEMORY_MB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(256);
+        let mcp_require_approval_writes = env::var("STANDLY_MCP_REQUIRE_APPROVAL_WRITES")
+            .ok()
+            .map(|v| !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no"))
+            .unwrap_or(true);
+
         let cfg = Self {
             mode: mode.clone(),
             bind_addr,
@@ -110,6 +143,9 @@ impl Config {
                 .clone()
                 .unwrap_or_else(|| DEFAULT_DEV_INTERNAL_TOKEN.to_string()),
             session_secret: session_secret_env.clone().unwrap_or_else(random_hex_32),
+            connector_encryption_key: connector_encryption_key_env
+                .clone()
+                .unwrap_or_else(random_hex_32),
             bolna_webhook_secret: bolna_webhook_secret.clone(),
             bolna_webhook_allowed_ips,
             bolna_api_key: env::var("BOLNA_API_KEY").ok().filter(|s| !s.is_empty()),
@@ -140,12 +176,18 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(120),
+            mcp_stdio_allowlist,
+            mcp_default_timeout_ms,
+            mcp_max_timeout_ms,
+            mcp_stdio_max_memory_mb,
+            mcp_require_approval_writes,
         };
 
         cfg.validate_production(
             session_secret_env.as_deref(),
             bolna_webhook_secret.as_deref(),
             internal_token_env.as_deref(),
+            connector_encryption_key_env.as_deref(),
         )?;
         Ok(cfg)
     }
@@ -155,6 +197,7 @@ impl Config {
         session_secret: Option<&str>,
         webhook_secret: Option<&str>,
         internal_token: Option<&str>,
+        connector_encryption_key: Option<&str>,
     ) -> Result<(), ConfigError> {
         if self.mode != RunMode::Production {
             return Ok(());
@@ -162,6 +205,12 @@ impl Config {
         let mut issues = Vec::new();
         if session_secret.map(|s| s.len() < 32).unwrap_or(true) {
             issues.push("STANDLY_SESSION_SECRET must be set (>= 32 chars)");
+        }
+        if connector_encryption_key
+            .map(|s| s.len() < 32)
+            .unwrap_or(true)
+        {
+            issues.push("STANDLY_CONNECTOR_ENCRYPTION_KEY must be set (>= 32 chars)");
         }
         if webhook_secret.map(|s| s.len() < 16).unwrap_or(true) {
             issues.push("BOLNA_WEBHOOK_SECRET must be set (>= 16 chars)");

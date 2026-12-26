@@ -1,14 +1,18 @@
 pub mod builtins;
 pub mod crypto;
+pub mod ssrf;
 
 use async_trait::async_trait;
+use axum::http::HeaderMap;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::config::RunMode;
 pub use standly_domain::{
     ConnectorCatalogEntry as ConnectorCatalogItem, ConnectorCatalogField as ConnectorFieldSpec,
-    ConnectorDispatchResult, ConnectorTestResult,
+    ConnectorDispatchResult, ConnectorManifest, ConnectorTestResult,
 };
 
 #[async_trait]
@@ -18,13 +22,20 @@ pub trait Connector: Send + Sync {
     fn description(&self) -> &'static str;
     fn config_fields(&self) -> Vec<ConnectorFieldSpec>;
     fn secret_fields(&self) -> Vec<ConnectorFieldSpec>;
+    fn manifest(&self) -> ConnectorManifest;
 
-    fn validate(&self, config: &Value, secrets: &HashMap<String, String>) -> Result<(), String>;
+    fn validate(
+        &self,
+        config: &Value,
+        secrets: &HashMap<String, String>,
+        mode: &RunMode,
+    ) -> Result<(), String>;
 
     async fn health_check(
         &self,
         config: &Value,
         secrets: &HashMap<String, String>,
+        mode: &RunMode,
     ) -> ConnectorTestResult;
 
     async fn dispatch(
@@ -33,6 +44,7 @@ pub trait Connector: Send + Sync {
         secrets: &HashMap<String, String>,
         event: &str,
         payload: &Value,
+        mode: &RunMode,
     ) -> ConnectorDispatchResult;
 }
 
@@ -78,9 +90,72 @@ impl ConnectorRegistry {
                 description: c.description().to_string(),
                 config_fields: c.config_fields(),
                 secret_fields: c.secret_fields(),
+                manifest: c.manifest(),
             })
             .collect();
         items.sort_by(|a, b| a.kind.cmp(&b.kind));
         items
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceCallRequest {
+    pub recipient_phone: String,
+    pub user_data: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceCallInitResult {
+    pub execution_id: String,
+    pub status: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceExecutionStatus {
+    pub execution_id: String,
+    pub status: String,
+    pub provider_status: String,
+    pub transcript: Option<String>,
+    pub duration_seconds: Option<f64>,
+    pub error: Option<String>,
+    pub extracted_data: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceWebhookEvent {
+    pub event_id: String,
+    pub execution_id: Option<String>,
+    pub status: String,
+    pub provider_status: String,
+    pub transcript: Option<String>,
+    pub duration_seconds: Option<f64>,
+    pub error: Option<String>,
+    pub extracted_data: Option<Value>,
+}
+
+#[async_trait]
+pub trait VoiceProvider: Send + Sync {
+    fn provider_id(&self) -> &'static str;
+    fn is_live(&self) -> bool;
+
+    async fn initiate_call(&self, req: &VoiceCallRequest) -> Result<VoiceCallInitResult, String>;
+
+    async fn fetch_execution(
+        &self,
+        execution_id: &str,
+    ) -> Result<Option<VoiceExecutionStatus>, String>;
+
+    fn verify_webhook(&self, headers: &HeaderMap, body: &[u8], client_ip: Option<&str>) -> bool;
+
+    fn normalize_webhook(&self, payload: &Value, raw_body: &[u8]) -> VoiceWebhookEvent;
+}
+
+pub struct ResolvedVoiceProvider {
+    pub provider: Arc<dyn VoiceProvider>,
+    pub provider_name: String,
+    pub configured: bool,
+    pub mode: &'static str,
+    pub base_url: String,
+    pub config_source: &'static str,
 }

@@ -57,6 +57,7 @@ export default function VoiceDeck({
     listening: "Listening",
     thinking: "Checking updates",
     speaking: "Speaking",
+    cancelled: "Cancelled",
     error: "Voice unavailable",
   };
 

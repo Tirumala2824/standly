@@ -101,11 +101,10 @@ engineer · engineers can see, correct and export their own record ("My Standly"
 |---|---|
 | Shared Packages (`packages/`) | `standly-core` (product-rule guards & PII redaction), `standly-extensions` (plugin & skill runtime with lifecycle/HITL), `standly-mcp` (JSON-RPC 2.0 MCP server), `@standly/voice` (modular STT/TTS provider package) |
 | Primary API & Orchestration (`backend-rs/`) | Rust (Axum 0.7, Tokio, SQLx, SQLite WAL / Postgres-ready), Argon2id, ChaCha20-Poly1305, `tracing`, RBAC-scoped Plugins/MCP/Voice gateway |
-| AI, Plugins & MCP Microservice (`ai-service/`) | Python 3.12+, FastAPI, Pydantic v2, modular `Skill` & `Plugin` runtimes, MCP bridge, OpenAI + local fallback Voice providers |
-| Frontend (`frontend/`) | Next.js 16 (App Router, TypeScript), plain CSS, IBM Plex, `@standly/voice` interactive voice deck, CSRF-protected mutations |
+| AI, Plugins & MCP Microservice (`ai-service/`) | Python 3.12+, FastAPI, Pydantic v2, async skill registry (7 built-ins), plugin lifecycle and human approvals, MCP bridge, OpenAI + local fallback Voice providers |
+| Frontend (`frontend/`) | Next.js 16.5.3 (App Router, TypeScript), runtime API proxy, plain CSS, IBM Plex, `@standly/voice` interactive voice deck, CSRF-protected mutations |
 | Connectors Framework | Modular trait-based plugins: Bolna Voice, Slack, GitHub, Linear/Jira, Generic Outbound Webhook |
-| Legacy Backend (`backend/`) | Preserved Python FastAPI prototype (127 pytest tests) |
-| Tests & CI | GitHub Actions: `cargo fmt`/`clippy`/`test`, `packages/*` & `ai-service` `pytest`, `@standly/voice` tests, `frontend` `lint`/`typecheck`/`build`, e2e, secret scan |
+| Tests & CI | GitHub Actions: `cargo fmt`/`clippy`/`test`, Python `pip-audit`/`ruff`/`mypy`, service and package `pytest`, `@standly/voice` tests, `frontend` `lint`/`typecheck`/`build`, e2e, secret scan |
 
 ## Quick start
 
@@ -149,16 +148,17 @@ Copy `.env.example` to `.env`. Key variables:
 | `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `BOLNA_FROM_NUMBER` | Live Bolna voice calls (dry-run when unset) |
 | `STANDLY_AI_SERVICE_URL` | URL of `ai-service` (default `http://localhost:8001`) |
 | `STANDLY_TRANSCRIPT_RETENTION_DAYS` | Default 30 |
-| `STANDLY_API_URL` (frontend, **build time**) | Where `/api` is proxied (default `http://localhost:8000`) |
+| `STANDLY_API_URL` (frontend, **runtime**) | Upstream API base URL read at request time by `frontend/app/api/[...path]/route.ts` (default `http://localhost:8000`) |
 
 ## Testing
 
 ```bash
-cd backend-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd ai-service && pytest -q && pytest -q ../packages/standly-core/tests ../packages/standly-extensions/tests ../packages/standly-mcp/tests
-cd packages/standly-voice && npm test
-cd frontend && npm run lint && npm run typecheck && npm run build
-cd backend && pytest -q
+(cd backend-rs && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace)
+(cd ai-service && pip-audit -r requirements.txt && ruff check app && mypy --ignore-missing-imports app && pytest -q)
+pytest -q packages/standly-core/tests packages/standly-extensions/tests packages/standly-mcp/tests
+npm --prefix packages/standly-voice test
+(cd frontend && npm run lint && npm run typecheck && npm run build)
+bash scripts/verify-contracts.sh
 ```
 
 Results and what is *not* yet validated: [docs/DEMO_VALIDATION.md](docs/DEMO_VALIDATION.md).

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import { Tag } from "@/components/Tags";
 
 export default function NotFound() {
@@ -13,9 +13,9 @@ export default function NotFound() {
         The page or record you requested does not exist, or it may have been removed.
       </p>
       <div className="hero-actions">
-        <Link href="/" className="back-pill">
-          ← Back to the brief
-        </Link>
+        <ActionLink href="/" variant="pill" arrow="left" selfDescribing>
+          Back to the brief
+        </ActionLink>
       </div>
     </section>
   );

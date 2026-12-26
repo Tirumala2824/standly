@@ -80,7 +80,7 @@ export type DirectoryResponse = {
 
 export type VoiceStatus = {
   provider: string;
-  mode: "live" | "dry_run";
+  mode: "live" | "dry_run" | "simulated";
   configured: boolean;
   baseUrl: string;
   callingWindowDefault: string;

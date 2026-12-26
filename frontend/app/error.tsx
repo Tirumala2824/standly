@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import ActionLink from "@/components/ActionLink";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { Tag } from "@/components/Tags";
@@ -36,9 +36,9 @@ export default function ErrorBoundary({
         <button type="button" className="btn-ink" onClick={handleRetry} disabled={retrying}>
           {retrying ? "Retrying…" : "Try again"}
         </button>
-        <Link href="/" className="back-pill">
-          ← Back to the brief
-        </Link>
+        <ActionLink href="/" variant="pill" arrow="left" selfDescribing>
+          Back to the brief
+        </ActionLink>
       </div>
     </section>
   );

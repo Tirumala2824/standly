@@ -14,10 +14,10 @@
 
   --ink: #18181b;     /* primary text */
   --ink-2: #52525b;   /* secondary text */
-  --muted: #71717a;   /* meta, captions, icons */
+  --muted: #66666e;   /* meta, captions, icons (>= 4.5:1 on --surface and --raised) */
 
   --line: rgba(24, 24, 27, 0.09);
-  --line-strong: rgba(24, 24, 27, 0.16);
+  --line-strong: rgba(24, 24, 27, 0.5);
 
   /* Brand accent: the highlighter. Always with ink text on top (15.9:1). */
   --lime: #c8ff3e;
@@ -27,11 +27,21 @@
   --warn: #d97706;
   --pos: #16a34a;
   --quiet: #a1a1aa;
+  --neg-wash: rgba(220, 38, 38, 0.07);
+  --warn-wash: rgba(217, 119, 6, 0.08);
+  --pos-wash: rgba(22, 163, 74, 0.08);
+  --lime-wash: rgba(200, 255, 62, 0.35);
+
+  /* Text-safe semantic colours: >= 4.5:1 on --surface and --raised (WCAG AA). */
+  --warn-text: #a14f05;
+  --pos-text: #146c33;
+  --neg-text: #c81e1e;
 
   /* Voice line panel */
   --deck: #131315;
   --deck-raised: #1e1e21;
   --deck-line: rgba(237, 237, 237, 0.09);
+  --deck-line-strong: rgba(237, 237, 237, 0.42);
   --deck-text: #ededed;
   --deck-text-2: #a1a1a6;
   --deck-muted: #85858b;
@@ -623,7 +633,7 @@ kbd {
   transition: border-color var(--t-fast) var(--ease);
 }
 .dock-input:hover {
-  border-color: rgba(24, 24, 27, 0.28);
+  border-color: rgba(24, 24, 27, 0.72);
 }
 .dock-input::placeholder {
   color: var(--muted);
@@ -645,7 +655,7 @@ kbd {
 .kbd-toggle {
   display: inline-flex;
   align-items: center;
-  height: 22px;
+  min-height: 24px;
   padding: 0 8px;
   border-radius: 4px;
   border: 1px solid var(--line-strong);
@@ -728,6 +738,12 @@ kbd {
 .deck-card[data-state="speaking"] .deck-status-dot {
   background: var(--lime);
 }
+.deck-card[data-state="cancelled"] .deck-status-dot {
+  background: var(--deck-muted);
+}
+.deck-card[data-state="error"] .deck-status-dot {
+  background: var(--neg, #e5534b);
+}
 .deck-line {
   font-family: var(--f-mono);
   font-size: 12px;
@@ -741,7 +757,7 @@ kbd {
   height: 28px;
   padding: 0 8px 0 12px;
   border-radius: var(--r-control);
-  border: 1px solid var(--deck-line);
+  border: 1px solid var(--deck-line-strong);
   background: var(--deck-raised);
   color: var(--deck-text);
   font-size: 13px;
@@ -751,7 +767,7 @@ kbd {
 }
 .deck-read-btn:hover {
   background: #28282c;
-  border-color: rgba(237, 237, 237, 0.16);
+  border-color: rgba(237, 237, 237, 0.6);
 }
 .deck-card :focus-visible {
   outline: 2px solid var(--lime);
@@ -763,7 +779,7 @@ kbd {
   font-size: 10px;
   color: var(--deck-text-2);
   background: transparent;
-  border-color: rgba(237, 237, 237, 0.16);
+  border-color: var(--deck-line-strong);
 }
 
 /* Waveform. Bars scale with transform, never with height. */
@@ -1463,7 +1479,7 @@ kbd {
 }
 .field-label input:hover,
 .field-label select:hover {
-  border-color: rgba(24, 24, 27, 0.28);
+  border-color: rgba(24, 24, 27, 0.72);
 }
 .check-row {
   display: inline-flex;
@@ -1474,11 +1490,19 @@ kbd {
   min-height: 36px;
 }
 .check-row input {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   accent-color: var(--ink);
+  cursor: pointer;
+}
+.field-group {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
 }
 .field-group-label {
+  padding: 0;
   margin-bottom: 8px;
   font-size: 13px;
   font-weight: 500;
@@ -1574,8 +1598,8 @@ th.num {
   font-size: 12px;
   margin-top: 4px;
 }
-.msg.ok { color: var(--pos); }
-.msg.err { color: var(--neg); }
+.msg.ok { color: var(--pos-text); }
+.msg.err { color: var(--neg-text); }
 .msg.info { color: var(--muted); }
 .empty-box {
   border: 1px dashed var(--line-strong);

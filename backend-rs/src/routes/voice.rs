@@ -28,20 +28,14 @@ async fn voice_status(
     State(state): State<AppState>,
     ApiAuthUser(user): ApiAuthUser,
 ) -> Json<VoiceStatusResponse> {
-    let configured = state.config.bolna_api_key.is_some() && state.config.bolna_agent_id.is_some();
-    let mode = if state.config.bolna_live() && configured {
-        "live"
-    } else if state.config.is_demo() {
-        "simulated"
-    } else {
-        "dry_run"
-    };
+    let resolved = crate::connectors::builtins::resolve_active_voice_provider(&state).await;
     Json(VoiceStatusResponse {
-        provider: "bolna".into(),
-        mode: mode.into(),
+        provider: resolved.provider_name,
+        mode: resolved.mode.into(),
         app_mode: state.config.mode.as_str().into(),
-        configured,
-        base_url: state.config.bolna_base_url.clone(),
+        configured: resolved.configured,
+        config_source: Some(resolved.config_source.into()),
+        base_url: resolved.base_url,
         calling_window_default: state.config.calling_window.clone(),
         can_initiate_calls: user.has_permission("calls:initiate"),
         can_use_voice: user.has_permission("voice:use"),
@@ -85,7 +79,7 @@ async fn voice_query(
         serde_json::to_value(&commits).unwrap_or(Value::Array(vec![])),
     );
 
-    if let Ok(res) = state
+    match state
         .ai
         .execute_skill(
             "ask-standly",
@@ -97,10 +91,21 @@ async fn voice_query(
         )
         .await
     {
-        if let Ok(reply) =
-            serde_json::from_value::<AgentReply>(Value::Object(res.output.into_iter().collect()))
-        {
-            return Ok(Json(reply));
+        Ok(res) => {
+            if let Ok(reply) = serde_json::from_value::<AgentReply>(Value::Object(
+                res.output.into_iter().collect(),
+            )) {
+                return Ok(Json(reply));
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                route = "/api/voice/query",
+                skill = "ask-standly",
+                date = %day,
+                error = %err,
+                "ai-service skill execution failed; returning fallback voice query response"
+            );
         }
     }
 
@@ -125,24 +130,20 @@ async fn voice_providers(
     user.require_permission("voice:use")?;
     let mut summary = match state.ai.voice_providers().await {
         Ok(v) => v,
-        Err(_) => fallback_providers_summary(&state.config),
+        Err(err) => {
+            super::log_ai_fallback("voice_providers", &err);
+            fallback_providers_summary()
+        }
     };
-    let bolna_configured =
-        state.config.bolna_api_key.is_some() && state.config.bolna_agent_id.is_some();
-    let telephony_mode = if state.config.bolna_live() && bolna_configured {
-        "live"
-    } else if state.config.is_demo() {
-        "simulated"
-    } else {
-        "dry_run"
-    };
+    let resolved = crate::connectors::builtins::resolve_active_voice_provider(&state).await;
     if let Some(obj) = summary.as_object_mut() {
         obj.insert(
             "telephony".into(),
             json!({
-                "provider": "bolna",
-                "mode": telephony_mode,
-                "configured": bolna_configured,
+                "provider": resolved.provider_name,
+                "mode": resolved.mode,
+                "configured": resolved.configured,
+                "config_source": resolved.config_source,
                 "calling_window": state.config.calling_window,
             }),
         );
@@ -183,14 +184,17 @@ async fn voice_transcribe(
     });
     let res = match state.ai.voice_transcribe(payload).await {
         Ok(v) => v,
-        Err(_) => json!({
-            "provider": "browser-local",
-            "mode": "browser_fallback",
-            "transcript": safe_fallback.unwrap_or_default(),
-            "redacted": true,
-            "fallback_required": true,
-            "message": "AI voice service unavailable; using browser speech recognition or text input.",
-        }),
+        Err(err) => {
+            super::log_ai_fallback("voice_transcribe", &err);
+            json!({
+                "provider": "browser-local",
+                "mode": "browser_fallback",
+                "transcript": safe_fallback.unwrap_or_default(),
+                "redacted": true,
+                "fallback_required": true,
+                "message": "AI voice service unavailable; using browser speech recognition or text input.",
+            })
+        }
     };
     audit_log(
         &state.pool,
@@ -236,15 +240,27 @@ async fn voice_synthesize(
     });
     let res = match state.ai.voice_synthesize(payload).await {
         Ok(v) => v,
-        Err(_) => json!({
-            "provider": "browser-local",
-            "mode": "browser_fallback",
-            "text": safe_text,
-            "audio_base64": null,
-            "mime_type": null,
-            "fallback_required": true,
-            "message": "AI TTS service unavailable; speaking via browser SpeechSynthesis.",
-        }),
+        Err(err) => {
+            super::log_ai_fallback("voice_synthesize", &err);
+            json!({
+                "provider": "browser-local",
+                "mode": "browser_fallback",
+                "text": safe_text,
+                "audio_base64": null,
+                "mime_type": null,
+                "fallback_required": true,
+                "message": "AI TTS service unavailable; speaking via browser SpeechSynthesis.",
+            })
+        }
     };
+    audit_log(
+        &state.pool,
+        &user.name,
+        "voice_synthesize",
+        "voice",
+        None,
+        None,
+    )
+    .await;
     Ok(Json(res))
 }

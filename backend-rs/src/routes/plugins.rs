@@ -30,7 +30,10 @@ async fn list_plugins(
     }
     match state.ai.list_plugins().await {
         Ok(plugins) => Ok(Json(json!({ "plugins": plugins, "reachable": true }))),
-        Err(_) => Ok(Json(json!({ "plugins": [], "reachable": false }))),
+        Err(err) => {
+            super::log_ai_fallback("list_plugins", &err);
+            Ok(Json(json!({ "plugins": [], "reachable": false })))
+        }
     }
 }
 
@@ -139,7 +142,6 @@ async fn execute_plugin(
     } else {
         body.input
     };
-    let perms: Vec<String> = user.role.permissions.to_vec();
     // Only credit human approval to the authenticated caller (never spoofable).
     let approved_by = if body.human_approved {
         Some(user.name.clone())
@@ -148,7 +150,7 @@ async fn execute_plugin(
     };
     let ctx = json!({
         "actor": user.name,
-        "permissions": perms,
+        "permissions": user.role.effective_permissions,
         "approved_by": approved_by,
         "approval_note": body.approval_note,
     });

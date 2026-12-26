@@ -123,6 +123,10 @@ class LocalFallbackVoiceProvider(VoiceProvider):
         )
 
 
+class _TranscriptionPayload(BaseModel):
+    text: str
+
+
 class OpenAiVoiceProvider(VoiceProvider):
     """Optional OpenAI Whisper STT + OpenAI TTS provider activated when OPENAI_API_KEY is set."""
 
@@ -179,8 +183,8 @@ class OpenAiVoiceProvider(VoiceProvider):
                 data=data,
             )
             resp.raise_for_status()
-            payload = resp.json()
-        raw_text = str(payload.get("text") or "").strip()
+            payload = _TranscriptionPayload.model_validate_json(resp.content)
+        raw_text = payload.text.strip()
         return TranscribeResponse(
             provider=self.info.id,
             mode="server_openai",
@@ -266,7 +270,7 @@ class VoiceService:
         provider = self._active_provider()
         try:
             return await provider.transcribe(req)
-        except Exception:
+        except (httpx.HTTPError, ValueError):
             # Graceful fallback when external provider errors.
             return await self._fallback.transcribe(req)
 
@@ -274,7 +278,7 @@ class VoiceService:
         provider = self._active_provider()
         try:
             return await provider.synthesize(req)
-        except Exception:
+        except (httpx.HTTPError, ValueError):
             return await self._fallback.synthesize(req)
 
 

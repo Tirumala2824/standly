@@ -102,6 +102,26 @@ describe("@standly/voice VoiceController", () => {
     assert.equal(controller.getSnapshot().interimTranscript, "");
   });
 
+  it("releases a late microphone grant without restarting a cancelled query", async () => {
+    const stt = makeMockStt();
+    const transcripts = [];
+    let stopped = false;
+    const controller = new VoiceController({
+      browserStt: stt,
+      browserTts: makeMockTts(),
+      onFinalTranscript: (text) => transcripts.push(text),
+      requestMicMeter: async () => ({ stop: () => { stopped = true; } }),
+    });
+    const pending = controller.startListening();
+    assert.equal(controller.getSnapshot().state, "connecting");
+    controller.interrupt();
+    await pending;
+    stt.emitFinal("late transcript");
+    assert.equal(stopped, true);
+    assert.equal(controller.getSnapshot().state, "idle");
+    assert.deepEqual(transcripts, []);
+  });
+
   it("handles microphone permission denial with clean error state and text fallback notice", async () => {
     const stt = makeMockStt();
     const tts = makeMockTts();
