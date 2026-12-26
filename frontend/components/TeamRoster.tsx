@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import CallButton from "./CallButton";
+import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
 import { RoleTag } from "./Tags";
 import type { DirectoryUser, HiddenRoleReport, RoleCoverageItem } from "@/lib/rbac";
@@ -99,81 +100,73 @@ export default function TeamRoster({
       )}
 
       <section className="panel">
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Role</th>
-                <th>Team</th>
-                <th>Title</th>
-                <th>Source</th>
-                <th>Consent and window</th>
-                {canInitiateCall && <th>Call</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((u) => (
-                <tr key={u.id}>
-                  <td>
-                    <div className="cell-name">{u.name}</div>
-                    {u.email ? <div className="cell-sub">{u.email}</div> : null}
-                  </td>
-                  <td>
-                    <RoleTag label={u.roleLabel} tone={u.roleTone} />
-                  </td>
-                  <td>{u.team}</td>
-                  <td>{u.title}</td>
-                  <td className="mono">{u.source}</td>
-                  <td className="mono">
-                    {u.backendEmployeeId
-                      ? `${u.consent ? "Yes" : "No"} · ${u.callingWindow ?? ""}`
-                      : "Directory only"}
-                  </td>
-                  {canInitiateCall && (
-                    <td>
-                      {u.backendEmployeeId ? (
-                        <CallButton employeeId={u.backendEmployeeId} disabled={!u.consent} />
-                      ) : (
-                        <span className="cell-muted">Not callable</span>
-                      )}
-                    </td>
+        <DataTableContainer
+          label="Team roster"
+          columns={[
+            { label: "Name" },
+            { label: "Role" },
+            { label: "Team" },
+            { label: "Title" },
+            { label: "Source" },
+            { label: "Consent and window" },
+            ...(canInitiateCall ? [{ label: "Call" }] : []),
+          ]}
+        >
+          {filtered.map((u) => (
+            <tr key={u.id}>
+              <td>
+                <div className="cell-name">{u.name}</div>
+                {u.email ? <div className="cell-sub">{u.email}</div> : null}
+              </td>
+              <td>
+                <RoleTag label={u.roleLabel} tone={u.roleTone} />
+              </td>
+              <td>{u.team}</td>
+              <td>{u.title}</td>
+              <td className="mono">{u.source}</td>
+              <td className="mono">
+                {u.backendEmployeeId
+                  ? `${u.consent ? "Yes" : "No"} · ${u.callingWindow ?? ""}`
+                  : "Directory only"}
+              </td>
+              {canInitiateCall && (
+                <td>
+                  {u.backendEmployeeId ? (
+                    <CallButton employeeId={u.backendEmployeeId} disabled={!u.consent} />
+                  ) : (
+                    <span className="cell-muted">Not callable</span>
                   )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                </td>
+              )}
+            </tr>
+          ))}
+        </DataTableContainer>
       </section>
 
       {/* Explicit hidden-role explanations — never silent omission */}
       {hiddenRoles.length > 0 && (
         <section className="panel panel-muted" aria-label="Hidden roles and reasons">
-          <h2>
+          <h2 id="hidden-roles-h">
             Hidden roles <span className="mono">{hiddenRoles.length}</span>
           </h2>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Role</th>
-                  <th>Group</th>
-                  <th className="num">Hidden</th>
-                  <th>Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {hiddenRoles.map((hr) => (
-                  <tr key={hr.roleId}>
-                    <td className="cell-name">{hr.roleLabel}</td>
-                    <td>{hr.roleGroup}</td>
-                    <td className="mono num">{hr.count}</td>
-                    <td>{hr.reason}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTableContainer
+            labelledBy="hidden-roles-h"
+            columns={[
+              { label: "Role" },
+              { label: "Group" },
+              { label: "Hidden", className: "num" },
+              { label: "Reason" },
+            ]}
+          >
+            {hiddenRoles.map((hr) => (
+              <tr key={hr.roleId}>
+                <td className="cell-name">{hr.roleLabel}</td>
+                <td>{hr.roleGroup}</td>
+                <td className="mono num">{hr.count}</td>
+                <td>{hr.reason}</td>
+              </tr>
+            ))}
+          </DataTableContainer>
         </section>
       )}
     </div>

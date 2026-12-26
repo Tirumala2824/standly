@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
 import type { PermissionDef, ResolvedRole } from "@/lib/rbac";
+import DataTableContainer from "./DataTableContainer";
 import FilterPillGroup from "./FilterPillGroup";
 import StatusMessage, { type StatusMessageValue } from "./StatusMessage";
 import { RoleTag } from "./Tags";
@@ -233,41 +234,37 @@ export default function RoleManager({
       </section>
 
       <section className="panel">
-        <h2>
+        <h2 id="roles-permissions-h">
           Roles and permissions <span className="mono">{roles.length}</span>
         </h2>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Group</th>
-                <th className="num">Tier</th>
-                <th>Scope</th>
-                <th>Inherits</th>
-                <th>Visible roles</th>
-                <th>Effective permissions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {roles.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <RoleTag label={r.label} tone={r.tone} />
-                  </td>
-                  <td>{r.group}</td>
-                  <td className="mono num">{r.tier}</td>
-                  <td className="mono">{r.scope}</td>
-                  <td className="mono">{r.inherits.join(", ") || "none"}</td>
-                  <td className="mono">{r.effectiveVisibleRoleIds.join(", ")}</td>
-                  <td className="mono">
-                    {r.effectivePermissions.length} · {r.effectivePermissions.join(", ")}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTableContainer
+          labelledBy="roles-permissions-h"
+          columns={[
+            { label: "Role" },
+            { label: "Group" },
+            { label: "Tier", className: "num" },
+            { label: "Scope" },
+            { label: "Inherits" },
+            { label: "Visible roles" },
+            { label: "Effective permissions" },
+          ]}
+        >
+          {roles.map((r) => (
+            <tr key={r.id}>
+              <td>
+                <RoleTag label={r.label} tone={r.tone} />
+              </td>
+              <td>{r.group}</td>
+              <td className="mono num">{r.tier}</td>
+              <td className="mono">{r.scope}</td>
+              <td className="mono">{r.inherits.join(", ") || "none"}</td>
+              <td className="mono">{r.effectiveVisibleRoleIds.join(", ")}</td>
+              <td className="mono">
+                {r.effectivePermissions.length} · {r.effectivePermissions.join(", ")}
+              </td>
+            </tr>
+          ))}
+        </DataTableContainer>
       </section>
     </div>
   );

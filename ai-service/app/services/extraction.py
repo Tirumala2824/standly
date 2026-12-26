@@ -6,13 +6,19 @@ Enforces rule 2: a dependency on a teammate must be backed by a blocker naming t
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from datetime import date, timedelta
 
+from pydantic import ValidationError
+
+from ..providers.base import ProviderError
 from ..schemas import ExtractedUpdate
 from . import people
 from .text import dedupe
+
+logger = logging.getLogger("standly.ai.extraction")
 
 COMPLETE = re.compile(r"\b(completed|finished|done|wrapped up|shipped|merged)\b", re.I)
 NOT_DONE = re.compile(
@@ -294,6 +300,15 @@ def extract_update(
             raw = llm(transcript, employee_name)
             ext = ExtractedUpdate.model_validate(json.loads(raw))
             return _enforce_dependency_rule(ext, known_names, roster, aliases), "llm"
-        except Exception:  # noqa: BLE001
-            pass
+        except ProviderError as exc:
+            logger.warning("llm extraction failed, falling back to rules reason=%s", str(exc))
+        except json.JSONDecodeError:
+            logger.warning("llm extraction failed, falling back to rules reason=invalid_json")
+        except ValidationError:
+            logger.warning("llm extraction failed, falling back to rules reason=schema_validation_failed")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "llm extraction failed, falling back to rules reason=%s",
+                type(exc).__name__,
+            )
     return extract_rules(transcript, employee_name, known_names, roster=roster, aliases=aliases, today=today), "rules"
